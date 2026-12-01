@@ -51,3 +51,16 @@
   - `scripts/_in_workspace.sh` delegates host invocations into `${WS_ROOT:-$HOME/ws}/ws-workspaces/cpp23-web/run.sh` with lossless argument quoting and CWD normalization; `scripts/portmap.sh` installed via `~/.ops-toolkit/portmap/install.sh --into-project`; `scripts/lint_cpp.sh` enforces inline Google `clang-format` and `clang-tidy --warnings-as-errors='*'` against `build/clang-debug/compile_commands.json`.
 - **Verification:** Clean builds and `1/1` CTest passes across `debug`, `release`, `asan`, `tsan`, and `clang-debug`; clean Emscripten `wasm` build; `scripts/lint_cpp.sh` pass; `scripts/portmap.sh --version` and isolated `PORTMAP_HOME` `list` pass; zero host absolute paths audited.
 - **Handoff:** `tmp/handoff/0.1.1.md`
+
+
+---
+
+## Task `0.1.3` — UI TypeScript/React/Vite/Tailwind/Biome/Vitest/Playwright Scaffold & UI Scripts (`2026-12-01`)
+
+- **Scope:** Scaffolded `ui/` (`package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `vite.config.ts`, `biome.json`, `vitest.config.ts`, `playwright.config.ts`, `index.html`, `src/main.tsx`, `src/styles/tokens.css`, `tests/smoke.test.ts`) and canonical UI/WASM scripts (`scripts/build_ui.sh`, `scripts/test_ui.sh`, `scripts/lint_ui.sh`, `scripts/dev_ui.sh`, `scripts/test_wasm_parity.sh`).
+- **Key Decisions & Pinned Versions:**
+  - Exact-pinned `react`/`react-dom` `19.3.1`, `typescript` `5.9.3`, `vite` `8.4.0`, `@vitejs/plugin-react` `6.3.0`, `tailwindcss`/`@tailwindcss/vite` `4.3.5`, `@tanstack/react-router` `1.170.46`, `zustand` `5.1.0`, `dexie` `4.4.7`, `uplot` `1.6.32`, `@biomejs/biome` `2.6.9`, `vitest` `5.1.2`, `@playwright/test` `1.65.1` (reusing `/opt/pw-browsers` with zero download), and `@bufbuild/protobuf` + `@bufbuild/protoc-gen-es` `2.17.0` (`ui/node_modules/.bin/protoc-gen-es`).
+  - Configured strict ESM TypeScript (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noUnusedLocals`, `noUnusedParameters`, `noPropertyAccessFromIndexSignature`), Vite content-hashed `ui/dist/` with `build.sourcemap: "hidden"` and `/api`, `/ws`, `/config/ui` proxy to `127.0.0.1:20600`, Biome `2.6.9` (`tailwindDirectives: true`, import boundary blocking direct `generated/proto/**` imports from `src/components/**` and `src/routes/**`), Vitest `5000 ms` timeout, and Playwright `60000 ms` timeout (`desktop-chromium` `1440x900` + `mobile-chromium` `390x844`).
+  - All UI scripts source `scripts/_in_workspace.sh` and set `pnpm_config_store_dir=/tmp/.pnpm-store`; `scripts/build_ui.sh` enforces `<= 500 KiB` gzipped bundle budget; `scripts/dev_ui.sh` manages host `portmap.sh` claim/release (reverting persistent reservation to `reserved` on exit/SIGTERM) and Docker `-p 127.0.0.1:20610:20610`.
+- **Verification:** `./scripts/lint_ui.sh && ./scripts/build_ui.sh && ./scripts/test_ui.sh unit && ./scripts/test_wasm_parity.sh` passed cleanly (`ui/dist/` gzipped initial bundle `70,854` B / `69.19 KiB` <= `500 KiB`, `2/2` Vitest smoke tests, hidden sourcemap & Biome boundary rules verified, `protoc-gen-es v2.17.0` verified, `dev_ui.sh` portmap claim/HTTP 200/release verified under isolated `PORTMAP_HOME`).
+- **Handoff:** `tmp/handoff/0.1.3.md`

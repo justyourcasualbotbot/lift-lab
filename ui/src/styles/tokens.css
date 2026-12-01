@@ -1,0 +1,140 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans:
+    "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-bg: var(--ll-bg);
+  --color-surface: var(--ll-surface);
+  --color-surface-elevated: var(--ll-surface-elevated);
+  --color-border: var(--ll-border);
+  --color-text: var(--ll-text);
+  --color-text-muted: var(--ll-text-muted);
+  --color-text-inverse: var(--ll-text-inverse);
+
+  --color-accent: var(--ll-accent);
+  --color-accent-hover: var(--ll-accent-hover);
+  --color-success: var(--ll-success);
+  --color-warning: var(--ll-warning);
+  --color-danger: var(--ll-danger);
+  --color-info: var(--ll-info);
+  --color-focus-ring: var(--ll-focus-ring);
+
+  --color-chart-1: var(--ll-chart-1);
+  --color-chart-2: var(--ll-chart-2);
+  --color-chart-3: var(--ll-chart-3);
+  --color-chart-4: var(--ll-chart-4);
+  --color-chart-5: var(--ll-chart-5);
+
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+}
+
+/* Light theme (desktop analysis default) */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  --ll-bg: #f6f7f9;
+  --ll-surface: #ffffff;
+  --ll-surface-elevated: #eef1f5;
+  --ll-border: #d0d7e2;
+  --ll-text: #0f172a;
+  --ll-text-muted: #475569;
+  --ll-text-inverse: #ffffff;
+
+  --ll-accent: #1d4ed8;
+  --ll-accent-hover: #1e40af;
+  --ll-success: #15803d;
+  --ll-warning: #b45309;
+  --ll-danger: #b91c1c;
+  --ll-info: #0369a1;
+  --ll-focus-ring: #2563eb;
+
+  --ll-chart-1: #1d4ed8;
+  --ll-chart-2: #0f766e;
+  --ll-chart-3: #c2410c;
+  --ll-chart-4: #7e22ce;
+  --ll-chart-5: #be123c;
+
+  --ll-touch-min: 2.75rem;
+}
+
+/* High-contrast gym dark theme */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ll-bg: #090b0f;
+  --ll-surface: #12161f;
+  --ll-surface-elevated: #1b2230;
+  --ll-border: #334155;
+  --ll-text: #f8fafc;
+  --ll-text-muted: #cbd5e1;
+  --ll-text-inverse: #090b0f;
+
+  --ll-accent: #60a5fa;
+  --ll-accent-hover: #93c5fd;
+  --ll-success: #4ade80;
+  --ll-warning: #fbbf24;
+  --ll-danger: #f87171;
+  --ll-info: #38bdf8;
+  --ll-focus-ring: #93c5fd;
+
+  --ll-chart-1: #60a5fa;
+  --ll-chart-2: #34d399;
+  --ll-chart-3: #fb923c;
+  --ll-chart-4: #c084fc;
+  --ll-chart-5: #fb7185;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --ll-bg: #090b0f;
+    --ll-surface: #12161f;
+    --ll-surface-elevated: #1b2230;
+    --ll-border: #334155;
+    --ll-text: #f8fafc;
+    --ll-text-muted: #cbd5e1;
+    --ll-text-inverse: #090b0f;
+
+    --ll-accent: #60a5fa;
+    --ll-accent-hover: #93c5fd;
+    --ll-success: #4ade80;
+    --ll-warning: #fbbf24;
+    --ll-danger: #f87171;
+    --ll-info: #38bdf8;
+    --ll-focus-ring: #93c5fd;
+
+    --ll-chart-1: #60a5fa;
+    --ll-chart-2: #34d399;
+    --ll-chart-3: #fb923c;
+    --ll-chart-4: #c084fc;
+    --ll-chart-5: #fb7185;
+  }
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    min-height: 100%;
+    background-color: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+@utility tabular-nums-metric {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+}
