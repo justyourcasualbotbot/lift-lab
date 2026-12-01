@@ -87,3 +87,25 @@
 - **Summary:** Added Fast and Deep GitHub Actions CI workflows executing strictly inside `ws-workspaces-cpp23-web:latest` (`WS_WORKSPACE=cpp23-web`) via canonical `scripts/` wrappers, created the multi-stage minimal `ubuntu:26.04` runtime container (`173MB`, non-root `liftlab`, `libsqlite3-0` + `libprotobuf32t64`, zero compilers), configured Docker Compose (`lift-lab-net` `172.29.0.0/24`, `lift-lab-server` `172.29.0.11:8080`, `caddy-proxy` `172.29.0.10` -> `0.0.0.0:20643:8443`) and Caddy v2 local-CA LAN HTTPS reverse proxy, and authored `README.md` with Docker workspace prerequisites, `portmap` claim/release workflow, and the verbatim canonical command set.
 - **Verification:** Validated all YAML files, `docker compose -f deploy/compose.yaml config`, `caddy validate`/`caddy fmt --diff` on `deploy/Caddyfile.local`, built and verified `lift-lab-runtime:dev` (`173MB`, zero compilers, non-root `liftlab`, clean pre-Stage-0.3 entrypoint exit `78`), verified zero host absolute paths, and passed the full local fast-gate script sequence end-to-end.
 - **Handoff:** `tmp/handoff/0.1.4.md`
+
+---
+
+## Stage `0.1` Gate Closure (`2026-12-01`)
+
+- **Tasks Closed:** `0.1.0` (`50adc4b` in `ws-workspaces/cpp23-web`), `0.1.1` (`e8cdd69`), `0.1.3` (`3fff07a`), `0.1.2` (`250d65f`), `0.1.4` (`29ac78c`) on `dev`.
+- **Gate 1 — Build & Static Checks:** **PASS**
+  - `ws-workspaces-cpp23-web:latest` (`ubuntu:26.04`) built and verified as non-root host UID:GID (`1000:1000`).
+  - `./scripts/gen_proto.sh` clean & idempotent (`git status --porcelain` empty on re-run).
+  - `./scripts/build.sh debug` & `./scripts/build.sh wasm` passed with `-Wall -Wextra -Werror` and zero warnings.
+  - `./scripts/lint_cpp.sh` (`clang-format` + `clang-tidy`) and `./scripts/lint_ui.sh` (`biome check` 10 files + strict `tsc --noEmit`) passed.
+  - `./scripts/build_ui.sh` passed (`70,854` B / `69.19 KiB` gzipped `<= 500 KiB` budget; hidden sourcemaps).
+- **Gate 2 — Unit & Contract Tests:** **PASS**
+  - `./scripts/test.sh debug`: `1/1` Catch2 CTest pass.
+  - `./scripts/test_ui.sh unit`: `2/2` Vitest tests pass.
+- **Gate 3 — Integration, Parity, Sanitizers & Runtime Container:** **PASS**
+  - `./scripts/build.sh asan && ./scripts/test.sh asan`: `1/1` pass.
+  - `./scripts/build.sh tsan && ./scripts/test.sh tsan`: `1/1` pass.
+  - `./scripts/build.sh clang-debug && ./scripts/test.sh clang-debug` (Clang 21.1.8): `1/1` pass.
+  - `./scripts/test_wasm_parity.sh`: placeholder harness pass (`build/wasm` + Node `v24.23.0` + Vitest `5.1.2`).
+  - `docker build -f deploy/Dockerfile.runtime -t lift-lab-runtime:gate3 .`: passed (`173 MB`, non-root `liftlab`, zero compilers/Node/Emscripten in runtime).
+- **Stage `0.1` Status:** **CLOSED (Gates 1–3 PASS)**. Ready for **Stage `0.2`** (`ws-base-libs` workshop & promotion).
