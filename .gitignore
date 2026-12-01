@@ -14,6 +14,7 @@ ui/playwright-report/
 
 # Generated sources (Protobuf / codegen)
 generated/
+ui/src/generated/
 
 # Local SQLite databases and runtime logs
 *.db

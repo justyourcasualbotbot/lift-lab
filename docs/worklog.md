@@ -64,3 +64,16 @@
   - All UI scripts source `scripts/_in_workspace.sh` and set `pnpm_config_store_dir=/tmp/.pnpm-store`; `scripts/build_ui.sh` enforces `<= 500 KiB` gzipped bundle budget; `scripts/dev_ui.sh` manages host `portmap.sh` claim/release (reverting persistent reservation to `reserved` on exit/SIGTERM) and Docker `-p 127.0.0.1:20610:20610`.
 - **Verification:** `./scripts/lint_ui.sh && ./scripts/build_ui.sh && ./scripts/test_ui.sh unit && ./scripts/test_wasm_parity.sh` passed cleanly (`ui/dist/` gzipped initial bundle `70,854` B / `69.19 KiB` <= `500 KiB`, `2/2` Vitest smoke tests, hidden sourcemap & Biome boundary rules verified, `protoc-gen-es v2.17.0` verified, `dev_ui.sh` portmap claim/HTTP 200/release verified under isolated `PORTMAP_HOME`).
 - **Handoff:** `tmp/handoff/0.1.3.md`
+
+
+---
+
+## Task `0.1.2` — Offline Protobuf Schema Pipeline & `scripts/gen_proto.sh` (`2026-12-01`)
+
+- **Scope:** Added `ui/src/generated/` to `.gitignore`, configured `buf` v2 (`buf.yaml`, `buf.gen.yaml`), authored `schemas/proto/common.proto` (`package liftlab.v1;`), implemented executable `scripts/gen_proto.sh`, and generated deterministic `docs/api_projection.md`.
+- **Key Decisions:**
+  - Configured `buf.yaml` (`v2`, module `schemas/proto`, `STANDARD` lint rules excluding `PACKAGE_DIRECTORY_MATCH` for flat `schemas/proto/*.proto`, `FILE` breaking rules) and `buf.gen.yaml` (`v2`, `clean: true`) using 100% offline local plugins: `protoc_builtin: cpp` (`out: generated/cpp`, invoking container `/usr/bin/protoc` `3.21.12`) and `local: ui/node_modules/.bin/protoc-gen-es` (`v2.17.0`, `out: ui/src/generated/proto`, `opt: target=ts`).
+  - Defined shared `liftlab.v1` wire primitives (`Uuid`, `TimestampMs`, `WeightUnit`, `ErrorCode`, `ErrorPayload`, `HealthStatus`, `ServiceHealth`) in `schemas/proto/common.proto`.
+  - Implemented `scripts/gen_proto.sh` (sourcing `scripts/_in_workspace.sh` with `/tmp/.pnpm-store`) to run `buf lint`, wipe and regenerate C++/TS bindings, deterministically generate `docs/api_projection.md` from `buf build --as-file-descriptor-set --exclude-imports` via Python 3 (zero timestamps/host paths), smoke-compile/link/run generated C++ under `g++ -std=c++23` against `libprotobuf`, and typecheck generated TS via `tsc --noEmit`.
+- **Verification:** Passed `WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh` twice with byte-identical SHA-256 hashes across `docs/api_projection.md` (`0873a6eb...`) and all generated C++/TS outputs; verified stale-file cleanup and CWD-independent invocation from `/tmp`; confirmed `./scripts/build.sh debug && ./scripts/test.sh debug && ./scripts/lint_cpp.sh && ./scripts/lint_ui.sh && ./scripts/build_ui.sh && ./scripts/test_ui.sh unit` all remain green with zero host absolute paths.
+- **Handoff:** `tmp/handoff/0.1.2.md`
