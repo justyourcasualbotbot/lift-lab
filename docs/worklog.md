@@ -38,3 +38,16 @@
   - `run.sh` mirrors `stm32/run.sh` with host UID:GID, `/work` + `/ws` mounts, writable `/tmp` caches, `WS_DOCKER_ARGS` passthrough, `--init --shm-size=1g`, and `--security-opt seccomp=unconfined` (required for TSan ASLR disable, gdb/LSan, and Chromium).
 - **Verification:** `docker build` + non-root (`1000:1000`) `run.sh` smoke checks passed with zero warnings across GCC 15.2 / Clang 21.1 (plain, ASan+UBSan, TSan), Emscripten C++23 WASM + CMake/Ninja (default pre-warmed cache & `EM_CACHE=/tmp/emcache`), Protobuf/`buf`, Node/pnpm, and Playwright Chromium/Firefox.
 - **Handoff:** `tmp/handoff/0.1.0.md`
+
+
+---
+
+## Task `0.1.1` — Root C++23/CMake Scaffold, `deps.json` & Canonical C++ Scripts (`2026-12-01`)
+
+- **Scope:** Created `.gitignore`, root C++23/CMake scaffold (`CMakeLists.txt`, `CMakePresets.json`, `cmake/warnings.cmake`), dependency manifest/schema (`deps.json`, `schemas/deps.schema.json`), C++23/Catch2 smoke test (`tests/cpp/smoke_test.cpp`), host `portmap.sh` wrapper, container trampoline (`scripts/_in_workspace.sh`), and canonical C++ wrappers (`scripts/build.sh`, `scripts/test.sh`, `scripts/lint_cpp.sh`).
+- **Key Decisions:**
+  - Exposed 6 Ninja presets (`debug`, `release`, `asan`, `tsan`, `clang-debug`, `wasm` using `/opt/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake`) outputting to `build/<preset>`, with C++23 plain headers (`CMAKE_CXX_SCAN_FOR_MODULES OFF`), `-Wall -Wextra -Werror` isolated via `lift_lab::warnings` / `lift_lab_enable_warnings()`, and `5 s` default CTest timeout.
+  - `CMakeLists.txt` parses `deps.json` natively via `string(JSON ...)` for `$WS_ROOT/ws-libs` search paths and Catch2 v3 (`3.7.1` / min `3.7.0`) version pin; builds `lift_lab_smoke` static library across all presets (including `wasm`) and `lift_lab_smoke_test` (`Catch2::Catch2WithMain`) on host presets only.
+  - `scripts/_in_workspace.sh` delegates host invocations into `${WS_ROOT:-$HOME/ws}/ws-workspaces/cpp23-web/run.sh` with lossless argument quoting and CWD normalization; `scripts/portmap.sh` installed via `~/.ops-toolkit/portmap/install.sh --into-project`; `scripts/lint_cpp.sh` enforces inline Google `clang-format` and `clang-tidy --warnings-as-errors='*'` against `build/clang-debug/compile_commands.json`.
+- **Verification:** Clean builds and `1/1` CTest passes across `debug`, `release`, `asan`, `tsan`, and `clang-debug`; clean Emscripten `wasm` build; `scripts/lint_cpp.sh` pass; `scripts/portmap.sh --version` and isolated `PORTMAP_HOME` `list` pass; zero host absolute paths audited.
+- **Handoff:** `tmp/handoff/0.1.1.md`

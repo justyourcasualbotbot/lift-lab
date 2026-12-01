@@ -1,0 +1,23 @@
+{
+  "$schema": "./schemas/deps.schema.json",
+  "schema_version": 1,
+  "search_paths": [
+    "$WS_ROOT/ws-libs"
+  ],
+  "dependencies": [
+    {
+      "name": "Catch2",
+      "version": "3.7.1",
+      "min_version": "3.7.0",
+      "source": "system",
+      "cmake_package": "Catch2",
+      "cmake_targets": [
+        "Catch2::Catch2",
+        "Catch2::Catch2WithMain"
+      ],
+      "scope": "test",
+      "host_only": true,
+      "notes": "Catch2 v3 provided inside ws-workspaces-cpp23-web (libcatch2-dev 3.7.1-0.6)."
+    }
+  ]
+}

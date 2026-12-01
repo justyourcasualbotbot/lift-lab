@@ -1,0 +1,38 @@
+# Build outputs
+build/
+CMakeUserPresets.json
+
+# Scratch and task handoff artifacts
+tmp/
+
+# UI build outputs, dependencies, and test artifacts
+ui/dist/
+ui/node_modules/
+ui/.vite/
+ui/test-results/
+ui/playwright-report/
+
+# Generated sources (Protobuf / codegen)
+generated/
+
+# Local SQLite databases and runtime logs
+*.db
+*.db*
+*.log
+
+# Local environment files
+.env
+.env*
+
+# Local TLS certificates and private keys
+*.pem
+*.key
+*.crt
+*.p12
+certs/
+
+# Editor / OS artifacts
+.DS_Store
+*.swp
+*~
+.cache/
