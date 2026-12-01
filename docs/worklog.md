@@ -77,3 +77,13 @@
   - Implemented `scripts/gen_proto.sh` (sourcing `scripts/_in_workspace.sh` with `/tmp/.pnpm-store`) to run `buf lint`, wipe and regenerate C++/TS bindings, deterministically generate `docs/api_projection.md` from `buf build --as-file-descriptor-set --exclude-imports` via Python 3 (zero timestamps/host paths), smoke-compile/link/run generated C++ under `g++ -std=c++23` against `libprotobuf`, and typecheck generated TS via `tsc --noEmit`.
 - **Verification:** Passed `WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh` twice with byte-identical SHA-256 hashes across `docs/api_projection.md` (`0873a6eb...`) and all generated C++/TS outputs; verified stale-file cleanup and CWD-independent invocation from `/tmp`; confirmed `./scripts/build.sh debug && ./scripts/test.sh debug && ./scripts/lint_cpp.sh && ./scripts/lint_ui.sh && ./scripts/build_ui.sh && ./scripts/test_ui.sh unit` all remain green with zero host absolute paths.
 - **Handoff:** `tmp/handoff/0.1.2.md`
+
+---
+
+## Task `0.1.4` — CI Workflows, Runtime Container, Caddy LAN TLS & `README.md`
+
+- **Date:** 2026-12-01
+- **Files touched:** `.github/workflows/ci-fast.yml`, `.github/workflows/ci-deep.yml`, `deploy/Dockerfile.runtime`, `deploy/compose.yaml`, `deploy/Caddyfile.local`, `README.md`
+- **Summary:** Added Fast and Deep GitHub Actions CI workflows executing strictly inside `ws-workspaces-cpp23-web:latest` (`WS_WORKSPACE=cpp23-web`) via canonical `scripts/` wrappers, created the multi-stage minimal `ubuntu:26.04` runtime container (`173MB`, non-root `liftlab`, `libsqlite3-0` + `libprotobuf32t64`, zero compilers), configured Docker Compose (`lift-lab-net` `172.29.0.0/24`, `lift-lab-server` `172.29.0.11:8080`, `caddy-proxy` `172.29.0.10` -> `0.0.0.0:20643:8443`) and Caddy v2 local-CA LAN HTTPS reverse proxy, and authored `README.md` with Docker workspace prerequisites, `portmap` claim/release workflow, and the verbatim canonical command set.
+- **Verification:** Validated all YAML files, `docker compose -f deploy/compose.yaml config`, `caddy validate`/`caddy fmt --diff` on `deploy/Caddyfile.local`, built and verified `lift-lab-runtime:dev` (`173MB`, zero compilers, non-root `liftlab`, clean pre-Stage-0.3 entrypoint exit `78`), verified zero host absolute paths, and passed the full local fast-gate script sequence end-to-end.
+- **Handoff:** `tmp/handoff/0.1.4.md`

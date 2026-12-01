@@ -1,0 +1,96 @@
+name: CI Fast Gate
+
+on:
+  push:
+    branches-ignore:
+      - main
+  workflow_call:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WS_WORKSPACE: cpp23-web
+  pnpm_config_store_dir: /tmp/.pnpm-store
+
+jobs:
+  proto:
+    name: Proto Codegen & API Projection
+    runs-on: ubuntu-latest
+    container:
+      image: ws-workspaces-cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings and API projection
+        run: ./scripts/gen_proto.sh
+
+      - name: Verify docs/api_projection.md is up to date
+        run: git -c safe.directory='*' diff --exit-code -- docs/api_projection.md
+
+  cpp-debug:
+    name: C++23 Build & Test (debug)
+    runs-on: ubuntu-latest
+    container:
+      image: ws-workspaces-cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Build and test (debug)
+        run: ./scripts/build.sh debug && ./scripts/test.sh debug
+
+  cpp-wasm:
+    name: C++23 Emscripten Build (wasm)
+    runs-on: ubuntu-latest
+    container:
+      image: ws-workspaces-cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Build WASM target
+        run: ./scripts/build.sh wasm
+
+  cpp-lint:
+    name: C++23 Lint (clang-format & clang-tidy)
+    runs-on: ubuntu-latest
+    container:
+      image: ws-workspaces-cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Lint C++ sources
+        run: ./scripts/lint_cpp.sh
+
+  ui-fast:
+    name: UI Lint, Build & Unit Tests
+    runs-on: ubuntu-latest
+    container:
+      image: ws-workspaces-cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Lint, build, and unit-test UI
+        run: ./scripts/lint_ui.sh && ./scripts/build_ui.sh && ./scripts/test_ui.sh unit

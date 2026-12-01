@@ -1,0 +1,72 @@
+# syntax=docker/dockerfile:1
+
+# ==============================================================================
+# Stage 1: Builder (isolated ws-workspaces-cpp23-web toolchain image)
+# ==============================================================================
+FROM ws-workspaces-cpp23-web:latest AS builder
+
+ENV WS_WORKSPACE=cpp23-web \
+    HOME=/tmp \
+    XDG_CACHE_HOME=/tmp/.cache \
+    PNPM_HOME=/tmp/.pnpm \
+    npm_config_cache=/tmp/.npm \
+    pnpm_config_store_dir=/tmp/.pnpm-store
+
+WORKDIR /work
+
+COPY . /work
+
+RUN rm -rf build/release generated/cpp ui/src/generated/proto ui/dist && \
+    ./scripts/gen_proto.sh && \
+    ./scripts/build.sh release && \
+    ./scripts/build_ui.sh && \
+    mkdir -p /out/bin && \
+    find /work/build/release -maxdepth 4 -type f -name 'lift-lab-server' -executable \
+      -exec cp -a {} /out/bin/lift-lab-server \;
+
+# ==============================================================================
+# Stage 2: Minimal Runtime Image (zero compilers, zero Node/Emscripten)
+# ==============================================================================
+FROM ubuntu:26.04 AS runtime
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LIFT_LAB_HOST=0.0.0.0 \
+    LIFT_LAB_PORT=8080 \
+    LIFT_LAB_UI_DIST=/app/ui/dist \
+    LIFT_LAB_DATA_DIR=/var/lib/lift-lab
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+      ca-certificates \
+      libsqlite3-0 \
+      libprotobuf32t64 && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd --system liftlab && \
+    useradd --system --gid liftlab --home-dir /app --shell /usr/sbin/nologin liftlab && \
+    mkdir -p /app/bin /app/ui/dist /var/lib/lift-lab && \
+    chown -R liftlab:liftlab /app /var/lib/lift-lab
+
+COPY --from=builder --chown=liftlab:liftlab /work/ui/dist /app/ui/dist
+COPY --from=builder --chown=liftlab:liftlab /out/bin /app/bin
+
+RUN cat <<'EOF' > /app/entrypoint.sh && chmod 0755 /app/entrypoint.sh && chown liftlab:liftlab /app/entrypoint.sh
+#!/bin/sh
+set -eu
+
+SERVER_BIN="/app/bin/lift-lab-server"
+if [ -x "${SERVER_BIN}" ]; then
+  exec "${SERVER_BIN}" "$@"
+fi
+
+echo "lift-lab-runtime: ${SERVER_BIN} is not present yet (produced in Stage 0.3)." >&2
+echo "lift-lab-runtime: UI assets staged at /app/ui/dist; data volume mounted at /var/lib/lift-lab." >&2
+exit 78
+EOF
+
+EXPOSE 8080
+VOLUME ["/var/lib/lift-lab"]
+
+USER liftlab
+WORKDIR /app
+
+ENTRYPOINT ["/app/entrypoint.sh"]

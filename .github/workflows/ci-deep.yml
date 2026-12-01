@@ -1,0 +1,124 @@
+name: CI Deep Gate
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    tags:
+      - "phase/*"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WS_WORKSPACE: cpp23-web
+  pnpm_config_store_dir: /tmp/.pnpm-store
+
+jobs:
+  fast-gate:
+    name: Fast Gate
+    uses: ./.github/workflows/ci-fast.yml
+
+  cpp-clang-debug:
+    name: C++23 Build & Test (clang-debug)
+    runs-on: ubuntu-latest
+    container:
+      image: ws-workspaces-cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Build and test (clang-debug)
+        run: ./scripts/build.sh clang-debug && ./scripts/test.sh clang-debug
+
+  cpp-asan:
+    name: C++23 Build & Test (asan)
+    runs-on: ubuntu-latest
+    container:
+      image: ws-workspaces-cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Build and test (asan)
+        run: ./scripts/build.sh asan && ./scripts/test.sh asan
+
+  cpp-tsan:
+    name: C++23 Build & Test (tsan)
+    runs-on: ubuntu-latest
+    container:
+      image: ws-workspaces-cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Build and test (tsan)
+        run: ./scripts/build.sh tsan && ./scripts/test.sh tsan
+
+  wasm-parity:
+    name: C++ / WASM Parity Tests
+    runs-on: ubuntu-latest
+    container:
+      image: ws-workspaces-cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Run WASM parity suite
+        run: ./scripts/test_wasm_parity.sh
+
+  ui-e2e:
+    name: UI End-to-End Tests (Playwright)
+    runs-on: ubuntu-latest
+    container:
+      image: ws-workspaces-cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Run Playwright E2E suite
+        run: ./scripts/test_ui.sh e2e
+
+  runtime-image:
+    name: Runtime Container Image Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build runtime container image
+        run: docker build -f deploy/Dockerfile.runtime -t lift-lab-runtime:ci .
+
+      - name: Verify runtime image contains zero build toolchains
+        run: |
+          docker run --rm --entrypoint sh lift-lab-runtime:ci -c '
+            for bin in g++ gcc clang++ clang cmake ninja node pnpm npm emcc em++; do
+              if command -v "$bin" >/dev/null 2>&1; then
+                echo "ERROR: forbidden build tool found in runtime image: $bin" >&2
+                exit 1
+              fi
+            done
+          '
