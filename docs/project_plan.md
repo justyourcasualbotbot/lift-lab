@@ -1,0 +1,776 @@
+# Project Plan — `lift-lab`
+
+- **Document:** Doc 5 (`docs/project_plan.md`)
+- **Status:** Accepted *(2026-12-01)*
+- **Project Name / Root:** `lift-lab`
+- **Inputs:** `docs/base_tech_spec.md`, `docs/cpp23_tech_spec.md`, `docs/typescript_tech_spec.md`, `docs/system_architecture_spec.md`, `docs/web_ui_tech_spec.md`, `docs/project_understanding.md`, `docs/testing_spec.md`, `docs/git_workflow.md`
+
+---
+
+## Global Plan Invariants *(Inlined Reference for Main Agent Scheduling)*
+
+- **Self-contained execution rule:** When dispatching any task, the main agent passes **the owning Stage Brief followed by the Task Brief** as the executor's complete prompt (plus any listed dependency handoff files under `tmp/handoff/<task-id>.md`). Executors never open spec docs or conversation history.
+- **Disjoint parallel surfaces:** Parallel tasks within a stage have provably disjoint `Files touched` lists. Any task touching a shared file is serialized via `Depends on`.
+- **Single git writer:** Code-writing executors never run `git` or `gh`. After Gates 1–2 pass, the main agent invokes the version-control sub-agent (`docs/git_workflow.md` §8) with the exact `Files touched` list.
+- **Four-Gate Closure & Two-Stage Gate 4:** Every stage closes Gates 1–3 before advancing. Every phase pauses after Gates 1–3 with a findings report to the lead (**Token-Check Pause**) → **Gate 4A** (dedicated testing sub-agent runs `tests/phase<N>_user_test.md` first) → **Gate 4B** (lead hands-on verification & sign-off, then version-control sub-agent merges `dev → main` and tags `phase/<N>`).
+- **Timeout realism:** If any test times out, diagnose hang vs. legitimate load under the active preset and verify timer realism before calibrating an explicit per-test/preset override.
+
+---
+
+# Phase 0 — Scaffold, Base Primitives & Offline PWA Shell
+
+**Phase Goal:** Establish the buildable repository skeleton, Protobuf pipeline, initial `ws-base-libs`, minimal `config`/`transport` C++23 app shell, and installable offline-capable custom PWA verifiable in Airplane Mode.
+
+## Stage 0.1 — Workspace Container, Repo Bootstrap, Build Tooling & Protobuf Pipeline
+
+- **Stage ID:** `0.1`
+- **Goal:** Build the isolated dev/build Docker workspace image (`ws-workspaces/cpp23-web`), then create the repository layout, CMake presets, Protobuf codegen pipeline, TypeScript/React/Vite UI scaffold, runtime container/Caddy templates, CI workflows, and canonical `scripts/` wrappers.
+- **Delivers:** Containerized dev/build workspace (`$WS_ROOT/ws-workspaces/cpp23-web/`), root build system, `deps.json`, `schemas/proto/`, `ui/` scaffold, `scripts/`, `.github/workflows/`, `deploy/{Dockerfile.runtime,compose.yaml,Caddyfile.local}`, `README.md`.
+- **Depends on:** None (Phase 0 start; lead creates GitHub repos `ws-workspaces/cpp23-web` and `<account>/lift-lab` before first push).
+- **Stage context:**
+  - **Containerized build boundary:** All compilers, generators, and dev dependencies (GCC 15.2+, Clang 21.1+, CMake 4.x, Ninja, `clang-format`, `clang-tidy`, Emscripten `emcc`, Boost, SQLite3 dev, `protoc`, `buf`, Node 24 LTS, `pnpm` 12.x, Playwright browser deps) live strictly inside the `ws-workspaces-cpp23-web` container (`$WS_ROOT/ws-workspaces/cpp23-web/run.sh`, mounting `$PROJ:/work` and `$WS_ROOT:/ws` as host UID:GID). The host server stays completely clean. Every `scripts/*.sh` wrapper automatically delegates into `run.sh` when not already inside `$WS_WORKSPACE=cpp23-web`.
+  - All paths are relative to project root (`lift-lab/`). Zero absolute paths in project files (only `search_paths` in `deps.json` may reference `$WS_ROOT/ws-libs/`).
+  - C++23 rules: GCC 15.2+ (`libstdc++`) primary, Clang 21.1+ CI cross-check, CMake 4.x + Ninja, `CMakePresets.json` presets `debug`, `release`, `asan`, `tsan`, `wasm` building into `build/<preset>`, `-Wall -Wextra -Werror` on all project targets, plain headers everywhere (no C++ modules).
+  - TypeScript rules: strict ESM TypeScript 5.x + `noUnusedLocals`, `noUnusedParameters`, `noPropertyAccessFromIndexSignature`; `pnpm` 12.x + committed lockfile (exact version pins); Node 24 LTS; Vite + `tsc --noEmit`; Biome (format + lint + import boundary rules); Vitest (L1–L2) + Playwright (L3); React 19 + Tailwind CSS + TanStack Router + Zustand + Dexie.js + `uPlot`.
+  - Protobuf contract: `buf` + `@bufbuild/protobuf` (Protobuf-ES) + `protoc` C++ plugin generating into build-owned generated directories plus `docs/api_projection.md`. Generated files are never hand-edited.
+  - Canonical scripts are the sole invocation vocabulary across briefs, README, and CI: `scripts/gen_proto.sh`, `scripts/build.sh <preset>`, `scripts/test.sh <preset>`, `scripts/lint_cpp.sh`, `scripts/build_ui.sh`, `scripts/test_ui.sh [unit|e2e]`, `scripts/lint_ui.sh`, `scripts/dev_ui.sh`, `scripts/test_wasm_parity.sh`.
+  - Never run `git` or `gh` commands inside code tasks.
+- **Stage gate:**
+  - Gate 1: `ws-workspaces-cpp23-web:latest` image builds cleanly and passes toolchain smoke-check; `scripts/gen_proto.sh`, `scripts/build.sh debug`, `scripts/build.sh wasm`, `scripts/lint_cpp.sh`, `scripts/lint_ui.sh`, `scripts/build_ui.sh` all succeed inside the container with zero warnings.
+  - Gate 2: Smoke C++ Catch2 test (`scripts/test.sh debug`) and smoke Vitest test (`scripts/test_ui.sh unit`) pass inside the container.
+  - Gate 3: `scripts/build.sh asan && scripts/test.sh asan`, Clang 21.1 cross-check, and runtime Docker build (`deploy/Dockerfile.runtime`) pass; `scripts/gen_proto.sh` produces zero diff on re-run.
+
+### Task `0.1.0`
+- **Goal:** Create, build, and smoke-check the containerized dev/build workspace (`$WS_ROOT/ws-workspaces/cpp23-web/`) isolating all compilers, Emscripten, Protobuf/`buf`, Node/`pnpm`, and Playwright dependencies off the host server.
+- **Context:** Follows the exact `$WS_ROOT/ws-workspaces/stm32/` convention: `Dockerfile`, `run.sh` (mounts project at `/work`, `$WS_ROOT` at `/ws`, sets `WS_ROOT=/ws` and `WS_WORKSPACE=cpp23-web`, runs as host `$(id -u):$(id -g)` with writable cache/home paths under `/tmp` or mounted cache volume), `.gitignore`, and `README.md`. Smoke-check runs inside `Dockerfile` or immediately after `docker build` to verify every pinned tool version (`g++`, `clang++`, `cmake`, `ninja`, `emcc`, `protoc`, `buf`, `sqlite3`, `node`, `pnpm`). Lead creates `ws-workspaces/cpp23-web` repo before version-control sub-agent pushes.
+- **Inputs:** None.
+- **Outputs:** `$WS_ROOT/ws-workspaces/cpp23-web/` (`Dockerfile`, `run.sh`, `.gitignore`, `README.md`) and local image `ws-workspaces-cpp23-web:latest`.
+- **Files touched:** `$WS_ROOT/ws-workspaces/cpp23-web/Dockerfile`, `$WS_ROOT/ws-workspaces/cpp23-web/run.sh`, `$WS_ROOT/ws-workspaces/cpp23-web/.gitignore`, `$WS_ROOT/ws-workspaces/cpp23-web/README.md`.
+- **Steps:**
+  1. Author `Dockerfile` installing pinned GCC 15+, Clang 21+, CMake 4+, Ninja, `clang-format`, `clang-tidy`, Boost dev, SQLite3 dev, Emscripten SDK (`emcc`), `protoc`, `buf`, Node 24 LTS, `pnpm` 12+, and Playwright system browser dependencies, with a build-time version & tiny C++23/WASM/Node smoke-check.
+  2. Author executable `run.sh` mirroring the `stm32/run.sh` contract (project at `/work`, `$WS_ROOT` at `/ws`, host UID:GID, optional port forwarding flag for `dev_ui.sh` / E2E).
+  3. Build `ws-workspaces-cpp23-web:latest`, run smoke verification via `run.sh`, and write `README.md`.
+- **Tests:** `docker build -t ws-workspaces-cpp23-web:latest .` succeeds and `$WS_ROOT/ws-workspaces/cpp23-web/run.sh` verifies every required toolchain binary and versions cleanly without touching host packages.
+- **Depends on:** None.
+- **Handoff note:** Write `tmp/handoff/0.1.0.md` recording exact installed tool versions inside `ws-workspaces-cpp23-web:latest`, Emscripten toolchain file path inside container, and `run.sh` invocation contract.
+
+### Task `0.1.1`
+- **Goal:** Create `.gitignore`, root C++23/CMake scaffold, `deps.json` schema/manifest, and canonical C++ `scripts/` wrappers delegating into `ws-workspaces/cpp23-web/run.sh`.
+- **Context:** CMake presets must expose `debug`, `release`, `asan`, `tsan`, and `wasm` (Emscripten toolchain file from container) outputting to `build/<preset>`. Include Catch2 v3 in `deps.json` and one smoke test under `tests/cpp/smoke_test.cpp` so CTest passes immediately. Enforce `-Wall -Wextra -Werror` on all project targets. Each script in `scripts/` checks `[ "${WS_WORKSPACE:-}" = "cpp23-web" ]` and auto-invokes `$WS_ROOT/ws-workspaces/cpp23-web/run.sh` when executed on the host.
+- **Inputs:** `0.1.0` (`tmp/handoff/0.1.0.md`).
+- **Outputs:** `.gitignore`, `CMakeLists.txt`, `CMakePresets.json`, `cmake/warnings.cmake`, `deps.json`, `schemas/deps.schema.json`, `scripts/_in_workspace.sh`, `scripts/portmap.sh`, `scripts/build.sh`, `scripts/test.sh`, `scripts/lint_cpp.sh`, `tests/cpp/smoke_test.cpp`.
+- **Files touched:** `.gitignore`, `CMakeLists.txt`, `CMakePresets.json`, `cmake/warnings.cmake`, `deps.json`, `schemas/deps.schema.json`, `scripts/_in_workspace.sh`, `scripts/portmap.sh`, `scripts/build.sh`, `scripts/test.sh`, `scripts/lint_cpp.sh`, `tests/cpp/smoke_test.cpp`.
+- **Steps:**
+  1. Write `.gitignore` excluding `build/`, `tmp/`, `ui/dist/`, `ui/node_modules/`, `*.db*`, `*.log`, `.env*`, and local certs.
+  2. Create `CMakePresets.json` (`debug`, `release`, `asan`, `tsan`, `wasm`), `cmake/warnings.cmake` (`-Wall -Wextra -Werror`), and root `CMakeLists.txt` enabling C++23, CTest, and `deps.json` consumption.
+  3. Create `deps.json` and `schemas/deps.schema.json` pinning Catch2 v3 (and declaring `$WS_ROOT/ws-libs/` search path).
+  4. Install the thin `scripts/portmap.sh` wrapper via `~/.ops-toolkit/portmap/install.sh --into-project` (never vendor `portmap.py`), write `scripts/_in_workspace.sh` container trampoline plus executable `scripts/build.sh`, `scripts/test.sh`, `scripts/lint_cpp.sh` invoking presets verbatim, and `tests/cpp/smoke_test.cpp`.
+- **Tests:** `scripts/build.sh debug && scripts/test.sh debug && scripts/lint_cpp.sh`.
+- **Depends on:** `0.1.0`.
+- **Handoff note:** Write `tmp/handoff/0.1.1.md` listing exact CMake target names, Catch2 link target, and container trampoline usage.
+
+### Task `0.1.2`
+- **Goal:** Set up the Protobuf schema pipeline (`buf` + `protoc` C++ + `@bufbuild/protobuf`) and `scripts/gen_proto.sh`.
+- **Context:** Schemas live under `schemas/proto/`. `scripts/gen_proto.sh` must be deterministic (idempotent re-run produces zero diff), emit C++23 headers/sources into `generated/cpp/`, strict-ESM TS modules into `ui/src/generated/proto/`, and a human-readable `docs/api_projection.md` summary.
+- **Inputs:** `0.1.1` (`CMakeLists.txt`, `scripts/build.sh`).
+- **Outputs:** `buf.yaml`, `buf.gen.yaml`, `schemas/proto/common.proto`, `scripts/gen_proto.sh`, `docs/api_projection.md`.
+- **Files touched:** `buf.yaml`, `buf.gen.yaml`, `schemas/proto/common.proto`, `scripts/gen_proto.sh`, `docs/api_projection.md`.
+- **Steps:**
+  1. Define `schemas/proto/common.proto` containing shared wire primitives (`Uuid`, `TimestampMs`, `WeightUnit`, `ErrorPayload`, `HealthStatus`).
+  2. Configure `buf.yaml` (lint/breaking rules) and `buf.gen.yaml` targeting C++23 and `@bufbuild/protobuf` (strict ESM).
+  3. Implement `scripts/gen_proto.sh` running `buf lint`, code generation, and `docs/api_projection.md` regeneration.
+- **Tests:** `scripts/gen_proto.sh` succeeds twice consecutively with clean diff on the second run.
+- **Depends on:** `0.1.1`.
+- **Handoff note:** Write `tmp/handoff/0.1.2.md` with exact generated C++ include path and TS import path for proto types.
+
+### Task `0.1.3`
+- **Goal:** Scaffold the `ui/` TypeScript + React 19 + Vite + Tailwind + Biome + Vitest + Playwright project and canonical `scripts/*_ui.sh` wrappers.
+- **Context:** Runs in parallel with `0.1.2` (disjoint file surfaces). Configure `ui/tsconfig.json` with strict mode plus `noUnusedLocals`, `noUnusedParameters`, `noPropertyAccessFromIndexSignature`, and bundler module resolution. Configure Biome as single formatter/linter with import boundary rules preventing UI components from bypassing the contract layer. Emitted `ui/dist/` uses content-hashed filenames and hidden source maps.
+- **Inputs:** `0.1.1` (`.gitignore`).
+- **Outputs:** `ui/package.json`, `ui/pnpm-lock.yaml`, `ui/tsconfig.json`, `ui/vite.config.ts`, `ui/biome.json`, `ui/vitest.config.ts`, `ui/playwright.config.ts`, `ui/index.html`, `ui/src/main.tsx`, `ui/src/styles/tokens.css`, `ui/tests/smoke.test.ts`, `scripts/build_ui.sh`, `scripts/test_ui.sh`, `scripts/lint_ui.sh`, `scripts/dev_ui.sh`, `scripts/test_wasm_parity.sh`.
+- **Files touched:** `ui/package.json`, `ui/pnpm-lock.yaml`, `ui/tsconfig.json`, `ui/vite.config.ts`, `ui/biome.json`, `ui/vitest.config.ts`, `ui/playwright.config.ts`, `ui/index.html`, `ui/src/main.tsx`, `ui/src/styles/tokens.css`, `ui/tests/smoke.test.ts`, `scripts/build_ui.sh`, `scripts/test_ui.sh`, `scripts/lint_ui.sh`, `scripts/dev_ui.sh`, `scripts/test_wasm_parity.sh`.
+- **Steps:**
+  1. Initialize `ui/package.json` with exact pinned versions (`react`, `react-dom`, `vite`, `tailwindcss`, `@tanstack/react-router`, `zustand`, `dexie`, `@bufbuild/protobuf`, `uplot`, `@biomejs/biome`, `vitest`, `@playwright/test`) and generate `ui/pnpm-lock.yaml`.
+  2. Configure `ui/tsconfig.json`, `ui/vite.config.ts` (content hashes, hidden source maps, dev proxy to local backend), `ui/biome.json`, `ui/vitest.config.ts` (`5 s` test timeout), `ui/playwright.config.ts` (`60 s` spec timeout, Desktop `1440×900` & Mobile `390×844` projects).
+  3. Create `ui/src/styles/tokens.css` (Light + Dark Tailwind design tokens), minimal `ui/src/main.tsx`, `ui/tests/smoke.test.ts`, and executable `scripts/build_ui.sh` (with gzipped bundle size assertion `≤ 500 KB`), `scripts/test_ui.sh`, `scripts/lint_ui.sh`, `scripts/dev_ui.sh`, `scripts/test_wasm_parity.sh` stub.
+- **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit`.
+- **Depends on:** `0.1.1`.
+- **Handoff note:** Write `tmp/handoff/0.1.3.md` recording exact pinned TypeScript/Node/pnpm/Vite versions and script invocation flags.
+
+### Task `0.1.4`
+- **Goal:** Add GitHub Actions fast/deep CI workflows (using the workspace image), minimal runtime container + Caddy LAN TLS deployment files, and `README.md` with the verbatim canonical command set.
+- **Context:** CI YAML must invoke **only** canonical `scripts/` wrappers inside the pinned `ws-workspaces-cpp23-web` container—never raw compiler or bundler flags. `deploy/Dockerfile.runtime` packages only the release `lift-lab` binary + `ui/dist/` + SQLite runtime libs (zero compilers/dev tools); `deploy/compose.yaml` pairs it with Caddy (`deploy/Caddyfile.local`) for local-CA LAN HTTPS so mobile browsers allow PWA Service Workers while keeping the host server clean.
+- **Inputs:** `0.1.2`, `0.1.3`.
+- **Outputs:** `.github/workflows/ci-fast.yml`, `.github/workflows/ci-deep.yml`, `deploy/Dockerfile.runtime`, `deploy/compose.yaml`, `deploy/Caddyfile.local`, `README.md`.
+- **Files touched:** `.github/workflows/ci-fast.yml`, `.github/workflows/ci-deep.yml`, `deploy/Dockerfile.runtime`, `deploy/compose.yaml`, `deploy/Caddyfile.local`, `README.md`.
+- **Steps:**
+  1. Author `.github/workflows/ci-fast.yml` (push/branch: `gen_proto.sh` clean check, GCC `debug` build+test, `wasm` build, `lint_cpp.sh`, `lint_ui.sh`, `build_ui.sh`, `test_ui.sh unit`).
+  2. Author `.github/workflows/ci-deep.yml` (PR to `main` & `phase/*` tags: Fast Gate + Clang 21.1 cross-check, `asan`, `tsan`, `test_wasm_parity.sh`, `test.sh integration`, `test_ui.sh e2e`).
+  3. Author `deploy/Dockerfile.runtime`, `deploy/compose.yaml`, `deploy/Caddyfile.local`, and `README.md` documenting Docker workspace prerequisites and verbatim canonical `scripts/` commands.
+- **Tests:** Validate YAML syntax, verify `deploy/Dockerfile.runtime` syntax/buildability, and run local fast-gate scripts end-to-end inside the container.
+- **Depends on:** `0.1.2`, `0.1.3`.
+- **Handoff note:** Write `tmp/handoff/0.1.4.md` confirming CI job names, runtime container ports, and Caddy local bind config.
+
+---
+
+## Stage 0.2 — Base Libraries Workshop & Promotion (`ws-base-libs`)
+
+- **Stage ID:** `0.2`
+- **Goal:** Build, standalone-test, and promote the four reusable base libraries (`ws-error-cpp23`, `ws-error-typescript`, `ws-bus-cpp23`, `ws-config-cpp23`) to `ws-base-libs`, then pin and consume them uniformly through `deps.json`.
+- **Delivers:** Tagged `v0.1.0` repos in `ws-base-libs`, updated `deps.json` & `ui/package.json` pins, empty `libs/base/` workshop.
+- **Depends on:** `0.1`.
+- **Stage context:**
+  - Base libs are **domain-free reusable primitives**: zero references to `lift-lab`, workouts, or project types.
+  - Workshop lifecycle: develop and standalone-test inside `libs/base/<name>/` → promote to `ws-base-libs/<name>` (lead creates GitHub repos; version-control sub-agent pushes & tags `v0.1.0`) → pin in `deps.json` linked from `$WS_ROOT/ws-libs/` → delete `libs/base/<name>/` copy. No consumer ever includes or links `libs/base/`.
+  - C++23 naming & error contract: `ws-error-cpp23` provides `ws::Error<CodeEnum>` (code + optional message + optional source location) and `ws::Result<T, CodeEnum>` (`std::expected` realization); exceptions never cross public boundaries.
+  - `ws-bus-cpp23` provides typed in-process event publish (broadcast, past-tense), directed command dispatch (single handler per command type/target, imperative), correlation ID propagation, bounded per-system ring buffers with explicit overflow policy (`DropOldest | DropNewest | Reject`), and serial per-system dispatch.
+  - `ws-config-cpp23` provides three-tier config merge (`defaults → system → user`), strict whitelist validation (fail loud naming invalid/non-whitelisted keys), and field-level hot-reload diffing with `requires_restart` flags.
+- **Stage gate:**
+  - Gate 1: All 4 libs build standalone with zero warnings.
+  - Gate 2: Standalone unit tests pass (`debug`, `asan`, `tsan` for C++23 libs; Vitest + Biome for TS lib).
+  - Gate 3: Root project links promoted libs strictly through `deps.json` / `$WS_ROOT/ws-libs/` with `libs/base/` empty.
+
+### Task `0.2.1`
+- **Goal:** Author and standalone-test `ws-error-cpp23` in `libs/base/ws-error-cpp23/`.
+- **Context:** Public header root `include/ws/error/result.hpp`; CMake target `ws-error-cpp23`. Zero project dependencies.
+- **Inputs:** `0.1.1`.
+- **Outputs:** `libs/base/ws-error-cpp23/` (`CMakeLists.txt`, `include/ws/error/result.hpp`, `tests/error_test.cpp`).
+- **Files touched:** `libs/base/ws-error-cpp23/CMakeLists.txt`, `libs/base/ws-error-cpp23/include/ws/error/result.hpp`, `libs/base/ws-error-cpp23/tests/error_test.cpp`.
+- **Steps:**
+  1. Implement `ws::Error<Code>` and `ws::Result<T, Code>` with optional context message, source trace, and monadic helpers.
+  2. Write standalone Catch2 unit tests covering success, typed error propagation, context formatting, and `void` result specialization.
+- **Tests:** Standalone configure/build/test under `debug`, `asan`, and `tsan` (timeout `≤ 5 s`/case).
+- **Depends on:** `0.1.1`.
+- **Handoff note:** Write `tmp/handoff/0.2.1.md` with public header path, namespace, and CMake target name.
+
+### Task `0.2.2`
+- **Goal:** Author and standalone-test `ws-error-typescript` in `libs/base/ws-error-typescript/`.
+- **Context:** Runs in parallel with `0.2.1`. Strict ESM TypeScript package providing `Result<T, Code>`, `ErrorValue<Code>`, `ok()`, `err()`, and exhaustive error-display map builder with mandatory fallback arm.
+- **Inputs:** `0.1.3`.
+- **Outputs:** `libs/base/ws-error-typescript/` (`package.json`, `tsconfig.json`, `src/index.ts`, `tests/result.test.ts`).
+- **Files touched:** `libs/base/ws-error-typescript/package.json`, `libs/base/ws-error-typescript/tsconfig.json`, `libs/base/ws-error-typescript/src/index.ts`, `libs/base/ws-error-typescript/tests/result.test.ts`.
+- **Steps:**
+  1. Implement `ErrorValue<Code>`, `Result<T, Code>`, `ok`, `err`, `isOk`, `isErr`, and `createErrorDisplayMap` (requiring a fallback arm for unknown codes).
+  2. Write standalone Vitest unit tests verifying known codes, unknown code fallback, and type narrowing.
+- **Tests:** Standalone Biome lint, `tsc --noEmit`, and Vitest pass.
+- **Depends on:** `0.1.3`.
+- **Handoff note:** Write `tmp/handoff/0.2.2.md` with exported symbol signatures and package name.
+
+### Task `0.2.3`
+- **Goal:** Author and standalone-test `ws-bus-cpp23` and `ws-config-cpp23` in `libs/base/`.
+- **Context:** Both consume `ws-error-cpp23`'s error/result contract. `ws-bus-cpp23` must guarantee non-recursive enqueue-on-publish, single-handler command routing, correlation ID tagging, bounded ring-buffer overflow reporting, and clean drain before shutdown. `ws-config-cpp23` must guarantee fail-loud rejection of non-whitelisted Tier-3 user fields and field-level diff output separating hot-applicable changes from `requires_restart` changes.
+- **Inputs:** `0.2.1` (`tmp/handoff/0.2.1.md`).
+- **Outputs:** `libs/base/ws-bus-cpp23/*`, `libs/base/ws-config-cpp23/*`.
+- **Files touched:** `libs/base/ws-bus-cpp23/CMakeLists.txt`, `libs/base/ws-bus-cpp23/include/ws/bus/bus.hpp`, `libs/base/ws-bus-cpp23/include/ws/bus/ring_buffer.hpp`, `libs/base/ws-bus-cpp23/src/bus.cpp`, `libs/base/ws-bus-cpp23/tests/bus_test.cpp`, `libs/base/ws-config-cpp23/CMakeLists.txt`, `libs/base/ws-config-cpp23/include/ws/config/config_loader.hpp`, `libs/base/ws-config-cpp23/src/config_loader.cpp`, `libs/base/ws-config-cpp23/tests/config_test.cpp`.
+- **Steps:**
+  1. Implement `ws-bus-cpp23` (typed event broadcast, directed command dispatch, correlation IDs, bounded ring buffers, serial per-system inbox drain).
+  2. Implement `ws-config-cpp23` (three-tier JSON merge, whitelist validator, field-level hot-reload diff with `requires_restart` reporting).
+  3. Write standalone Catch2 tests covering ring-buffer overflow, concurrent publisher/consumer stress under `tsan`, correlation routing, non-whitelisted key rejection, and hot vs. restart-required diffs.
+- **Tests:** Standalone build & tests under `debug`, `asan`, and `tsan`.
+- **Depends on:** `0.2.1`.
+- **Handoff note:** Write `tmp/handoff/0.2.3.md` with exact public API signatures and CMake targets for both libs.
+
+### Task `0.2.4`
+- **Goal:** Promote all four base libs to `ws-base-libs` (`v0.1.0`), pin in `deps.json`, sync into `$WS_ROOT/ws-libs/`, and retire workshop copies.
+- **Context:** Lead creates the 4 GitHub repos under `ws-base-libs` first; version-control sub-agent pushes and tags `v0.1.0`; manifest update lands in its own dedicated commit.
+- **Inputs:** `0.2.2`, `0.2.3`.
+- **Outputs:** Updated `deps.json`, `ui/package.json`, `ui/pnpm-lock.yaml`, removed `libs/base/*`.
+- **Files touched:** `deps.json`, `ui/package.json`, `ui/pnpm-lock.yaml`, `CMakeLists.txt`.
+- **Steps:**
+  1. Request lead creation of `ws-base-libs/{ws-error-cpp23,ws-bus-cpp23,ws-config-cpp23,ws-error-typescript}` and verify reachability.
+  2. Push & tag `v0.1.0` for each repo via version-control sub-agent; sync into `$WS_ROOT/ws-libs/`.
+  3. Pin exact refs in `deps.json` and `ui/package.json`, wire targets in `CMakeLists.txt`, delete `libs/base/` workshop copies, and verify clean project build.
+- **Tests:** `scripts/build.sh debug && scripts/test.sh debug && scripts/lint_ui.sh && scripts/test_ui.sh unit`.
+- **Depends on:** `0.2.2`, `0.2.3`.
+- **Handoff note:** Write `tmp/handoff/0.2.4.md` listing pinned SHAs/tags in `deps.json`.
+
+---
+
+## Stage 0.3 — App Shell, `config` & `transport` Skeleton + Custom Offline PWA
+
+- **Stage ID:** `0.3`
+- **Goal:** Wire the four-artifact C++23 App layer with live `config` and `transport` systems serving the installable offline-capable custom PWA shell.
+- **Delivers:** Runnable `lift-lab` server (`GET /health`, `GET /config/ui`, static `ui/dist/`), custom Service Worker + Web App Manifest + Dexie v1 store + Light/Dark theme shell, and `tests/phase0_user_test.md`.
+- **Depends on:** `0.2`, `0.1.4`.
+- **Stage context:**
+  - App layer 4-artifact split (enforced by CMake target visibility): `include/user/user_api.h` (only header user code may include), build-generated `generated/include/user/user_types.h`, hidden `src/app/app_api.cpp` (wires systems at startup, orchestrates via bus only after start, drains bus and calls `stop()` in reverse order on shutdown), and user entry point `app/main.cpp` (only creates app & calls `start()`).
+  - `config` watches `config/app.json` and `config/ui.json`, fails loud on unknown/invalid keys.
+  - `transport` uses Boost.Beast (Asio) HTTP/1.1 + WebSocket listener, serves content-hashed `ui/dist/`, `/health`, and `/config/ui`.
+  - Custom PWA Service Worker (`ui/public/sw.js`) caches app shell assets by build hash (cache-first for static assets, network-first for `/api` & `/config/ui`), ensuring full Airplane-Mode boot with zero network calls.
+- **Stage gate (Phase 0 Gate):**
+  - Gate 1: `scripts/build.sh debug`, `scripts/lint_cpp.sh`, `scripts/lint_ui.sh`, `scripts/build_ui.sh` green.
+  - Gate 2: `config` & `transport` standalone Catch2 tests + UI Vitest L1/L2 tests (including fail-loud `config/ui.json` check) pass.
+  - Gate 3: `asan` + `tsan` + Clang cross-check + Playwright offline Airplane-Mode boot test (`< 1500 ms` cold offline boot, `≤ 500 KB` gzipped bundle).
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/phase0_user_test.md`) → **Gate 4B** (lead verifies PWA install & Airplane-Mode boot, approves `phase/0` tag).
+
+### Task `0.3.1`
+- **Goal:** Implement `config` system, `transport` Boost.Beast skeleton, and the 4-artifact C++23 App layer (`include/user/user_api.h`, generated `user_types.h`, `src/app/app_api.cpp`, `app/main.cpp`).
+- **Context:** User target `lift_lab_app` links only `user_api` and cannot include internal headers under `src/` (verified by compile-failure or CMake visibility test). Pin Boost.Beast/Asio and `nlohmann/json` in `deps.json`.
+- **Inputs:** `0.2.4`, `0.1.2`.
+- **Outputs:** `include/user/user_api.h`, `src/app/app_api.cpp`, `app/main.cpp`, `src/systems/config/*`, `src/systems/transport/*`, `config/app.json`, `config/ui.json`, `cmake/gen_user_types.cmake`, `tests/cpp/config_system_test.cpp`, `tests/cpp/transport_system_test.cpp`.
+- **Files touched:** `deps.json`, `CMakeLists.txt`, `cmake/gen_user_types.cmake`, `include/user/user_api.h`, `src/app/app_api.cpp`, `app/main.cpp`, `src/systems/config/config_system.hpp`, `src/systems/config/config_system.cpp`, `src/systems/transport/transport_system.hpp`, `src/systems/transport/transport_system.cpp`, `config/app.json`, `config/ui.json`, `tests/cpp/config_system_test.cpp`, `tests/cpp/transport_system_test.cpp`.
+- **Steps:**
+  1. Add Boost.Asio/Beast and `nlohmann/json` pins to `deps.json` and CMake wiring.
+  2. Implement `config` system (3-tier load, whitelist enforcement, `config/ui.json` serving via `GetUiRuntimeConfig`) with standalone Catch2 tests against in-process bus.
+  3. Implement `transport` Boost.Beast HTTP/WS server (`/health`, `/config/ui`, static `ui/dist/`, auth middleware seam defaulting to `local_single_user`) with standalone Catch2 tests.
+  4. Implement `cmake/gen_user_types.cmake`, `include/user/user_api.h`, hidden `src/app/app_api.cpp`, and `app/main.cpp`.
+- **Tests:** `scripts/build.sh debug && scripts/test.sh debug && scripts/build.sh asan && scripts/test.sh asan && scripts/build.sh tsan && scripts/test.sh tsan`.
+- **Depends on:** `0.2.4`, `0.1.2`.
+- **Handoff note:** Write `tmp/handoff/0.3.1.md` with binary run path, default bind port, and `/config/ui` schema.
+
+### Task `0.3.2`
+- **Goal:** Build the custom offline PWA shell (manifest, Service Worker, Dexie v1, TanStack Router, Zustand shell store, Light/Dark theme switcher) and `tests/phase0_user_test.md`.
+- **Context:** Runs in parallel with `0.3.1`. Must fail loud visibly in dev mode if `/config/ui` contains unknown keys. Must render responsive Desktop vs. Phone layout shell and load cleanly offline after initial visit.
+- **Inputs:** `0.1.3`, `0.2.4`.
+- **Outputs:** `ui/public/manifest.webmanifest`, `ui/public/sw.js`, `ui/src/pwa/registerSw.ts`, `ui/src/storage/db.ts`, `ui/src/config/uiConfig.ts`, `ui/src/routes/*`, `ui/src/stores/shellStore.ts`, `ui/tests/pwa_shell.test.ts`, `ui/e2e/phase0_offline_boot.spec.ts`, `tests/phase0_user_test.md`.
+- **Files touched:** `ui/public/manifest.webmanifest`, `ui/public/sw.js`, `ui/src/pwa/registerSw.ts`, `ui/src/storage/db.ts`, `ui/src/config/uiConfig.ts`, `ui/src/routes/__root.tsx`, `ui/src/routes/index.tsx`, `ui/src/stores/shellStore.ts`, `ui/src/main.tsx`, `ui/tests/pwa_shell.test.ts`, `ui/e2e/phase0_offline_boot.spec.ts`, `tests/phase0_user_test.md`.
+- **Steps:**
+  1. Author `manifest.webmanifest`, versioned `sw.js`, and `registerSw.ts` with explicit offline-ready state reporting.
+  2. Author Dexie v1 database (`ui/src/storage/db.ts`), `uiConfig.ts` (strict validation + dev fail-loud banner), Light/Dark theme toggle, and responsive Desktop/Phone navigation shell via TanStack Router.
+  3. Write Vitest L1/L2 tests, Playwright offline Airplane-Mode boot E2E test, and Gate-4 checklist `tests/phase0_user_test.md`.
+- **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit` (plus `scripts/test_ui.sh e2e` at Stage 0.3 Gate 3).
+- **Depends on:** `0.1.3`, `0.2.4`.
+- **Handoff note:** Write `tmp/handoff/0.3.2.md` with Service Worker cache version key and Dexie schema version.
+
+---
+
+# Phase 1 — Core Domain, Two-Tier Registry & Desktop Authoring
+
+**Phase Goal:** Deliver the complete SQLite WAL persistence layer, two-tier exercise registry, collapsed equipment setup profiles, unified set/cluster schema, and Desktop Program & Mesocycle Builder with live muscle-group frequency/volume balance preview.
+
+## Stage 1.1 — Protobuf Domain Contracts & Pure `lift_core` Validators
+
+- **Stage ID:** `1.1`
+- **Goal:** Define canonical Protobuf domain/authoring contracts and implement pure zero-I/O domain validation & math in `lift_core`.
+- **Delivers:** `schemas/proto/domain.proto`, `schemas/proto/catalog_api.proto`, generated C++/TS types + `docs/api_projection.md`, pure `lift_core` C++23 library.
+- **Depends on:** `0.3` (Phase 0 closed).
+- **Stage context:**
+  - `lift_core` has **zero I/O, zero SQLite, zero Boost dependencies** so it compiles cleanly both natively (GCC/Clang) and to Emscripten WASM (`wasm` preset).
+  - Domain invariants enforced in `lift_core`: `MasterExercise` is append-only; `is_benchmark == true` is legal only when `structural_type == standard` and `is_benchmark_eligible == true`; `starting_weight` is optional; unified `PerformedSet` contains ordered `SetClusterEntry[]` covering `primary`, `dropset`, `myorep_mini`, `myorep_match_mini`, `long_length_partial`; `avg_rep_time_sec` is `null` (distinct from `0`) when untimed; muscle-group balance counts `1.0` per primary set and configured fractional weight (`0.5` default) per secondary set.
+  - All user-owned entities carry `user_id`.
+- **Stage gate:**
+  - Gate 1: `scripts/gen_proto.sh`, `scripts/build.sh debug`, `scripts/build.sh wasm`, `scripts/lint_cpp.sh` clean.
+  - Gate 2: `lift_core` Catch2 unit tests pass all domain/set/benchmark/balance invariants.
+  - Gate 3: `asan`, `tsan`, and Clang 21.1 pass.
+
+### Task `1.1.1`
+- **Goal:** Author `schemas/proto/domain.proto` and `schemas/proto/catalog_api.proto` and regenerate C++/TS contracts and `docs/api_projection.md`.
+- **Context:** Cover `MuscleGroup`, `MasterExercise`, `UserExerciseOverlay`, `EquipmentSetupProfile`, `PinnedNote`, `SessionLogNote`, `Program`, `Mesocycle`, `WorkoutSplitDay`, `ProgramExerciseSlot`, `WorkoutSession`, `PerformedExercise`, `PerformedSet`, `SetClusterEntry`, `ScheduleAdjustment`, `MuscleGroupBalanceState`, and catalog CRUD envelopes.
+- **Inputs:** `0.1.2`.
+- **Outputs:** `schemas/proto/domain.proto`, `schemas/proto/catalog_api.proto`, updated `docs/api_projection.md`, generated C++/TS proto outputs.
+- **Files touched:** `schemas/proto/domain.proto`, `schemas/proto/catalog_api.proto`, `docs/api_projection.md`.
+- **Steps:**
+  1. Define all domain entities and enums (structural types, intensifier cluster types, mesocycle phases, skipped-day/muscle-group resolution modes) with `user_id` scoping on user-owned records.
+  2. Define catalog & program authoring request/response envelopes and run `scripts/gen_proto.sh`.
+- **Tests:** `scripts/gen_proto.sh` passes `buf lint` and regenerates cleanly; `scripts/build.sh debug && scripts/lint_ui.sh`.
+- **Depends on:** `0.3.1`, `0.3.2`.
+- **Handoff note:** Write `tmp/handoff/1.1.1.md` listing message names and package namespaces.
+
+### Task `1.1.2`
+- **Goal:** Implement pure C++23 `lift_core` domain validators, e1RM/rep-time math, equipment increment quantization, and muscle-group frequency/effective-set calculators.
+- **Context:** Compiles under both native presets and `wasm` preset. Uses `ws-error-cpp23` error values; no exceptions cross boundaries.
+- **Inputs:** `1.1.1`.
+- **Outputs:** `src/core/lift_core/*`, `tests/cpp/lift_core_domain_test.cpp`.
+- **Files touched:** `CMakeLists.txt`, `src/core/lift_core/CMakeLists.txt`, `src/core/lift_core/include/lift_core/validators.hpp`, `src/core/lift_core/include/lift_core/metrics.hpp`, `src/core/lift_core/include/lift_core/balance.hpp`, `src/core/lift_core/src/validators.cpp`, `src/core/lift_core/src/metrics.cpp`, `src/core/lift_core/src/balance.cpp`, `tests/cpp/lift_core_domain_test.cpp`.
+- **Steps:**
+  1. Implement unified `PerformedSet`/`SetClusterEntry[]` validator, Benchmark eligibility validator, and `ScheduleAdjustment` validator.
+  2. Implement e1RM estimator, `avg_rep_time_sec` (preserving untimed `nullopt`), equipment increment quantizer (`kg`/`lb`), and rolling 7-day muscle-group frequency + effective-set balance calculator.
+  3. Write Catch2 unit tests covering every structural type, intensifier combination, benchmark rejection cases, and frequency over/under-training thresholds.
+- **Tests:** `scripts/build.sh debug && scripts/test.sh debug && scripts/build.sh wasm`.
+- **Depends on:** `1.1.1`.
+- **Handoff note:** Write `tmp/handoff/1.1.2.md` documenting `lift_core` public header signatures and CMake target.
+
+---
+
+## Stage 1.2 — `persistence` & `catalog_program` C++23 Systems
+
+- **Stage ID:** `1.2`
+- **Goal:** Implement SQLite WAL persistence (`user_id`-scoped) and the `catalog_program` bus-mediated system, wired into `transport` HTTP/Protobuf routes.
+- **Delivers:** `persistence` system, `catalog_program` system, SQLite migrations + master exercise seed data, wired Desktop authoring endpoints, 1-year SQLite storage/latency budget test.
+- **Depends on:** `1.1`.
+- **Stage context:**
+  - Every system is tested standalone against an in-process bus (no second real system in unit tests).
+  - SQLite runs in WAL mode with foreign keys enabled; keep SQL standard and encapsulated behind `persistence` repository interfaces so future multi-user PostgreSQL migration touches only `persistence`.
+  - `MasterExercise` rows are strictly append-only (no DELETE/destructive UPDATE). All user queries filter explicitly by `user_id`.
+- **Stage gate:**
+  - Gate 1: `scripts/build.sh debug && scripts/lint_cpp.sh` clean.
+  - Gate 2: Standalone Catch2 unit tests for `persistence` (incl. tenant isolation & 1-year storage/latency budgets: `< 15 MB` target / `≤ 30 MB` CI, analytics query `< 150 ms` CI) and `catalog_program` pass.
+  - Gate 3: Full-app integration test against real SQLite WAL & Boost.Beast server + `asan`/`tsan` pass.
+
+### Task `1.2.1`
+- **Goal:** Implement the `persistence` C++23 system (SQLite WAL, migrations, `user_id`-scoped repositories, append-only ledger tables, backup/export).
+- **Context:** Pin SQLite3 in `deps.json`. Include synthetic 1-year volume growth test (~200 sessions / ~4,000 sets) asserting DB size `≤ 30 MB` and analytics window query `< 150 ms`.
+- **Inputs:** `1.1.1`.
+- **Outputs:** `migrations/0001_initial.sql`, `src/systems/persistence/*`, `tests/cpp/persistence_system_test.cpp`.
+- **Files touched:** `deps.json`, `migrations/0001_initial.sql`, `src/systems/persistence/persistence_system.hpp`, `src/systems/persistence/persistence_system.cpp`, `src/systems/persistence/sqlite_store.hpp`, `src/systems/persistence/sqlite_store.cpp`, `tests/cpp/persistence_system_test.cpp`.
+- **Steps:**
+  1. Author `migrations/0001_initial.sql` with global `muscle_groups` & `master_exercises` tables and `user_id`-scoped tables for overlays, setup profiles, pinned notes, programs, mesocycles, split days, slots, sessions, performed exercises/sets, session notes, schedule adjustments, and recommendations.
+  2. Implement `persistence` bus command handlers, WAL checkpointing, migration runner, and user-data export.
+  3. Write standalone Catch2 tests for migrations, append-only immutability, multi-user `user_id` isolation, and the 1-year storage/query-latency budget.
+- **Tests:** `scripts/build.sh debug && scripts/test.sh debug`.
+- **Depends on:** `1.1.1`.
+- **Handoff note:** Write `tmp/handoff/1.2.1.md` with migration version and bus command/event payloads.
+
+### Task `1.2.2`
+- **Goal:** Implement the `catalog_program` C++23 system (master exercise seed, overlay/archive, collapsed equipment profiles, pinned notes, program & mesocycle builder, benchmark validation).
+- **Context:** Runs in parallel with `1.2.1`. Uses `lift_core` validators and communicates with `persistence` solely via bus commands/events.
+- **Inputs:** `1.1.2`.
+- **Outputs:** `config/master_exercises_seed.json`, `src/systems/catalog_program/*`, `tests/cpp/catalog_program_system_test.cpp`.
+- **Files touched:** `config/master_exercises_seed.json`, `src/systems/catalog_program/catalog_program_system.hpp`, `src/systems/catalog_program/catalog_program_system.cpp`, `tests/cpp/catalog_program_system_test.cpp`.
+- **Steps:**
+  1. Author baseline append-only `config/master_exercises_seed.json` covering major muscle groups and standard/variation exercises.
+  2. Implement `catalog_program` bus handlers (`AppendMasterExercise`, `UpdateUserExerciseOverlay`, `SaveEquipmentProfile`, `UpsertPinnedNote`, `DismissPinnedNote`, `CreateOrUpdateProgram`, `AdvanceMesocyclePhase`).
+  3. Write standalone Catch2 tests against simulated `persistence` events covering append-only rejection, benchmark eligibility rejection, optional starting weight, and auto-populated equipment profiles.
+- **Tests:** `scripts/build.sh debug && scripts/test.sh debug`.
+- **Depends on:** `1.1.2`.
+- **Handoff note:** Write `tmp/handoff/1.2.2.md` with seed count and error codes emitted.
+
+### Task `1.2.3`
+- **Goal:** Wire `persistence` and `catalog_program` into `src/app/app_api.cpp` and `transport` HTTP/Protobuf endpoints + full-app integration tests.
+- **Context:** Expose `/api/v1/registry/*`, `/api/v1/profiles/*`, `/api/v1/notes/pinned/*`, `/api/v1/programs/*` using Protobuf envelopes and correlation IDs over the bus.
+- **Inputs:** `1.2.1`, `1.2.2`.
+- **Outputs:** Updated `CMakeLists.txt`, `src/app/app_api.cpp`, `src/systems/transport/*`, `tests/cpp/phase1_integration_test.cpp`.
+- **Files touched:** `CMakeLists.txt`, `src/app/app_api.cpp`, `src/systems/transport/transport_system.cpp`, `src/systems/transport/routes_catalog.cpp`, `tests/cpp/phase1_integration_test.cpp`.
+- **Steps:**
+  1. Register `persistence` and `catalog_program` in `src/app/app_api.cpp` startup/shutdown sequence and `user_types.h` generation list.
+  2. Add Protobuf HTTP route handlers in `routes_catalog.cpp` bridging to bus commands with timeout handling.
+  3. Write integration test exercising end-to-end registry lookup, setup profile creation, program authoring, and invalid benchmark rejection against live SQLite + Boost.Beast.
+- **Tests:** `scripts/test.sh debug && scripts/test.sh integration && scripts/test.sh asan && scripts/test.sh tsan`.
+- **Depends on:** `1.2.1`, `1.2.2`.
+- **Handoff note:** Write `tmp/handoff/1.2.3.md` listing exact HTTP/Protobuf endpoints and status/error mapping.
+
+---
+
+## Stage 1.3 — Desktop Authoring UI (`/registry`, `/programs`)
+
+- **Stage ID:** `1.3`
+- **Goal:** Build the Desktop/Tablet Exercise Registry, Equipment Setup Profile editor, and Program & Mesocycle Builder with live Muscle-Group Frequency & Volume Balance preview.
+- **Delivers:** Shared TS Protobuf client & catalog stores, `/registry` view, `/programs` & `/programs/:id` authoring views, Playwright L3 Desktop smoke + visual tests, and `tests/phase1_user_test.md`.
+- **Depends on:** `1.2`.
+- **Stage context:**
+  - Desktop authoring & approvals use **pessimistic** updates (await server confirmation, surface inline errors with retry on failure).
+  - Every view must render all 4 UX states (`loading`, `empty`, `populated`, `error`), map unknown backend errors to the fallback arm, and meet WCAG 2.2 AA in both Light and Dark themes.
+  - Equipment setup fields stay collapsed behind the exercise name during creation/editing and auto-populate when added to a program slot.
+  - Program Builder follows: Goal → Split Days → Ordered Daily Exercises (select Muscle Group first to filter active exercises) → Warm-ups, structural type (`standard | giant_set | myorep_match | superset`), intensifiers, optional starting weight → Benchmark toggle (enabled only for eligible `standard` exercises) + live Muscle-Group Frequency/Volume Balance badges.
+- **Stage gate (Phase 1 Gate):**
+  - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean (`≤ 500 KB` gzipped bundle).
+  - Gate 2: Vitest L1 contract + L2 view/a11y tests pass.
+  - Gate 3: Playwright L3 Desktop authoring smoke + Light/Dark `1440×900` visual checks pass against live C++23 server.
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/phase1_user_test.md`) → **Gate 4B** (lead confirms authoring flow, approves `phase/1` tag).
+
+### Task `1.3.1`
+- **Goal:** Implement shared TS Protobuf HTTP/WS client, error display map, and `catalogStore` + Dexie read-through cache with Vitest L1 contract tests.
+- **Context:** Enforce clean API projection boundary (`ui/src/api/`) using `@bufbuild/protobuf` generated types and `ws-error-typescript`.
+- **Inputs:** `1.2.3`, `0.3.2`.
+- **Outputs:** `ui/src/api/client.ts`, `ui/src/api/errorMap.ts`, `ui/src/stores/catalogStore.ts`, `ui/tests/catalog_contract.test.ts`.
+- **Files touched:** `ui/src/api/client.ts`, `ui/src/api/errorMap.ts`, `ui/src/stores/catalogStore.ts`, `ui/tests/catalog_contract.test.ts`.
+- **Steps:**
+  1. Implement typed Protobuf HTTP client with correlation headers, explicit timeout handling, and `Result<T, Code>` returns.
+  2. Implement `errorMap.ts` mapping known backend codes + mandatory fallback arm for unknown codes.
+  3. Implement `catalogStore.ts` actions for registry, overlays, setup profiles, pinned notes, and programs; write Vitest L1 contract tests against scripted mock transport.
+- **Tests:** `scripts/lint_ui.sh && scripts/test_ui.sh unit`.
+- **Depends on:** `1.2.3`.
+- **Handoff note:** Write `tmp/handoff/1.3.1.md` with store selectors and action signatures.
+
+### Task `1.3.2`
+- **Goal:** Build the Desktop `/registry` view (two-tier exercise registry, muscle-group filtering, custom exercises, archiving, collapsed Equipment Setup Profiles).
+- **Context:** Runs in parallel with `1.3.3` (disjoint route/component files). Master exercises must never show a Delete action—only Hide/Archive overlay toggle.
+- **Inputs:** `1.3.1`.
+- **Outputs:** `ui/src/routes/registry.tsx`, `ui/src/components/registry/*`, `ui/tests/registry_view.test.tsx`.
+- **Files touched:** `ui/src/routes/registry.tsx`, `ui/src/components/registry/ExerciseList.tsx`, `ui/src/components/registry/EquipmentProfileAccordion.tsx`, `ui/src/components/registry/CustomExerciseForm.tsx`, `ui/tests/registry_view.test.tsx`.
+- **Steps:**
+  1. Build muscle-group filter bar, active/archived master overlay list, custom exercise modal/panel, and collapsed Equipment Setup Profile drawer behind each exercise name.
+  2. Write Vitest L2 tests covering all 4 UX states, unknown error fallback, keyboard navigation, and append-only master behavior.
+- **Tests:** `scripts/lint_ui.sh && scripts/test_ui.sh unit`.
+- **Depends on:** `1.3.1`.
+- **Handoff note:** Write `tmp/handoff/1.3.2.md` listing component props and test IDs.
+
+### Task `1.3.3`
+- **Goal:** Build the Desktop `/programs` & `/programs/:id` Program & Mesocycle Builder with live Muscle-Group Frequency/Volume Balance preview, Playwright L3 Desktop E2E tests, and `tests/phase1_user_test.md`.
+- **Context:** Runs in parallel with `1.3.2`. Must enforce selecting Muscle Group first to filter exercises, auto-populating collapsed setup profiles, optional starting weight, standard-only Benchmark validation, superset grouping, and live frequency/set-count balance chips.
+- **Inputs:** `1.3.1`.
+- **Outputs:** `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/components/programs/*`, `ui/tests/program_builder.test.tsx`, `ui/e2e/phase1_desktop_authoring.spec.ts`, `tests/phase1_user_test.md`.
+- **Files touched:** `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/components/programs/ProgramBuilder.tsx`, `ui/src/components/programs/SplitDayEditor.tsx`, `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/tests/program_builder.test.tsx`, `ui/e2e/phase1_desktop_authoring.spec.ts`, `tests/phase1_user_test.md`.
+- **Steps:**
+  1. Implement Goal → Split Days → Ordered Exercise Slot editor (muscle-group-first picker, auto-populated collapsed setup profile, warm-ups, structural types/supersets, intensifiers, optional starting weight, Benchmark toggle).
+  2. Implement `MuscleBalanceStrip` using custom Tailwind HTML/SVG bars showing weekly hits & effective sets per muscle group with under/over-trained highlights.
+  3. Write Vitest L2 tests, Playwright L3 happy-path + validation-error + Light/Dark `1440×900` visual checks, and `tests/phase1_user_test.md`.
+- **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit` (and `scripts/test_ui.sh e2e` at Gate 3).
+- **Depends on:** `1.3.1`.
+- **Handoff note:** Write `tmp/handoff/1.3.3.md` with E2E fixture setup and Phase 1 checklist items.
+
+---
+
+# Phase 2 — Offline Phone Execution, Skipped Days & Append-Only Sync *(Gym-Ready Milestone)*
+
+**Phase Goal:** Deliver a complete, rock-solid offline phone gym tracker—pre-session hydration, focus-locked accordion cards, unified superset cards, single-button Rest/Rep timer, read-only swipeable history lookback, two-tier notes, on-the-fly swaps, skipped-day/muscle-group adjustments with frequency guardrails, and conflict-free append-only sync back to the home server.
+
+## Stage 2.1 — `session_sync` System & Protobuf Sync Protocol
+
+- **Stage ID:** `2.1`
+- **Goal:** Implement pre-session hydration packing, idempotent append-only session/schedule-adjustment ingestion, and LWW metadata merging on the C++23 backend.
+- **Delivers:** `schemas/proto/sync_api.proto`, `session_sync` system wired into `transport`, payload-size & idempotency verification.
+- **Depends on:** `1.3` (Phase 1 closed).
+- **Stage context:**
+  - Hydration bundle packs: active program & next scheduled split days, resolved active exercise registry (for swaps), equipment setup profiles, active pinned notes, sliding window of last $X$ sessions (`default 6`) per scheduled exercise + last $Y$ (`default 2`) for same-muscle swap candidates, current `MuscleGroupBalanceState`, and placeholder `MicroPolicyArtifact` slot.
+  - Hydration bundle typical size budget: `< 250 KB` target (`≤ 512 KB` CI ceiling); single live set delta `≤ 1 KB` hard cap.
+  - Session ingestion is strictly idempotent by client-generated UUIDv7 `session_id`; `ScheduleAdjustment` (`skipped_day | muscle_group_override`) updates `MuscleGroupBalanceState` without fabricating zero-set workouts.
+  - Pinned notes & equipment profile deltas merge via per-field LWW with version counters.
+- **Stage gate:**
+  - Gate 1: `scripts/gen_proto.sh`, `scripts/build.sh debug`, `scripts/lint_cpp.sh` clean.
+  - Gate 2: `session_sync` standalone Catch2 tests (idempotency, LWW merge, skipped-day balance update, payload ceilings) pass.
+  - Gate 3: Full-app integration test (LAN hydration `< 500 ms` target / `< 1000 ms` CI, reconnect sync) + `asan`/`tsan` pass.
+
+### Task `2.1.1`
+- **Goal:** Author `schemas/proto/sync_api.proto` and regenerate C++/TS Protobuf contracts and `docs/api_projection.md`.
+- **Context:** Define `HydrationRequest`, `HydrationBundle`, `IngestSessionBundleRequest`, `IngestSessionBundleResponse`, `MetadataDeltaBatch`, `LiveSetDelta` (asserting serialized size `≤ 1 KB`), and sync status envelopes.
+- **Inputs:** `1.1.1`.
+- **Outputs:** `schemas/proto/sync_api.proto`, updated `docs/api_projection.md`, generated C++/TS proto outputs.
+- **Files touched:** `schemas/proto/sync_api.proto`, `docs/api_projection.md`.
+- **Steps:**
+  1. Author `schemas/proto/sync_api.proto` covering hydration snapshot, append-only session/schedule-adjustment upload, and LWW metadata deltas.
+  2. Run `scripts/gen_proto.sh` and verify clean diff and build.
+- **Tests:** `scripts/gen_proto.sh && scripts/build.sh debug && scripts/lint_ui.sh`.
+- **Depends on:** `1.3.3`.
+- **Handoff note:** Write `tmp/handoff/2.1.1.md` with exact Protobuf sync message names and size constraints.
+
+### Task `2.1.2`
+- **Goal:** Implement `session_sync` C++23 system and wire `/api/v1/sync/hydrate` & `/api/v1/sync/upload` into `transport` and `app_api.cpp`.
+- **Context:** Communicate with `persistence` and `catalog_program` exclusively via bus commands/events. Verify idempotent re-submission, out-of-order LWW resolution, `user_id` isolation, and payload/latency budgets.
+- **Inputs:** `2.1.1`, `1.2.3`.
+- **Outputs:** `src/systems/session_sync/*`, `src/systems/transport/routes_sync.cpp`, updated `src/app/app_api.cpp`, `tests/cpp/session_sync_system_test.cpp`, `tests/cpp/phase2_sync_integration_test.cpp`.
+- **Files touched:** `CMakeLists.txt`, `src/app/app_api.cpp`, `src/systems/session_sync/session_sync_system.hpp`, `src/systems/session_sync/session_sync_system.cpp`, `src/systems/transport/transport_system.cpp`, `src/systems/transport/routes_sync.cpp`, `tests/cpp/session_sync_system_test.cpp`, `tests/cpp/phase2_sync_integration_test.cpp`.
+- **Steps:**
+  1. Implement `BuildHydrationBundle`, `IngestSessionBundle`, and `MergeMetadataDeltas` in `session_sync` (updating `MuscleGroupBalanceState` via `lift_core`).
+  2. Wire `session_sync` into `app_api.cpp` and add Protobuf routes in `routes_sync.cpp`.
+  3. Write Catch2 standalone & integration tests asserting idempotency, LWW merge, skipped-day handling, hydration latency (`< 1000 ms` CI), and payload ceilings (`≤ 512 KB` hydration, `≤ 1 KB` single-set delta).
+- **Tests:** `scripts/build.sh debug && scripts/test.sh debug && scripts/test.sh integration && scripts/test.sh asan && scripts/test.sh tsan`.
+- **Depends on:** `2.1.1`.
+- **Handoff note:** Write `tmp/handoff/2.1.2.md` with exact sync HTTP routes and hydration response fields.
+
+---
+
+## Stage 2.2 — Offline Phone State Machines & Dexie Sync Engine
+
+- **Stage ID:** `2.2`
+- **Goal:** Implement the pure TypeScript execution state machines (focus-lock accordion, unified superset pointer, single-button Rest/Rep timer, read-only history lookback) and the Dexie offline storage/sync engine.
+- **Delivers:** Pure unit-tested FSM modules, Dexie schema v2 (hydration cache + append-only UUIDv7 queue + metadata delta queue), and `/sync` route.
+- **Depends on:** `2.1.1`.
+- **Stage context:**
+  - **Focus-Lock Invariant:** `count(ActiveExpanded) <= 1` always. Final keystroke on the last set **never** auto-collapses a card; collapse requires explicit `"Complete Exercise"` or opening another card. `CompletedCollapsed` cards are always re-openable.
+  - **Superset Invariant:** Linked slots sharing `superset_group_id` occupy one unified card with an alternating active slot pointer (`A1 → B1 → A2 → B2`).
+  - **Timer Invariant:** Single-button cycle `Idle → SetActive → Resting → SetActive`, cleanly toggleable on/off; untimed sets store `null` (never `0`); long-press pauses without corrupting `avg_rep_time_sec`; timer persists uninterrupted during history lookback.
+  - **History Lookback Invariant:** `offset -1..-X` is strictly read-only with one-tap return to `offset 0`.
+  - **Optimistic-Local Policy:** All gym mutations persist synchronously/immediately into Dexie so browser reload in Airplane Mode loses zero data.
+- **Stage gate:**
+  - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean.
+  - Gate 2: Exhaustive Vitest L1/L2 FSM & Dexie durability/sync contract tests pass.
+  - Gate 3: Covered at Stage 2.3 Playwright offline E2E.
+
+### Task `2.2.1`
+- **Goal:** Implement pure TypeScript execution FSMs (`accordionFsm`, `timerFsm`, `historyLookbackFsm`) with exhaustive Vitest unit tests.
+- **Context:** Pure functions with zero DOM/React dependencies so every invariant is provably tested in milliseconds.
+- **Inputs:** `2.1.1`.
+- **Outputs:** `ui/src/fsm/accordionFsm.ts`, `ui/src/fsm/timerFsm.ts`, `ui/src/fsm/historyLookbackFsm.ts`, `ui/tests/fsm_suite.test.ts`.
+- **Files touched:** `ui/src/fsm/accordionFsm.ts`, `ui/src/fsm/timerFsm.ts`, `ui/src/fsm/historyLookbackFsm.ts`, `ui/tests/fsm_suite.test.ts`.
+- **Steps:**
+  1. Implement `accordionFsm` (single-active focus lock, explicit-completion collapse rule, re-open completed card, unified superset alternating slot pointer).
+  2. Implement `timerFsm` (toggleable on/off, `Idle/SetActive/Resting/Paused`, `avg_rep_time_sec`, untimed start fallback).
+  3. Implement `historyLookbackFsm` (bounded `-1..-X` navigation, read-only guard, one-tap reset to Today) and exhaustive Vitest property/edge-case tests.
+- **Tests:** `scripts/lint_ui.sh && scripts/test_ui.sh unit`.
+- **Depends on:** `2.1.1`.
+- **Handoff note:** Write `tmp/handoff/2.2.1.md` with exact FSM state/action types.
+
+### Task `2.2.2`
+- **Goal:** Upgrade Dexie schema v2 for offline hydration snapshots, append-only UUIDv7 session/schedule-adjustment queues, LWW note/profile deltas, and build `/sync` view.
+- **Context:** Runs in parallel with `2.2.1`. Uses optimistic-local persistence and exposes hydration readiness status (`hydration_epoch`, pending queue count, last synced timestamp).
+- **Inputs:** `2.1.1`, `1.3.1`.
+- **Outputs:** `ui/src/storage/db.ts`, `ui/src/sync/syncEngine.ts`, `ui/src/stores/workoutStore.ts`, `ui/src/routes/sync.tsx`, `ui/tests/sync_engine.test.ts`.
+- **Files touched:** `ui/src/storage/db.ts`, `ui/src/sync/syncEngine.ts`, `ui/src/stores/workoutStore.ts`, `ui/src/routes/sync.tsx`, `ui/tests/sync_engine.test.ts`.
+- **Steps:**
+  1. Extend `ui/src/storage/db.ts` (v2) with hydration tables (`cachedWorkouts`, `cachedRegistry`, `cachedProfiles`, `cachedPinnedNotes`, `cachedHistory`, `cachedBalance`) and append-only `pendingSessions`, `pendingAdjustments`, `pendingMetadataDeltas`.
+  2. Implement `syncEngine.ts` (upload pending bundles → clear acked items → pull fresh hydration snapshot; preserve queue untouched on network error) and `workoutStore.ts`.
+  3. Build `/sync` route (4 UX states, manual `"Sync Now"` + auto-sync on online event) and Vitest L1 durability/failure tests.
+- **Tests:** `scripts/lint_ui.sh && scripts/test_ui.sh unit`.
+- **Depends on:** `2.1.1`, `1.3.1`.
+- **Handoff note:** Write `tmp/handoff/2.2.2.md` with Dexie table names and `workoutStore` action signatures.
+
+---
+
+## Stage 2.3 — Live Gym Phone UI (`/workout/today`) & Offline E2E Verification
+
+- **Stage ID:** `2.3`
+- **Goal:** Build the thumb-first offline Phone live execution experience and verify full Airplane-Mode gym logging, visuals, storage/network budgets, and reconnect sync end-to-end.
+- **Delivers:** Complete `/workout/today` UI, Playwright Airplane-Mode mobile E2E + visual/storage/network budget suite, and `tests/phase2_user_test.md` (**Gym-Ready Milestone**).
+- **Depends on:** `2.2`, `2.1.2`.
+- **Stage context:**
+  - All primary phone controls meet `≥ 44×44 px` touch target sizing and WCAG 2.2 AA contrast in both Light and Dark themes (high-contrast dark gym mode primary).
+  - Horizontal swipe between Today and `History[-1..-X]` uses **native CSS Scroll-Snap** (`scroll-snap-type: x mandatory`) with Prev/Next buttons for accessibility; read-only history cards carry distinct tinted visual framing, `Cycle Phase` badge, date-bound `SessionLogNote`, and a sticky one-tap `"Back to Today"` pill.
+  - Inline single-row set entry supports standard sets, giant-set pool counter, myorep-match target tracker, and sequential inline intensifier clusters (`dropset`, `myorep`, `long_length_partial`) with failure-rep marker and follow-up drop/rep target.
+  - Optional zero-friction biofeedback: 1-tap readiness pill in session header + 1-tap Joint (`OK | Tight | Pain`) and Stimulus chips beside `"Complete Exercise"` (all 0-tap ignorable).
+- **Stage gate (Phase 2 Gate — Gym-Ready Milestone):**
+  - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean (`≤ 500 KB` gzipped).
+  - Gate 2: All Vitest L1/L2 tests pass (incl. `< 32 ms` set-entry perf smoke).
+  - Gate 3: Playwright L3 Airplane-Mode offline PWA suite passes against live C++23 server (`390×844` + `1440×900` Light/Dark visual checks, IndexedDB `≤ 10 MB`, hydration `≤ 512 KB`, zero data loss across offline reload).
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/phase2_user_test.md`) → **Gate 4B** (lead verifies real gym flow on phone/mobile browser in Airplane Mode, approves `phase/2` + `v0.1.0` tag).
+
+### Task `2.3.1`
+- **Goal:** Build the Phone `/workout/today` live execution UI (focus-locked cards, unified superset card, inline set/cluster rows, single-button timer, read-only swipe history, skipped-day/muscle-group swap controls, two-tier notes).
+- **Context:** Wires `accordionFsm`, `timerFsm`, `historyLookbackFsm`, and `workoutStore` from Stage 2.2. Must never auto-collapse on final keystroke.
+- **Inputs:** `2.2.1`, `2.2.2`, `2.1.2`.
+- **Outputs:** `ui/src/routes/workout.today.tsx`, `ui/src/components/workout/*`, `ui/tests/workout_today_view.test.tsx`.
+- **Files touched:** `ui/src/routes/workout.today.tsx`, `ui/src/components/workout/SessionHeader.tsx`, `ui/src/components/workout/SkipOrSwapMuscleDrawer.tsx`, `ui/src/components/workout/ExerciseAccordionCard.tsx`, `ui/src/components/workout/SupersetAccordionCard.tsx`, `ui/src/components/workout/InlineSetRow.tsx`, `ui/src/components/workout/RestRepTimerBar.tsx`, `ui/src/components/workout/HistoryLookbackCarousel.tsx`, `ui/src/components/workout/ExerciseOverflowSheet.tsx`, `ui/tests/workout_today_view.test.tsx`.
+- **Steps:**
+  1. Build `SessionHeader` (offline-ready badge, 1-tap readiness pill, non-blocking Muscle-Group Frequency/Recovery warnings, `"Skip Day / Change Muscle Focus"` trigger) and `SkipOrSwapMuscleDrawer`.
+  2. Build `ExerciseAccordionCard` and `SupersetAccordionCard` (prominent Pinned Notes, collapsed Setup Profile badge, explicit `"Complete Exercise"` bar with optional Joint/Stimulus chips, overflow sheet for Exercise Swap / Add-Remove Set / Session Note / Pinned Note edit).
+  3. Build `InlineSetRow` (weight, reps, RIR, failure marker, inline intensifier cluster chips), `RestRepTimerBar` (single-button + opt-out toggle), and `HistoryLookbackCarousel` (CSS scroll-snap, strictly read-only, phase badge, one-tap `"Back to Today"`).
+  4. Write Vitest L2 tests covering every FSM invariant, four UX states, and set-entry interaction latency (`< 32 ms`).
+- **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit`.
+- **Depends on:** `2.2.1`, `2.2.2`, `2.1.2`.
+- **Handoff note:** Write `tmp/handoff/2.3.1.md` with mobile test selectors and offline smoke flow.
+
+### Task `2.3.2`
+- **Goal:** Author Playwright L3 Airplane-Mode offline PWA E2E suite (functionality, Light/Dark visuals, IndexedDB & network transfer budgets) and `tests/phase2_user_test.md`.
+- **Context:** Runs against the live C++23 server. Verifies full offline gym workflow including browser reload while offline and reconnect sync back to Desktop views.
+- **Inputs:** `2.3.1`.
+- **Outputs:** `ui/e2e/phase2_offline_gym.spec.ts`, `tests/phase2_user_test.md`.
+- **Files touched:** `ui/e2e/phase2_offline_gym.spec.ts`, `tests/phase2_user_test.md`.
+- **Steps:**
+  1. Write Playwright E2E spec: seed/author program on Desktop → hydrate on `390×844` mobile context → switch context offline → execute standard + superset + dropset + timer + swipe read-only history + swap + skipped-day/note → reload offline (verify durability) → go online → sync → verify session & muscle balance on server.
+  2. Add Light/Dark visual overflow/touch-target (`≥ 44×44 px`), IndexedDB (`≤ 10 MB`), and transfer-byte assertions.
+  3. Author `tests/phase2_user_test.md` (establishing the Core Gym-Floor Smoke section carried forward into later phases).
+- **Tests:** `scripts/test_ui.sh e2e`.
+- **Depends on:** `2.3.1`.
+- **Handoff note:** Write `tmp/handoff/2.3.2.md` recording measured bundle, IndexedDB, hydration, and sync byte totals.
+
+---
+
+# Phase 3 — Deterministic Progression, WASM Micro-Policy & Analytics
+
+**Phase Goal:** Add the Day-1 deterministic Macro & Micro progression engine compiled to both native C++23 and Emscripten WASM (`< 5 ms` offline inference), Desktop `uPlot` analytics & Benchmark comparisons, and the human-in-the-loop Recommendation workflow.
+
+## Stage 3.1 — Deterministic Engine (`lift_core` + WASM + `adaptive_engine`)
+
+- **Stage ID:** `3.1`
+- **Goal:** Implement deterministic Macro/Micro progression, hard physiological safety clipping, Native↔WASM bit-parity verification, and the `adaptive_engine` C++23 system.
+- **Delivers:** Deterministic progression & safety bounds in `lift_core` (native + Emscripten WASM), `scripts/test_wasm_parity.sh`, `≥ 10,000`-case safety property suite, `adaptive_engine` system + `< 50 KB` `MicroPolicyArtifact` compiler.
+- **Depends on:** `2.3` (Phase 2 closed).
+- **Stage context:**
+  - Deterministic policy covers `Initial → Intense → Deload → Benchmark`, equipment increment quantization, intensifier failure-rep & drop-weight planning, swap mini-calibration, and `joint_flag == pain` immediate suppression.
+  - Hard safety bounds (`Clip_B(s)`): weekly load delta `≤ +5%` upper / `≤ +7.5%` lower (quantized), weekly muscle volume delta `≤ +2` sets, never `RIR < 0` outside planned intensifiers.
+  - WASM budgets: gzipped WASM `≤ 150 KB`, inference `< 5 ms` target (`< 15 ms` CI), compiled `MicroPolicyArtifact ≤ 50 KB` hard cap.
+- **Stage gate:**
+  - Gate 1: `scripts/gen_proto.sh`, `scripts/build.sh debug`, `scripts/build.sh wasm`, `scripts/lint_cpp.sh` clean.
+  - Gate 2: Catch2 unit tests + `≥ 10,000`-case safety property tests pass.
+  - Gate 3: `scripts/test_wasm_parity.sh` bit-parity + `< 15 ms` CI latency + `asan`/`tsan` + Clang cross-check pass.
+
+### Task `3.1.1`
+- **Goal:** Implement deterministic Macro/Micro progression + hard safety bounds in `lift_core`, Emscripten WASM bindings, `≥ 10,000`-case safety property suite, and `scripts/test_wasm_parity.sh`.
+- **Context:** Export Protobuf-in / Protobuf-out WASM entry point (`evaluate_micro_policy_pb`) so TS↔WASM crossing uses identical wire contracts with zero manual struct mirroring.
+- **Inputs:** `1.1.2`, `2.1.1`.
+- **Outputs:** `schemas/proto/adaptive_api.proto`, `src/core/lift_core/include/lift_core/policy_det.hpp`, `src/core/lift_core/src/policy_det.cpp`, `src/core/lift_core/src/wasm_bindings.cpp`, `tests/cpp/safety_bounds_property_test.cpp`, `tests/wasm/parity.test.ts`, `scripts/test_wasm_parity.sh`.
+- **Files touched:** `schemas/proto/adaptive_api.proto`, `docs/api_projection.md`, `src/core/lift_core/CMakeLists.txt`, `src/core/lift_core/include/lift_core/policy_det.hpp`, `src/core/lift_core/src/policy_det.cpp`, `src/core/lift_core/src/wasm_bindings.cpp`, `tests/cpp/safety_bounds_property_test.cpp`, `tests/wasm/parity.test.ts`, `scripts/test_wasm_parity.sh`.
+- **Steps:**
+  1. Author `schemas/proto/adaptive_api.proto` (`MicroPolicyArtifact`, `MicroPolicyInput`, `MicroPolicyAdjustment`, `Prescription`, `Recommendation`, `AnalyticsWindow`) and run `scripts/gen_proto.sh`.
+  2. Implement deterministic Macro/Micro engine & `Clip_B(s)` hard bounds in `lift_core`, plus Emscripten WASM Protobuf bridge (`≤ 150 KB` gzipped).
+  3. Write `≥ 10,000`-case randomized safety property tests and cross-target `scripts/test_wasm_parity.sh` verifying native ↔ WASM bit-parity and `< 15 ms` CI latency.
+- **Tests:** `scripts/build.sh debug && scripts/test.sh debug && scripts/build.sh wasm && scripts/test_wasm_parity.sh`.
+- **Depends on:** `2.3.2`.
+- **Handoff note:** Write `tmp/handoff/3.1.1.md` with WASM output artifact path, gzipped byte size, and JS loader signature.
+
+### Task `3.1.2`
+- **Goal:** Implement the `adaptive_engine` C++23 system (deterministic Macro Policy, HITL Recommendation generator, `MicroPolicyArtifact` compiler) and wire it into `session_sync`, `transport`, and `app_api.cpp`.
+- **Context:** Triggered via bus events (`SessionSynced`, `ScheduleAdjustmentPersisted`); emits `PrescriptionsGenerated`, `MicroPolicyCompiled` (`≤ 50 KB`), `MuscleGroupBalanceUpdated`, `MuscleGroupGuardrailTriggered`, and advisory `RecommendationProposed` (never auto-mutating `Program`).
+- **Inputs:** `3.1.1`, `2.1.2`.
+- **Outputs:** `src/systems/adaptive_engine/*`, `src/systems/transport/routes_adaptive.cpp`, updated `src/app/app_api.cpp` & `src/systems/session_sync/session_sync_system.cpp`, `tests/cpp/adaptive_engine_system_test.cpp`.
+- **Files touched:** `CMakeLists.txt`, `src/app/app_api.cpp`, `src/systems/adaptive_engine/adaptive_engine_system.hpp`, `src/systems/adaptive_engine/adaptive_engine_system.cpp`, `src/systems/session_sync/session_sync_system.cpp`, `src/systems/transport/transport_system.cpp`, `src/systems/transport/routes_adaptive.cpp`, `tests/cpp/adaptive_engine_system_test.cpp`.
+- **Steps:**
+  1. Implement `adaptive_engine` standalone against in-process bus (Macro prescriptions, deterministic stagnation/joint-pain/under-trained HITL recommendations, `ResolveRecommendation`, `< 50 KB` `MicroPolicyArtifact` compiler).
+  2. Wire into `app_api.cpp`, include compiled artifact in `session_sync` hydration, and expose `/api/v1/analytics/*` and `/api/v1/recommendations/*` routes.
+  3. Write standalone Catch2 + integration tests verifying artifact size cap (`≤ 50 KB`), HITL Accept/Reject/Defer flow, and Benchmark cycle progression.
+- **Tests:** `scripts/test.sh debug && scripts/test.sh integration && scripts/test.sh asan && scripts/test.sh tsan`.
+- **Depends on:** `3.1.1`.
+- **Handoff note:** Write `tmp/handoff/3.1.2.md` with analytics/recommendation HTTP routes and artifact version format.
+
+---
+
+## Stage 3.2 — Offline WASM Micro-Policy UI & Desktop Analytics / HITL
+
+- **Stage ID:** `3.2`
+- **Goal:** Run the compiled WASM Micro-Policy live in `/workout/today` and deliver Desktop `/analytics` (`uPlot` + Tailwind widgets) and `/recommendations` (HITL approval queue).
+- **Delivers:** Live offline Set $N \to N+1$ adjustments with off-policy trace logging, Desktop analytics & Benchmark views, HITL approval UI, and `tests/phase3_user_test.md`.
+- **Depends on:** `3.1`.
+- **Stage context:**
+  - Hybrid charts rule: **`uPlot`** for multi-series time-series analytics (e1RM, weekly effective sets, `avg_rep_time` drift, shaded mesocycle phase bands, synced crosshairs) reading Tailwind CSS tokens cleanly; **Custom HTML/SVG + Tailwind** for muscle-group frequency/volume balance meters, phase strips, and inline sparklines.
+  - Every offline Micro-Policy prediction stores `{ policy_version, state_features, prescribed_target }` onto `PerformedSet` for Phase 4 off-policy evaluation.
+- **Stage gate (Phase 3 Gate):**
+  - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean (bundle + WASM within caps).
+  - Gate 2: Vitest L1/L2 tests for WASM bridge, analytics wrapper, and HITL queue pass.
+  - Gate 3: Playwright L3 offline WASM set-to-set adjustment + Desktop analytics/HITL tests + Light/Dark visual checks pass.
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/phase3_user_test.md`) → **Gate 4B** (lead sign-off, `phase/3` tag).
+
+### Task `3.2.1`
+- **Goal:** Integrate Emscripten WASM `lift_core` into Phone PWA `/workout/today` for live `< 5 ms` Set $N \to N+1$ & intra-set target adjustments with off-policy trace persistence.
+- **Context:** Runs in parallel with `3.2.2`. Must execute 100% offline using the hydrated `MicroPolicyArtifact` in Dexie.
+- **Inputs:** `3.1.2`, `2.3.1`.
+- **Outputs:** `ui/src/wasm/microPolicy.ts`, updated `ui/src/stores/workoutStore.ts` & `ui/src/components/workout/InlineSetRow.tsx`, `ui/tests/wasm_micro_policy.test.ts`.
+- **Files touched:** `ui/src/wasm/microPolicy.ts`, `ui/src/stores/workoutStore.ts`, `ui/src/components/workout/InlineSetRow.tsx`, `ui/tests/wasm_micro_policy.test.ts`.
+- **Steps:**
+  1. Load WASM module in `microPolicy.ts` (cached by custom Service Worker for Airplane Mode) and expose typed `evaluateNextSetTarget()`.
+  2. Trigger live recalculation after each logged set/cluster (updating Set $N+1$ target weight/reps/rest or drop-weight target) and record `prescribed_target_snapshot` on `PerformedSet`.
+  3. Write Vitest tests asserting offline execution, `< 15 ms` CI latency, and graceful fallback if artifact is missing.
+- **Tests:** `scripts/lint_ui.sh && scripts/test_ui.sh unit`.
+- **Depends on:** `3.1.2`.
+- **Handoff note:** Write `tmp/handoff/3.2.1.md` documenting Service Worker WASM asset caching entry.
+
+### Task `3.2.2`
+- **Goal:** Build Desktop `/analytics` (`uPlot` multi-series charts + Tailwind balance widgets) and `/recommendations` (HITL approval queue), Playwright L3 tests, and `tests/phase3_user_test.md`.
+- **Context:** Runs in parallel with `3.2.1`. HITL approvals use pessimistic updates (`ResolveRecommendation` → `ApplyApprovedRecommendation`).
+- **Inputs:** `3.1.2`, `1.3.1`.
+- **Outputs:** `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/src/components/charts/UPlotTimeSeries.tsx`, `ui/src/components/analytics/*`, `ui/e2e/phase3_progression_analytics.spec.ts`, `tests/phase3_user_test.md`.
+- **Files touched:** `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/src/components/charts/UPlotTimeSeries.tsx`, `ui/src/components/analytics/BenchmarkDeltaCard.tsx`, `ui/src/components/analytics/RecommendationQueue.tsx`, `ui/tests/analytics_hitl.test.tsx`, `ui/e2e/phase3_progression_analytics.spec.ts`, `tests/phase3_user_test.md`.
+- **Steps:**
+  1. Build themed `UPlotTimeSeries.tsx` (syncing Tailwind Light/Dark CSS tokens, shaded mesocycle phase bands, synchronized crosshairs across e1RM, volume, and `avg_rep_time`).
+  2. Build `BenchmarkDeltaCard` and `RecommendationQueue` (`Accept | Reject | Defer` with evidence summary and inline error/retry).
+  3. Write Vitest L2 tests, Playwright L3 tests (covering Core Gym-Floor Smoke + live WASM adjustment + HITL Accept/Reject + Light/Dark visuals), and `tests/phase3_user_test.md`.
+- **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit` (and `scripts/test_ui.sh e2e` at Gate 3).
+- **Depends on:** `3.1.2`.
+- **Handoff note:** Write `tmp/handoff/3.2.2.md` listing analytics fixture scripts and Phase 3 Gate-4 steps.
+
+---
+
+# Phase 4 — Adaptive Bounded Residual RL, Benchmark Anchoring & Load-Weighted Balance
+
+**Phase Goal:** Layer sample-efficient Hierarchical Bayesian / Contextual Bandit residual learning over the deterministic baseline, enforce post-deload Benchmark reward anchoring (`75%` anchor / `25%` bounded shaping), add intensity/fatigue-weighted muscle-group load tracking, and validate via synthetic lifter simulation & shadow-mode gating before live activation.
+
+## Stage 4.1 — Residual Trainers, Benchmark Attribution & Load-Weighted Muscle Balance
+
+- **Stage ID:** `4.1`
+- **Goal:** Implement bounded residual learning ($\pi_{\text{det}} + \alpha(n, \sigma^2)\Delta\pi_{\text{learned}}$), swap-continuity uncertainty widening, load-weighted `MuscleGroupBalanceState`, and the Synthetic Lifter Simulation Harness.
+- **Delivers:** Residual Macro/Micro inference & training in `lift_core` / `adaptive_engine`, Benchmark reward attribution, load-weighted muscle balance, `≥ 100`-cycle simulator + Doubly Robust shadow-mode gate.
+- **Depends on:** `3.2` (Phase 3 closed).
+- **Stage context:**
+  - Pin header-only `Eigen` in `deps.json` for Bayesian linear / bandit updates; keep `lift_core` WASM binary `≤ 150 KB` gzipped and `MicroPolicyArtifact ≤ 50 KB`.
+  - Reward anchor: `0.75 * R_benchmark` (matched-setup post-deload e1RM delta minus rep-time inflation penalty) + `0.25 * mean(R_step)` clipped to `[-1, +1]`.
+  - Swapping Exercise A → B preserves 100% of `MuscleGroupBalanceState` & systemic fatigue while widening exercise-specific $\sigma^2$; swapping a `Benchmark` tags the mesocycle `benchmark_discontinuous`.
+  - Shadow-mode gate blocks promotion of any learned weights that underperform deterministic baseline on Doubly Robust off-policy evaluation or violate any safety bound.
+- **Stage gate:**
+  - Gate 1: `scripts/build.sh debug`, `scripts/build.sh wasm`, `scripts/lint_cpp.sh` clean.
+  - Gate 2: Residual unit tests + `≥ 10,000`-case safety property tests pass.
+  - Gate 3: `scripts/test_wasm_parity.sh` (with non-zero residual weights), `≥ 100`-cycle Synthetic Lifter Simulation Harness (explicit `≤ 30 s` debug / `≤ 90 s` sanitizer timeout), `asan`, `tsan`, Clang cross-check pass.
+
+### Task `4.1.1`
+- **Goal:** Implement Hierarchical Bayesian / Contextual Bandit residual inference, $\alpha(n, \sigma^2)$ uncertainty gate, and load-weighted muscle-group balance in `lift_core` + `adaptive_engine` (native & WASM).
+- **Context:** Pin `Eigen` in `deps.json` (dedicated manifest commit if split, or explicit pin update). Preserve strict `≤ 50 KB` `MicroPolicyArtifact` and `≤ 150 KB` WASM caps.
+- **Inputs:** `3.1.1`, `3.1.2`.
+- **Outputs:** `deps.json`, `src/core/lift_core/include/lift_core/policy_residual.hpp`, `src/core/lift_core/src/policy_residual.cpp`, updated `src/core/lift_core/src/balance.cpp` & `src/core/lift_core/src/wasm_bindings.cpp`, `tests/cpp/residual_policy_test.cpp`.
+- **Files touched:** `deps.json`, `src/core/lift_core/CMakeLists.txt`, `src/core/lift_core/include/lift_core/policy_residual.hpp`, `src/core/lift_core/src/policy_residual.cpp`, `src/core/lift_core/src/balance.cpp`, `src/core/lift_core/src/wasm_bindings.cpp`, `tests/cpp/residual_policy_test.cpp`.
+- **Steps:**
+  1. Implement hierarchical prior pooling (`Global → Movement/Muscle → Exercise`), $\alpha(n, \sigma^2)$ gating (`0` at $n=0$), and `Clip_B(s)` clamping over combined deterministic + residual outputs.
+  2. Add intensity/RIR/fatigue-weighted `rolling_7d_effective_load` computation to `balance.cpp`.
+  3. Update WASM bindings, `scripts/test_wasm_parity.sh` fixtures with active residual weights, and `≥ 10,000`-case safety property tests.
+- **Tests:** `scripts/build.sh debug && scripts/test.sh debug && scripts/build.sh wasm && scripts/test_wasm_parity.sh`.
+- **Depends on:** `3.2.2`.
+- **Handoff note:** Write `tmp/handoff/4.1.1.md` with serialized residual weight size and updated WASM gzipped size.
+
+### Task `4.1.2`
+- **Goal:** Implement Benchmark-anchored reward attribution, swap-continuity state transfer, Doubly Robust shadow-mode promotion gate, and the Synthetic Lifter Simulation Harness.
+- **Context:** Simulator tests novice/intermediate lifters, skipped days, mid-cycle swaps, fatigue spikes, and reward-hacking perturbations across `≥ 100` mesocycles.
+- **Inputs:** `4.1.1`, `3.1.2`.
+- **Outputs:** `src/systems/adaptive_engine/reward_trainer.hpp`, `src/systems/adaptive_engine/reward_trainer.cpp`, `tests/cpp/synthetic_lifter_sim_test.cpp`.
+- **Files touched:** `src/systems/adaptive_engine/adaptive_engine_system.cpp`, `src/systems/adaptive_engine/reward_trainer.hpp`, `src/systems/adaptive_engine/reward_trainer.cpp`, `tests/cpp/synthetic_lifter_sim_test.cpp`.
+- **Steps:**
+  1. Implement `75%` post-deload Benchmark + `25%` bounded step shaping reward calculator, eligibility-trace attribution, swap-continuity uncertainty widening, and `benchmark_discontinuous` guard.
+  2. Implement Doubly Robust off-policy evaluator & shadow-mode promotion gate.
+  3. Build deterministic `≥ 100`-cycle Synthetic Lifter Simulation Harness proving reward-hacking policies lose to true Benchmark progress and zero safety bounds ever fail.
+- **Tests:** `scripts/test.sh debug && scripts/test.sh asan && scripts/test.sh tsan` (explicit documented timeout `≤ 30 s` debug / `≤ 90 s` sanitizer).
+- **Depends on:** `4.1.1`.
+- **Handoff note:** Write `tmp/handoff/4.1.2.md` with simulation pass metrics and shadow-mode API fields.
+
+---
+
+## Stage 4.2 — Shadow-Mode Inspection & Adaptive Controls UI
+
+- **Stage ID:** `4.2`
+- **Goal:** Surface residual confidence ($\alpha$), shadow-mode vs. deterministic comparisons, load-weighted muscle-group balance, and the `residual_blending_enabled` control in Desktop Analytics.
+- **Delivers:** Updated `/analytics` adaptive transparency widgets and `tests/phase4_user_test.md`.
+- **Depends on:** `4.1`.
+- **Stage context:** Users can always inspect deterministic vs. residual deltas and disable residual blending (`residual_blending_enabled = false`) via whitelisted Tier-3 user config without losing deterministic progression.
+- **Stage gate (Phase 4 Gate):**
+  - Gate 1–3: Full Fast + Deep gates incl. simulation harness, WASM parity, visual & perf budgets.
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/phase4_user_test.md`) → **Gate 4B** (lead sign-off, `phase/4` tag).
+
+### Task `4.2.1`
+- **Goal:** Add residual confidence/shadow-mode transparency panels, load-weighted muscle-group balance cards, and `residual_blending_enabled` config toggle to Desktop UI + `tests/phase4_user_test.md`.
+- **Context:** Reuse `UPlotTimeSeries` and custom Tailwind meters; verify all 4 UX states and Light/Dark visuals.
+- **Inputs:** `4.1.2`, `3.2.2`.
+- **Outputs:** `ui/src/components/analytics/AdaptiveStatusPanel.tsx`, updated `ui/src/routes/analytics.tsx` & `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/e2e/phase4_adaptive.spec.ts`, `tests/phase4_user_test.md`.
+- **Files touched:** `ui/src/components/analytics/AdaptiveStatusPanel.tsx`, `ui/src/routes/analytics.tsx`, `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/tests/adaptive_panel.test.tsx`, `ui/e2e/phase4_adaptive.spec.ts`, `tests/phase4_user_test.md`.
+- **Steps:**
+  1. Build `AdaptiveStatusPanel` displaying per-exercise $\alpha(n, \sigma^2)$, shadow-mode evaluation status, Benchmark cycle score, and `residual_blending_enabled` toggle.
+  2. Extend `MuscleBalanceStrip` to display optional load-weighted fatigue bars alongside frequency and effective sets.
+  3. Add Vitest L2, Playwright L3, and `tests/phase4_user_test.md` (carrying forward Core Gym-Floor Smoke).
+- **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit && scripts/test_ui.sh e2e`.
+- **Depends on:** `4.1.2`.
+- **Handoff note:** Write `tmp/handoff/4.2.1.md` with Phase 4 Gate-4 results template.
+
+---
+
+# Phase 5 — Live Low-Bandwidth Gym Sync, Mobile Authoring Parity & Hardening
+
+**Phase Goal:** Evolve the offline-first queue into live low-bandwidth gym sync (`< 10 KB` per full session over Tailscale/WireGuard WebSockets), bring Desktop authoring and analytics to mobile-friendly phone views for phone-only users, and harden auth, backups, and multi-user readiness.
+
+## Stage 5.1 — Live Low-Bandwidth WebSocket Sync & Server Hardening
+
+- **Stage ID:** `5.1`
+- **Goal:** Enable per-set live Protobuf WebSocket delta sync (`≤ 1 KB`/set, `< 10 KB`/20-set session), Tailscale/WAN reverse-proxy configs, token/session auth mode, automated backups/export, and fuzzing/hardening checks.
+- **Delivers:** Live WS sync in `transport`/`session_sync`/UI, `deploy/Caddyfile.tailscale`, `token_session` auth mode, backup/export CLI/endpoint, multi-user migration verification test.
+- **Depends on:** `4.2` (Phase 4 closed).
+- **Stage context:**
+  - Live sync is strictly an **extension** of the offline append-only queue: every set still commits locally to Dexie first (`< 16 ms`) and flushes over WebSocket when online, falling back seamlessly to offline mode if gym signal drops mid-set.
+  - Network transfer ceiling for a 20-set live session: `< 10 KB` target (`≤ 25 KB` CI ceiling).
+  - Auth tokens in `token_session` mode use HTTP-only session cookies + short-lived in-memory tokens (never `localStorage`).
+- **Stage gate:**
+  - Gate 1–2: Unit & contract tests for WS reconnect/re-snapshot, live delta size (`≤ 1 KB`), auth middleware, and backup/export pass.
+  - Gate 3: Playwright live-sync transfer budget (`≤ 25 KB`/20-set session) + disconnect/reconnect mid-workout test + `asan`/`tsan` + Protobuf parser fuzzing smoke pass.
+
+### Task `5.1.1`
+- **Goal:** Implement live WebSocket Protobuf set-delta sync, `token_session` auth middleware, automated SQLite backup/export, Tailscale Caddy config, and multi-user isolation/hardening tests.
+- **Context:** Verify live Desktop analytics update on incoming phone set deltas and seamless offline fallback on socket drop.
+- **Inputs:** `4.2.1`, `2.1.2`.
+- **Outputs:** `src/systems/transport/ws_sync_handler.cpp`, `src/systems/transport/auth_middleware.cpp`, `ui/src/sync/liveWsClient.ts`, `deploy/Caddyfile.tailscale`, `tests/cpp/hardening_and_backup_test.cpp`, `ui/e2e/phase5_live_sync.spec.ts`.
+- **Files touched:** `src/systems/transport/ws_sync_handler.cpp`, `src/systems/transport/auth_middleware.cpp`, `src/systems/transport/transport_system.cpp`, `src/systems/session_sync/session_sync_system.cpp`, `src/systems/persistence/persistence_system.cpp`, `ui/src/sync/liveWsClient.ts`, `ui/src/sync/syncEngine.ts`, `deploy/Caddyfile.tailscale`, `tests/cpp/hardening_and_backup_test.cpp`, `ui/e2e/phase5_live_sync.spec.ts`.
+- **Steps:**
+  1. Implement `IngestLiveSetDelta` & WebSocket event broadcast (`LiveSetDeltaAccepted`) plus `liveWsClient.ts` with automatic disconnect→stale-indicator→reconnect→re-snapshot lifecycle.
+  2. Implement `token_session` auth middleware (HTTP-only cookie + in-memory token), automated SQLite online backup + JSON/CSV export, and `deploy/Caddyfile.tailscale`.
+  3. Add Catch2 multi-user isolation, backup/restore, and Protobuf malformed-input hardening tests + Playwright 20-set live transfer-byte budget test (`≤ 25 KB`).
+- **Tests:** `scripts/test.sh debug && scripts/test.sh integration && scripts/test.sh asan && scripts/test.sh tsan && scripts/test_ui.sh e2e`.
+- **Depends on:** `4.2.1`.
+- **Handoff note:** Write `tmp/handoff/5.1.1.md` recording measured 20-set live transfer bytes and Tailscale setup steps.
+
+---
+
+## Stage 5.2 — Mobile Authoring & Analytics Parity
+
+- **Stage ID:** `5.2`
+- **Goal:** Deliver phone-friendly authoring and analytics views (`/programs`, `/registry`, `/analytics`, `/recommendations`) for phone-only users while preserving Desktop as the power authoring surface.
+- **Delivers:** Mobile-responsive wizards, bottom sheets, and summary cards sharing 100% of existing TS stores/actions; full mobile `390×844` Light/Dark Playwright suite; `tests/phase5_user_test.md`.
+- **Depends on:** `5.1`.
+- **Stage context:** Zero duplicated domain logic or duplicate API calls—mobile views compose the exact `catalogStore` and analytics/HITL actions behind thumb-friendly step-by-step wizards and bottom sheets (`≥ 44×44 px` targets, zero horizontal overflow at `390×844`).
+- **Stage gate (Phase 5 Final Gate):**
+  - Gate 1–3: Full Fast + Deep CI green across Desktop (`1440×900`) and Phone (`390×844`), Light + Dark, offline + live sync, latency/storage/data budgets.
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/phase5_user_test.md`) → **Gate 4B** (lead final sign-off, `phase/5` + `v1.0.0` release tag).
+
+### Task `5.2.1`
+- **Goal:** Build mobile-friendly authoring wizards, bottom sheets, and analytics/HITL cards for phone-only users + full Playwright mobile parity suite and `tests/phase5_user_test.md`.
+- **Context:** Desktop layouts remain unchanged at wide breakpoints; phone breakpoints (`< 768 px`) render guided step wizards and bottom sheets wired to the same stores.
+- **Inputs:** `5.1.1`, `1.3.2`, `1.3.3`, `3.2.2`, `4.2.1`.
+- **Outputs:** `ui/src/components/mobile/*`, responsive updates to `ui/src/routes/{programs,registry,analytics,recommendations}.tsx`, `ui/e2e/phase5_mobile_parity.spec.ts`, `tests/phase5_user_test.md`.
+- **Files touched:** `ui/src/components/mobile/MobileProgramWizard.tsx`, `ui/src/components/mobile/MobileRegistrySheet.tsx`, `ui/src/components/mobile/MobileAnalyticsDeck.tsx`, `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/routes/registry.tsx`, `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/e2e/phase5_mobile_parity.spec.ts`, `tests/phase5_user_test.md`.
+- **Steps:**
+  1. Implement `MobileProgramWizard` (step-by-step Goal → Split → Muscle-filtered exercises → Setup Profile drawer → Benchmark), `MobileRegistrySheet`, and `MobileAnalyticsDeck` (touch-scrubbable `uPlot` cards + HITL swipe/tap actions).
+  2. Wire responsive breakpoint switching cleanly in route components without duplicating store logic.
+  3. Write Playwright `390×844` Light/Dark full-journey test (author program on phone → execute offline → live sync → review analytics & approve HITL recommendation on phone) and `tests/phase5_user_test.md`.
+- **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit && scripts/test_ui.sh e2e`.
+- **Depends on:** `5.1.1`.
+- **Handoff note:** Write `tmp/handoff/5.2.1.md` confirming full mobile parity and Phase 5 release readiness.

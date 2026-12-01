@@ -1,0 +1,40 @@
+# Execution Worklog — `lift-lab`
+
+- **Document:** Doc 7 (`docs/worklog.md`)
+- **Format:** Append-only execution audit trail. Every completed Task ID, Stage Gate, or Phase Gate appends a new `---`-separated section at the bottom. Earlier entries are never rewritten or deleted.
+
+---
+
+## Bootstrap — Planning Document Set (`2026-12-01`)
+
+- **Scope:** Doc 1 spec-set assembly (`docs/spec_selection.md` + 5 staged specs) through Doc 5 acceptance and Doc 7 initialization.
+- **Document Status Snapshot:**
+  - Doc 1 (`docs/base_tech_spec.md`, `docs/cpp23_tech_spec.md`, `docs/typescript_tech_spec.md`, `docs/system_architecture_spec.md`, `docs/web_ui_tech_spec.md`): **Staged & Accepted**
+  - Doc 2 (`docs/project_understanding.md`): **Accepted** (`2026-11-30`; D4 updated for reusable `ws-workspaces/cpp23-web` + runtime container `2026-12-01`)
+  - Doc 3 (`docs/testing_spec.md`): **Accepted** (`2026-12-01`; three-pillar Functionality/Visuals/Performance budgets, Timeout Realism Rule, Two-Stage Gate-4A/4B handshake)
+  - Doc 4 (`docs/git_workflow.md`): **Accepted** (`2026-12-01`; `main` + `dev` model, version-control sub-agent, lead-only repo creation)
+  - Doc 5 (`docs/project_plan.md`): **Accepted** (`2026-12-01`; 6 phases, 14 stages, 29 tasks starting with `0.1.0` reusable Docker workspace container)
+  - Doc 6 (`docs/agent_workflow.md`): **Draft** *(awaiting lead confirm-mode acceptance)*
+  - Doc 7 (`docs/worklog.md`): **Initialized** (`2026-12-01`)
+- **Next Action:** Lead acceptance of Doc 6 (`docs/agent_workflow.md`), lead creation of GitHub repos (`ws-workspaces/cpp23-web` and `<account>/lift-lab`), then begin **Phase 0 / Stage `0.1` / Task `0.1.0`**.
+
+---
+
+## Planning Closure & Services Register (`2026-12-01`)
+
+- **Doc 6 (`docs/agent_workflow.md`):** **Accepted** (`2026-12-01`). All numbered planning documents (Docs 1–7) are now complete and accepted.
+- **Services & Resources Register (`docs/services.md`):** Seeded and statically reserved in `portmap` (`20643` `lift-lab-https`, `20600` `lift-lab-api`, `20610` `lift-lab-dev-ui` claimed with `--persistent --no-prompt`, `persistent=true, state=reserved`; Docker internal `8080` unpublished behind Caddy; `scripts/portmap.sh` claim/release/revert-to-reserved + `$PORTMAP_HOME` test isolation wired into `docs/project_understanding.md`, `docs/testing_spec.md`, and `docs/project_plan.md`).
+- **Ready for Phase 0 Execution:** Awaiting lead creation of GitHub repositories (`ws-workspaces/cpp23-web` and `<account>/lift-lab`) and go-ahead to dispatch **Task `0.1.0`** (reusable `ws-workspaces/cpp23-web` Docker workspace container).
+
+
+---
+
+## Task `0.1.0` — Containerized Dev/Build Workspace (`ws-workspaces/cpp23-web`) (`2026-12-01`)
+
+- **Scope:** Author, build, and smoke-verify `$WS_ROOT/ws-workspaces/cpp23-web/` (`Dockerfile`, `run.sh`, `.gitignore`, `README.md`) and local image `ws-workspaces-cpp23-web:latest`.
+- **Key Decisions & Pinned Versions:**
+  - Base `ubuntu:26.04` (Ubuntu 26.04.1 LTS) with `g++` `15.2.0`, `clang++`/`clang-format`/`clang-tidy` `21.1.8` (`libclang-rt-21-dev`), `ninja` `1.13.2`, `libboost-dev` `1.90.0`, `libsqlite3-dev`/`sqlite3` `3.46.1`, `protoc`/`libprotobuf-dev` `3.21.12`, `nlohmann-json3-dev` `3.11.3`, `catch2` `3.7.1`, `libeigen3-dev` `3.4.0`.
+  - Pinned upstream `cmake` `4.5.1` (eliminates CMake 4.2.3 Emscripten warning), `node` `v24.23.0` (LTS), `pnpm` `12.25.1`, `buf` `1.75.0`, `emsdk` `7.0.1` (pre-warmed world-writable `EM_CACHE`, toolchain file `/opt/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake`), and Playwright `1.65.1` deps + Chromium (`159.0.8154.6`) and Firefox (`159.0`) under `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers`.
+  - `run.sh` mirrors `stm32/run.sh` with host UID:GID, `/work` + `/ws` mounts, writable `/tmp` caches, `WS_DOCKER_ARGS` passthrough, `--init --shm-size=1g`, and `--security-opt seccomp=unconfined` (required for TSan ASLR disable, gdb/LSan, and Chromium).
+- **Verification:** `docker build` + non-root (`1000:1000`) `run.sh` smoke checks passed with zero warnings across GCC 15.2 / Clang 21.1 (plain, ASan+UBSan, TSan), Emscripten C++23 WASM + CMake/Ninja (default pre-warmed cache & `EM_CACHE=/tmp/emcache`), Protobuf/`buf`, Node/pnpm, and Playwright Chromium/Firefox.
+- **Handoff:** `tmp/handoff/0.1.0.md`
