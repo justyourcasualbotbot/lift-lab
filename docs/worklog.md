@@ -109,3 +109,10 @@
   - `./scripts/test_wasm_parity.sh`: placeholder harness pass (`build/wasm` + Node `v24.23.0` + Vitest `5.1.2`).
   - `docker build -f deploy/Dockerfile.runtime -t lift-lab-runtime:gate3 .`: passed (`173 MB`, non-root `liftlab`, zero compilers/Node/Emscripten in runtime).
 - **Stage `0.1` Status:** **CLOSED (Gates 1–3 PASS)**. Ready for **Stage `0.2`** (`ws-base-libs` workshop & promotion).
+
+---
+
+## Policy Update — Per-Stage Gate 4 Testing (`2026-12-03`)
+
+- Updated `docs/testing_spec.md`, `docs/agent_workflow.md`, and `docs/project_plan.md` so **every stage** closes all four gates (Gates 1–3 → Token-Check Pause → Gate 4A Testing Sub-Agent → Gate 4B Lead sign-off) using per-stage checklists (`tests/stage_<phase>_<stage>_user_test.md`), preventing issues from compounding across stages within a phase.
+- Authored `tests/stage_0_1_user_test.md`. Stage `0.1` has passed Gates 1–3 and is now paused at the **Stage `0.1` Gate 4 Token-Check Pause**, ready for Gate 4A agent testing on lead go-ahead.

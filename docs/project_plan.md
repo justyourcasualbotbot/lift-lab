@@ -12,7 +12,7 @@
 - **Self-contained execution rule:** When dispatching any task, the main agent passes **the owning Stage Brief followed by the Task Brief** as the executor's complete prompt (plus any listed dependency handoff files under `tmp/handoff/<task-id>.md`). Executors never open spec docs or conversation history.
 - **Disjoint parallel surfaces:** Parallel tasks within a stage have provably disjoint `Files touched` lists. Any task touching a shared file is serialized via `Depends on`.
 - **Single git writer:** Code-writing executors never run `git` or `gh`. After Gates 1–2 pass, the main agent invokes the version-control sub-agent (`docs/git_workflow.md` §8) with the exact `Files touched` list.
-- **Four-Gate Closure & Two-Stage Gate 4:** Every stage closes Gates 1–3 before advancing. Every phase pauses after Gates 1–3 with a findings report to the lead (**Token-Check Pause**) → **Gate 4A** (dedicated testing sub-agent runs `tests/phase<N>_user_test.md` first) → **Gate 4B** (lead hands-on verification & sign-off, then version-control sub-agent merges `dev → main` and tags `phase/<N>`).
+- **Four-Gate Closure & Two-Stage Gate 4 *(Every Stage)*:** Every stage closes **all four gates** before the next stage begins (catching and fixing issues immediately rather than compounding until phase end): Gates 1–3 → **Token-Check Pause** (concise Gates 1–3 findings report to the lead) → **Gate 4A** (dedicated testing sub-agent runs `tests/stage_<phase>_<stage>_user_test.md` first) → **Gate 4B** (lead hands-on verification & sign-off). On each phase's final stage, Gate 4B also closes the Phase Gate (version-control sub-agent merges `dev → main` and tags `phase/<N>`).
 - **Timeout realism:** If any test times out, diagnose hang vs. legitimate load under the active preset and verify timer realism before calibrating an explicit per-test/preset override.
 
 ---
@@ -39,6 +39,7 @@
   - Gate 1: `ws-workspaces-cpp23-web:latest` image builds cleanly and passes toolchain smoke-check; `scripts/gen_proto.sh`, `scripts/build.sh debug`, `scripts/build.sh wasm`, `scripts/lint_cpp.sh`, `scripts/lint_ui.sh`, `scripts/build_ui.sh` all succeed inside the container with zero warnings.
   - Gate 2: Smoke C++ Catch2 test (`scripts/test.sh debug`) and smoke Vitest test (`scripts/test_ui.sh unit`) pass inside the container.
   - Gate 3: `scripts/build.sh asan && scripts/test.sh asan`, Clang 21.1 cross-check, and runtime Docker build (`deploy/Dockerfile.runtime`) pass; `scripts/gen_proto.sh` produces zero diff on re-run.
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_0_1_user_test.md`) → **Gate 4B** (lead verifies workspace container, canonical scripts, Protobuf offline regen, and runtime image before Stage `0.2`).
 
 ### Task `0.1.0`
 - **Goal:** Create, build, and smoke-check the containerized dev/build workspace (`$WS_ROOT/ws-workspaces/cpp23-web/`) isolating all compilers, Emscripten, Protobuf/`buf`, Node/`pnpm`, and Playwright dependencies off the host server.
@@ -129,6 +130,7 @@
   - Gate 1: All 4 libs build standalone with zero warnings.
   - Gate 2: Standalone unit tests pass (`debug`, `asan`, `tsan` for C++23 libs; Vitest + Biome for TS lib).
   - Gate 3: Root project links promoted libs strictly through `deps.json` / `$WS_ROOT/ws-libs/` with `libs/base/` empty.
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_0_2_user_test.md`) → **Gate 4B** (lead verifies promoted `ws-base-libs` consumption and clean root build before Stage `0.3`).
 
 ### Task `0.2.1`
 - **Goal:** Author and standalone-test `ws-error-cpp23` in `libs/base/ws-error-cpp23/`.
@@ -190,7 +192,7 @@
 
 - **Stage ID:** `0.3`
 - **Goal:** Wire the four-artifact C++23 App layer with live `config` and `transport` systems serving the installable offline-capable custom PWA shell.
-- **Delivers:** Runnable `lift-lab` server (`GET /health`, `GET /config/ui`, static `ui/dist/`), custom Service Worker + Web App Manifest + Dexie v1 store + Light/Dark theme shell, and `tests/phase0_user_test.md`.
+- **Delivers:** Runnable `lift-lab` server (`GET /health`, `GET /config/ui`, static `ui/dist/`), custom Service Worker + Web App Manifest + Dexie v1 store + Light/Dark theme shell, and `tests/stage_0_3_user_test.md`.
 - **Depends on:** `0.2`, `0.1.4`.
 - **Stage context:**
   - App layer 4-artifact split (enforced by CMake target visibility): `include/user/user_api.h` (only header user code may include), build-generated `generated/include/user/user_types.h`, hidden `src/app/app_api.cpp` (wires systems at startup, orchestrates via bus only after start, drains bus and calls `stop()` in reverse order on shutdown), and user entry point `app/main.cpp` (only creates app & calls `start()`).
@@ -201,7 +203,7 @@
   - Gate 1: `scripts/build.sh debug`, `scripts/lint_cpp.sh`, `scripts/lint_ui.sh`, `scripts/build_ui.sh` green.
   - Gate 2: `config` & `transport` standalone Catch2 tests + UI Vitest L1/L2 tests (including fail-loud `config/ui.json` check) pass.
   - Gate 3: `asan` + `tsan` + Clang cross-check + Playwright offline Airplane-Mode boot test (`< 1500 ms` cold offline boot, `≤ 500 KB` gzipped bundle).
-  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/phase0_user_test.md`) → **Gate 4B** (lead verifies PWA install & Airplane-Mode boot, approves `phase/0` tag).
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_0_3_user_test.md` incl. Phase 0 regression) → **Gate 4B** (lead verifies PWA install & Airplane-Mode boot, approves Stage `0.3` & `phase/0` tag).
 
 ### Task `0.3.1`
 - **Goal:** Implement `config` system, `transport` Boost.Beast skeleton, and the 4-artifact C++23 App layer (`include/user/user_api.h`, generated `user_types.h`, `src/app/app_api.cpp`, `app/main.cpp`).
@@ -219,15 +221,15 @@
 - **Handoff note:** Write `tmp/handoff/0.3.1.md` with binary run path, default bind port, and `/config/ui` schema.
 
 ### Task `0.3.2`
-- **Goal:** Build the custom offline PWA shell (manifest, Service Worker, Dexie v1, TanStack Router, Zustand shell store, Light/Dark theme switcher) and `tests/phase0_user_test.md`.
+- **Goal:** Build the custom offline PWA shell (manifest, Service Worker, Dexie v1, TanStack Router, Zustand shell store, Light/Dark theme switcher) and `tests/stage_0_3_user_test.md`.
 - **Context:** Runs in parallel with `0.3.1`. Must fail loud visibly in dev mode if `/config/ui` contains unknown keys. Must render responsive Desktop vs. Phone layout shell and load cleanly offline after initial visit.
 - **Inputs:** `0.1.3`, `0.2.4`.
-- **Outputs:** `ui/public/manifest.webmanifest`, `ui/public/sw.js`, `ui/src/pwa/registerSw.ts`, `ui/src/storage/db.ts`, `ui/src/config/uiConfig.ts`, `ui/src/routes/*`, `ui/src/stores/shellStore.ts`, `ui/tests/pwa_shell.test.ts`, `ui/e2e/phase0_offline_boot.spec.ts`, `tests/phase0_user_test.md`.
-- **Files touched:** `ui/public/manifest.webmanifest`, `ui/public/sw.js`, `ui/src/pwa/registerSw.ts`, `ui/src/storage/db.ts`, `ui/src/config/uiConfig.ts`, `ui/src/routes/__root.tsx`, `ui/src/routes/index.tsx`, `ui/src/stores/shellStore.ts`, `ui/src/main.tsx`, `ui/tests/pwa_shell.test.ts`, `ui/e2e/phase0_offline_boot.spec.ts`, `tests/phase0_user_test.md`.
+- **Outputs:** `ui/public/manifest.webmanifest`, `ui/public/sw.js`, `ui/src/pwa/registerSw.ts`, `ui/src/storage/db.ts`, `ui/src/config/uiConfig.ts`, `ui/src/routes/*`, `ui/src/stores/shellStore.ts`, `ui/tests/pwa_shell.test.ts`, `ui/e2e/phase0_offline_boot.spec.ts`, `tests/stage_0_3_user_test.md`.
+- **Files touched:** `ui/public/manifest.webmanifest`, `ui/public/sw.js`, `ui/src/pwa/registerSw.ts`, `ui/src/storage/db.ts`, `ui/src/config/uiConfig.ts`, `ui/src/routes/__root.tsx`, `ui/src/routes/index.tsx`, `ui/src/stores/shellStore.ts`, `ui/src/main.tsx`, `ui/tests/pwa_shell.test.ts`, `ui/e2e/phase0_offline_boot.spec.ts`, `tests/stage_0_3_user_test.md`.
 - **Steps:**
   1. Author `manifest.webmanifest`, versioned `sw.js`, and `registerSw.ts` with explicit offline-ready state reporting.
   2. Author Dexie v1 database (`ui/src/storage/db.ts`), `uiConfig.ts` (strict validation + dev fail-loud banner), Light/Dark theme toggle, and responsive Desktop/Phone navigation shell via TanStack Router.
-  3. Write Vitest L1/L2 tests, Playwright offline Airplane-Mode boot E2E test, and Gate-4 checklist `tests/phase0_user_test.md`.
+  3. Write Vitest L1/L2 tests, Playwright offline Airplane-Mode boot E2E test, and Gate-4 checklist `tests/stage_0_3_user_test.md`.
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit` (plus `scripts/test_ui.sh e2e` at Stage 0.3 Gate 3).
 - **Depends on:** `0.1.3`, `0.2.4`.
 - **Handoff note:** Write `tmp/handoff/0.3.2.md` with Service Worker cache version key and Dexie schema version.
@@ -252,6 +254,7 @@
   - Gate 1: `scripts/gen_proto.sh`, `scripts/build.sh debug`, `scripts/build.sh wasm`, `scripts/lint_cpp.sh` clean.
   - Gate 2: `lift_core` Catch2 unit tests pass all domain/set/benchmark/balance invariants.
   - Gate 3: `asan`, `tsan`, and Clang 21.1 pass.
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_1_1_user_test.md`) → **Gate 4B** (lead verifies Protobuf schemas, `docs/api_projection.md`, and `lift_core` validation invariants before Stage `1.2`).
 
 ### Task `1.1.1`
 - **Goal:** Author `schemas/proto/domain.proto` and `schemas/proto/catalog_api.proto` and regenerate C++/TS contracts and `docs/api_projection.md`.
@@ -296,6 +299,7 @@
   - Gate 1: `scripts/build.sh debug && scripts/lint_cpp.sh` clean.
   - Gate 2: Standalone Catch2 unit tests for `persistence` (incl. tenant isolation & 1-year storage/latency budgets: `< 15 MB` target / `≤ 30 MB` CI, analytics query `< 150 ms` CI) and `catalog_program` pass.
   - Gate 3: Full-app integration test against real SQLite WAL & Boost.Beast server + `asan`/`tsan` pass.
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_1_2_user_test.md`) → **Gate 4B** (lead verifies live SQLite/Boost.Beast catalog endpoints and 1-year storage/latency budgets before Stage `1.3`).
 
 ### Task `1.2.1`
 - **Goal:** Implement the `persistence` C++23 system (SQLite WAL, migrations, `user_id`-scoped repositories, append-only ledger tables, backup/export).
@@ -345,7 +349,7 @@
 
 - **Stage ID:** `1.3`
 - **Goal:** Build the Desktop/Tablet Exercise Registry, Equipment Setup Profile editor, and Program & Mesocycle Builder with live Muscle-Group Frequency & Volume Balance preview.
-- **Delivers:** Shared TS Protobuf client & catalog stores, `/registry` view, `/programs` & `/programs/:id` authoring views, Playwright L3 Desktop smoke + visual tests, and `tests/phase1_user_test.md`.
+- **Delivers:** Shared TS Protobuf client & catalog stores, `/registry` view, `/programs` & `/programs/:id` authoring views, Playwright L3 Desktop smoke + visual tests, and `tests/stage_1_3_user_test.md`.
 - **Depends on:** `1.2`.
 - **Stage context:**
   - Desktop authoring & approvals use **pessimistic** updates (await server confirmation, surface inline errors with retry on failure).
@@ -356,7 +360,7 @@
   - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean (`≤ 500 KB` gzipped bundle).
   - Gate 2: Vitest L1 contract + L2 view/a11y tests pass.
   - Gate 3: Playwright L3 Desktop authoring smoke + Light/Dark `1440×900` visual checks pass against live C++23 server.
-  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/phase1_user_test.md`) → **Gate 4B** (lead confirms authoring flow, approves `phase/1` tag).
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_1_3_user_test.md` incl. Phase 1 regression) → **Gate 4B** (lead confirms authoring flow, approves Stage `1.3` & `phase/1` tag).
 
 ### Task `1.3.1`
 - **Goal:** Implement shared TS Protobuf HTTP/WS client, error display map, and `catalogStore` + Dexie read-through cache with Vitest L1 contract tests.
@@ -386,15 +390,15 @@
 - **Handoff note:** Write `tmp/handoff/1.3.2.md` listing component props and test IDs.
 
 ### Task `1.3.3`
-- **Goal:** Build the Desktop `/programs` & `/programs/:id` Program & Mesocycle Builder with live Muscle-Group Frequency/Volume Balance preview, Playwright L3 Desktop E2E tests, and `tests/phase1_user_test.md`.
+- **Goal:** Build the Desktop `/programs` & `/programs/:id` Program & Mesocycle Builder with live Muscle-Group Frequency/Volume Balance preview, Playwright L3 Desktop E2E tests, and `tests/stage_1_3_user_test.md`.
 - **Context:** Runs in parallel with `1.3.2`. Must enforce selecting Muscle Group first to filter exercises, auto-populating collapsed setup profiles, optional starting weight, standard-only Benchmark validation, superset grouping, and live frequency/set-count balance chips.
 - **Inputs:** `1.3.1`.
-- **Outputs:** `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/components/programs/*`, `ui/tests/program_builder.test.tsx`, `ui/e2e/phase1_desktop_authoring.spec.ts`, `tests/phase1_user_test.md`.
-- **Files touched:** `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/components/programs/ProgramBuilder.tsx`, `ui/src/components/programs/SplitDayEditor.tsx`, `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/tests/program_builder.test.tsx`, `ui/e2e/phase1_desktop_authoring.spec.ts`, `tests/phase1_user_test.md`.
+- **Outputs:** `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/components/programs/*`, `ui/tests/program_builder.test.tsx`, `ui/e2e/phase1_desktop_authoring.spec.ts`, `tests/stage_1_3_user_test.md`.
+- **Files touched:** `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/components/programs/ProgramBuilder.tsx`, `ui/src/components/programs/SplitDayEditor.tsx`, `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/tests/program_builder.test.tsx`, `ui/e2e/phase1_desktop_authoring.spec.ts`, `tests/stage_1_3_user_test.md`.
 - **Steps:**
   1. Implement Goal → Split Days → Ordered Exercise Slot editor (muscle-group-first picker, auto-populated collapsed setup profile, warm-ups, structural types/supersets, intensifiers, optional starting weight, Benchmark toggle).
   2. Implement `MuscleBalanceStrip` using custom Tailwind HTML/SVG bars showing weekly hits & effective sets per muscle group with under/over-trained highlights.
-  3. Write Vitest L2 tests, Playwright L3 happy-path + validation-error + Light/Dark `1440×900` visual checks, and `tests/phase1_user_test.md`.
+  3. Write Vitest L2 tests, Playwright L3 happy-path + validation-error + Light/Dark `1440×900` visual checks, and `tests/stage_1_3_user_test.md`.
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit` (and `scripts/test_ui.sh e2e` at Gate 3).
 - **Depends on:** `1.3.1`.
 - **Handoff note:** Write `tmp/handoff/1.3.3.md` with E2E fixture setup and Phase 1 checklist items.
@@ -420,6 +424,7 @@
   - Gate 1: `scripts/gen_proto.sh`, `scripts/build.sh debug`, `scripts/lint_cpp.sh` clean.
   - Gate 2: `session_sync` standalone Catch2 tests (idempotency, LWW merge, skipped-day balance update, payload ceilings) pass.
   - Gate 3: Full-app integration test (LAN hydration `< 500 ms` target / `< 1000 ms` CI, reconnect sync) + `asan`/`tsan` pass.
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_2_1_user_test.md`) → **Gate 4B** (lead verifies hydration pack, idempotent upload, LWW merge, and payload budgets before Stage `2.2`).
 
 ### Task `2.1.1`
 - **Goal:** Author `schemas/proto/sync_api.proto` and regenerate C++/TS Protobuf contracts and `docs/api_projection.md`.
@@ -465,7 +470,8 @@
 - **Stage gate:**
   - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean.
   - Gate 2: Exhaustive Vitest L1/L2 FSM & Dexie durability/sync contract tests pass.
-  - Gate 3: Covered at Stage 2.3 Playwright offline E2E.
+  - Gate 3: Offline Dexie persistence + sync integration smoke against live `session_sync` server passes.
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_2_2_user_test.md`) → **Gate 4B** (lead verifies FSM invariants and `/sync` offline queue behavior before Stage `2.3`).
 
 ### Task `2.2.1`
 - **Goal:** Implement pure TypeScript execution FSMs (`accordionFsm`, `timerFsm`, `historyLookbackFsm`) with exhaustive Vitest unit tests.
@@ -501,7 +507,7 @@
 
 - **Stage ID:** `2.3`
 - **Goal:** Build the thumb-first offline Phone live execution experience and verify full Airplane-Mode gym logging, visuals, storage/network budgets, and reconnect sync end-to-end.
-- **Delivers:** Complete `/workout/today` UI, Playwright Airplane-Mode mobile E2E + visual/storage/network budget suite, and `tests/phase2_user_test.md` (**Gym-Ready Milestone**).
+- **Delivers:** Complete `/workout/today` UI, Playwright Airplane-Mode mobile E2E + visual/storage/network budget suite, and `tests/stage_2_3_user_test.md` (**Gym-Ready Milestone**).
 - **Depends on:** `2.2`, `2.1.2`.
 - **Stage context:**
   - All primary phone controls meet `≥ 44×44 px` touch target sizing and WCAG 2.2 AA contrast in both Light and Dark themes (high-contrast dark gym mode primary).
@@ -512,7 +518,7 @@
   - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean (`≤ 500 KB` gzipped).
   - Gate 2: All Vitest L1/L2 tests pass (incl. `< 32 ms` set-entry perf smoke).
   - Gate 3: Playwright L3 Airplane-Mode offline PWA suite passes against live C++23 server (`390×844` + `1440×900` Light/Dark visual checks, IndexedDB `≤ 10 MB`, hydration `≤ 512 KB`, zero data loss across offline reload).
-  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/phase2_user_test.md`) → **Gate 4B** (lead verifies real gym flow on phone/mobile browser in Airplane Mode, approves `phase/2` + `v0.1.0` tag).
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_2_3_user_test.md` incl. Phase 2 regression & Core Gym-Floor Smoke) → **Gate 4B** (lead verifies real gym flow on phone/mobile browser in Airplane Mode, approves Stage `2.3` & `phase/2` + `v0.1.0` tag).
 
 ### Task `2.3.1`
 - **Goal:** Build the Phone `/workout/today` live execution UI (focus-locked cards, unified superset card, inline set/cluster rows, single-button timer, read-only swipe history, skipped-day/muscle-group swap controls, two-tier notes).
@@ -530,15 +536,15 @@
 - **Handoff note:** Write `tmp/handoff/2.3.1.md` with mobile test selectors and offline smoke flow.
 
 ### Task `2.3.2`
-- **Goal:** Author Playwright L3 Airplane-Mode offline PWA E2E suite (functionality, Light/Dark visuals, IndexedDB & network transfer budgets) and `tests/phase2_user_test.md`.
+- **Goal:** Author Playwright L3 Airplane-Mode offline PWA E2E suite (functionality, Light/Dark visuals, IndexedDB & network transfer budgets) and `tests/stage_2_3_user_test.md`.
 - **Context:** Runs against the live C++23 server. Verifies full offline gym workflow including browser reload while offline and reconnect sync back to Desktop views.
 - **Inputs:** `2.3.1`.
-- **Outputs:** `ui/e2e/phase2_offline_gym.spec.ts`, `tests/phase2_user_test.md`.
-- **Files touched:** `ui/e2e/phase2_offline_gym.spec.ts`, `tests/phase2_user_test.md`.
+- **Outputs:** `ui/e2e/phase2_offline_gym.spec.ts`, `tests/stage_2_3_user_test.md`.
+- **Files touched:** `ui/e2e/phase2_offline_gym.spec.ts`, `tests/stage_2_3_user_test.md`.
 - **Steps:**
   1. Write Playwright E2E spec: seed/author program on Desktop → hydrate on `390×844` mobile context → switch context offline → execute standard + superset + dropset + timer + swipe read-only history + swap + skipped-day/note → reload offline (verify durability) → go online → sync → verify session & muscle balance on server.
   2. Add Light/Dark visual overflow/touch-target (`≥ 44×44 px`), IndexedDB (`≤ 10 MB`), and transfer-byte assertions.
-  3. Author `tests/phase2_user_test.md` (establishing the Core Gym-Floor Smoke section carried forward into later phases).
+  3. Author `tests/stage_2_3_user_test.md` (establishing the Core Gym-Floor Smoke section carried forward into later phases).
 - **Tests:** `scripts/test_ui.sh e2e`.
 - **Depends on:** `2.3.1`.
 - **Handoff note:** Write `tmp/handoff/2.3.2.md` recording measured bundle, IndexedDB, hydration, and sync byte totals.
@@ -563,6 +569,7 @@
   - Gate 1: `scripts/gen_proto.sh`, `scripts/build.sh debug`, `scripts/build.sh wasm`, `scripts/lint_cpp.sh` clean.
   - Gate 2: Catch2 unit tests + `≥ 10,000`-case safety property tests pass.
   - Gate 3: `scripts/test_wasm_parity.sh` bit-parity + `< 15 ms` CI latency + `asan`/`tsan` + Clang cross-check pass.
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_3_1_user_test.md`) → **Gate 4B** (lead verifies deterministic progression, WASM parity/latency, and safety property suite before Stage `3.2`).
 
 ### Task `3.1.1`
 - **Goal:** Implement deterministic Macro/Micro progression + hard safety bounds in `lift_core`, Emscripten WASM bindings, `≥ 10,000`-case safety property suite, and `scripts/test_wasm_parity.sh`.
@@ -598,7 +605,7 @@
 
 - **Stage ID:** `3.2`
 - **Goal:** Run the compiled WASM Micro-Policy live in `/workout/today` and deliver Desktop `/analytics` (`uPlot` + Tailwind widgets) and `/recommendations` (HITL approval queue).
-- **Delivers:** Live offline Set $N \to N+1$ adjustments with off-policy trace logging, Desktop analytics & Benchmark views, HITL approval UI, and `tests/phase3_user_test.md`.
+- **Delivers:** Live offline Set $N \to N+1$ adjustments with off-policy trace logging, Desktop analytics & Benchmark views, HITL approval UI, and `tests/stage_3_2_user_test.md`.
 - **Depends on:** `3.1`.
 - **Stage context:**
   - Hybrid charts rule: **`uPlot`** for multi-series time-series analytics (e1RM, weekly effective sets, `avg_rep_time` drift, shaded mesocycle phase bands, synced crosshairs) reading Tailwind CSS tokens cleanly; **Custom HTML/SVG + Tailwind** for muscle-group frequency/volume balance meters, phase strips, and inline sparklines.
@@ -607,7 +614,7 @@
   - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean (bundle + WASM within caps).
   - Gate 2: Vitest L1/L2 tests for WASM bridge, analytics wrapper, and HITL queue pass.
   - Gate 3: Playwright L3 offline WASM set-to-set adjustment + Desktop analytics/HITL tests + Light/Dark visual checks pass.
-  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/phase3_user_test.md`) → **Gate 4B** (lead sign-off, `phase/3` tag).
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_3_2_user_test.md` incl. Phase 3 regression & Core Gym-Floor Smoke) → **Gate 4B** (lead sign-off, approves Stage `3.2` & `phase/3` tag).
 
 ### Task `3.2.1`
 - **Goal:** Integrate Emscripten WASM `lift_core` into Phone PWA `/workout/today` for live `< 5 ms` Set $N \to N+1$ & intra-set target adjustments with off-policy trace persistence.
@@ -624,15 +631,15 @@
 - **Handoff note:** Write `tmp/handoff/3.2.1.md` documenting Service Worker WASM asset caching entry.
 
 ### Task `3.2.2`
-- **Goal:** Build Desktop `/analytics` (`uPlot` multi-series charts + Tailwind balance widgets) and `/recommendations` (HITL approval queue), Playwright L3 tests, and `tests/phase3_user_test.md`.
+- **Goal:** Build Desktop `/analytics` (`uPlot` multi-series charts + Tailwind balance widgets) and `/recommendations` (HITL approval queue), Playwright L3 tests, and `tests/stage_3_2_user_test.md`.
 - **Context:** Runs in parallel with `3.2.1`. HITL approvals use pessimistic updates (`ResolveRecommendation` → `ApplyApprovedRecommendation`).
 - **Inputs:** `3.1.2`, `1.3.1`.
-- **Outputs:** `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/src/components/charts/UPlotTimeSeries.tsx`, `ui/src/components/analytics/*`, `ui/e2e/phase3_progression_analytics.spec.ts`, `tests/phase3_user_test.md`.
-- **Files touched:** `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/src/components/charts/UPlotTimeSeries.tsx`, `ui/src/components/analytics/BenchmarkDeltaCard.tsx`, `ui/src/components/analytics/RecommendationQueue.tsx`, `ui/tests/analytics_hitl.test.tsx`, `ui/e2e/phase3_progression_analytics.spec.ts`, `tests/phase3_user_test.md`.
+- **Outputs:** `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/src/components/charts/UPlotTimeSeries.tsx`, `ui/src/components/analytics/*`, `ui/e2e/phase3_progression_analytics.spec.ts`, `tests/stage_3_2_user_test.md`.
+- **Files touched:** `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/src/components/charts/UPlotTimeSeries.tsx`, `ui/src/components/analytics/BenchmarkDeltaCard.tsx`, `ui/src/components/analytics/RecommendationQueue.tsx`, `ui/tests/analytics_hitl.test.tsx`, `ui/e2e/phase3_progression_analytics.spec.ts`, `tests/stage_3_2_user_test.md`.
 - **Steps:**
   1. Build themed `UPlotTimeSeries.tsx` (syncing Tailwind Light/Dark CSS tokens, shaded mesocycle phase bands, synchronized crosshairs across e1RM, volume, and `avg_rep_time`).
   2. Build `BenchmarkDeltaCard` and `RecommendationQueue` (`Accept | Reject | Defer` with evidence summary and inline error/retry).
-  3. Write Vitest L2 tests, Playwright L3 tests (covering Core Gym-Floor Smoke + live WASM adjustment + HITL Accept/Reject + Light/Dark visuals), and `tests/phase3_user_test.md`.
+  3. Write Vitest L2 tests, Playwright L3 tests (covering Core Gym-Floor Smoke + live WASM adjustment + HITL Accept/Reject + Light/Dark visuals), and `tests/stage_3_2_user_test.md`.
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit` (and `scripts/test_ui.sh e2e` at Gate 3).
 - **Depends on:** `3.1.2`.
 - **Handoff note:** Write `tmp/handoff/3.2.2.md` listing analytics fixture scripts and Phase 3 Gate-4 steps.
@@ -658,6 +665,7 @@
   - Gate 1: `scripts/build.sh debug`, `scripts/build.sh wasm`, `scripts/lint_cpp.sh` clean.
   - Gate 2: Residual unit tests + `≥ 10,000`-case safety property tests pass.
   - Gate 3: `scripts/test_wasm_parity.sh` (with non-zero residual weights), `≥ 100`-cycle Synthetic Lifter Simulation Harness (explicit `≤ 30 s` debug / `≤ 90 s` sanitizer timeout), `asan`, `tsan`, Clang cross-check pass.
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_4_1_user_test.md`) → **Gate 4B** (lead verifies residual policy metrics, Benchmark anchoring, and shadow-mode gate before Stage `4.2`).
 
 ### Task `4.1.1`
 - **Goal:** Implement Hierarchical Bayesian / Contextual Bandit residual inference, $\alpha(n, \sigma^2)$ uncertainty gate, and load-weighted muscle-group balance in `lift_core` + `adaptive_engine` (native & WASM).
@@ -693,23 +701,23 @@
 
 - **Stage ID:** `4.2`
 - **Goal:** Surface residual confidence ($\alpha$), shadow-mode vs. deterministic comparisons, load-weighted muscle-group balance, and the `residual_blending_enabled` control in Desktop Analytics.
-- **Delivers:** Updated `/analytics` adaptive transparency widgets and `tests/phase4_user_test.md`.
+- **Delivers:** Updated `/analytics` adaptive transparency widgets and `tests/stage_4_2_user_test.md`.
 - **Depends on:** `4.1`.
 - **Stage context:** Users can always inspect deterministic vs. residual deltas and disable residual blending (`residual_blending_enabled = false`) via whitelisted Tier-3 user config without losing deterministic progression.
 - **Stage gate (Phase 4 Gate):**
   - Gate 1–3: Full Fast + Deep gates incl. simulation harness, WASM parity, visual & perf budgets.
-  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/phase4_user_test.md`) → **Gate 4B** (lead sign-off, `phase/4` tag).
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_4_2_user_test.md` incl. Phase 4 regression & Core Gym-Floor Smoke) → **Gate 4B** (lead sign-off, approves Stage `4.2` & `phase/4` tag).
 
 ### Task `4.2.1`
-- **Goal:** Add residual confidence/shadow-mode transparency panels, load-weighted muscle-group balance cards, and `residual_blending_enabled` config toggle to Desktop UI + `tests/phase4_user_test.md`.
+- **Goal:** Add residual confidence/shadow-mode transparency panels, load-weighted muscle-group balance cards, and `residual_blending_enabled` config toggle to Desktop UI + `tests/stage_4_2_user_test.md`.
 - **Context:** Reuse `UPlotTimeSeries` and custom Tailwind meters; verify all 4 UX states and Light/Dark visuals.
 - **Inputs:** `4.1.2`, `3.2.2`.
-- **Outputs:** `ui/src/components/analytics/AdaptiveStatusPanel.tsx`, updated `ui/src/routes/analytics.tsx` & `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/e2e/phase4_adaptive.spec.ts`, `tests/phase4_user_test.md`.
-- **Files touched:** `ui/src/components/analytics/AdaptiveStatusPanel.tsx`, `ui/src/routes/analytics.tsx`, `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/tests/adaptive_panel.test.tsx`, `ui/e2e/phase4_adaptive.spec.ts`, `tests/phase4_user_test.md`.
+- **Outputs:** `ui/src/components/analytics/AdaptiveStatusPanel.tsx`, updated `ui/src/routes/analytics.tsx` & `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/e2e/phase4_adaptive.spec.ts`, `tests/stage_4_2_user_test.md`.
+- **Files touched:** `ui/src/components/analytics/AdaptiveStatusPanel.tsx`, `ui/src/routes/analytics.tsx`, `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/tests/adaptive_panel.test.tsx`, `ui/e2e/phase4_adaptive.spec.ts`, `tests/stage_4_2_user_test.md`.
 - **Steps:**
   1. Build `AdaptiveStatusPanel` displaying per-exercise $\alpha(n, \sigma^2)$, shadow-mode evaluation status, Benchmark cycle score, and `residual_blending_enabled` toggle.
   2. Extend `MuscleBalanceStrip` to display optional load-weighted fatigue bars alongside frequency and effective sets.
-  3. Add Vitest L2, Playwright L3, and `tests/phase4_user_test.md` (carrying forward Core Gym-Floor Smoke).
+  3. Add Vitest L2, Playwright L3, and `tests/stage_4_2_user_test.md` (carrying forward Core Gym-Floor Smoke).
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit && scripts/test_ui.sh e2e`.
 - **Depends on:** `4.1.2`.
 - **Handoff note:** Write `tmp/handoff/4.2.1.md` with Phase 4 Gate-4 results template.
@@ -733,6 +741,7 @@
 - **Stage gate:**
   - Gate 1–2: Unit & contract tests for WS reconnect/re-snapshot, live delta size (`≤ 1 KB`), auth middleware, and backup/export pass.
   - Gate 3: Playwright live-sync transfer budget (`≤ 25 KB`/20-set session) + disconnect/reconnect mid-workout test + `asan`/`tsan` + Protobuf parser fuzzing smoke pass.
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_5_1_user_test.md`) → **Gate 4B** (lead verifies live WebSocket delta sync, Tailscale config, auth mode, and backups before Stage `5.2`).
 
 ### Task `5.1.1`
 - **Goal:** Implement live WebSocket Protobuf set-delta sync, `token_session` auth middleware, automated SQLite backup/export, Tailscale Caddy config, and multi-user isolation/hardening tests.
@@ -754,23 +763,23 @@
 
 - **Stage ID:** `5.2`
 - **Goal:** Deliver phone-friendly authoring and analytics views (`/programs`, `/registry`, `/analytics`, `/recommendations`) for phone-only users while preserving Desktop as the power authoring surface.
-- **Delivers:** Mobile-responsive wizards, bottom sheets, and summary cards sharing 100% of existing TS stores/actions; full mobile `390×844` Light/Dark Playwright suite; `tests/phase5_user_test.md`.
+- **Delivers:** Mobile-responsive wizards, bottom sheets, and summary cards sharing 100% of existing TS stores/actions; full mobile `390×844` Light/Dark Playwright suite; `tests/stage_5_2_user_test.md`.
 - **Depends on:** `5.1`.
 - **Stage context:** Zero duplicated domain logic or duplicate API calls—mobile views compose the exact `catalogStore` and analytics/HITL actions behind thumb-friendly step-by-step wizards and bottom sheets (`≥ 44×44 px` targets, zero horizontal overflow at `390×844`).
 - **Stage gate (Phase 5 Final Gate):**
   - Gate 1–3: Full Fast + Deep CI green across Desktop (`1440×900`) and Phone (`390×844`), Light + Dark, offline + live sync, latency/storage/data budgets.
-  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/phase5_user_test.md`) → **Gate 4B** (lead final sign-off, `phase/5` + `v1.0.0` release tag).
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_5_2_user_test.md` incl. Phase 5 regression & Core Gym-Floor Smoke) → **Gate 4B** (lead final sign-off, approves Stage `5.2`, `phase/5` + `v1.0.0` release tag).
 
 ### Task `5.2.1`
-- **Goal:** Build mobile-friendly authoring wizards, bottom sheets, and analytics/HITL cards for phone-only users + full Playwright mobile parity suite and `tests/phase5_user_test.md`.
+- **Goal:** Build mobile-friendly authoring wizards, bottom sheets, and analytics/HITL cards for phone-only users + full Playwright mobile parity suite and `tests/stage_5_2_user_test.md`.
 - **Context:** Desktop layouts remain unchanged at wide breakpoints; phone breakpoints (`< 768 px`) render guided step wizards and bottom sheets wired to the same stores.
 - **Inputs:** `5.1.1`, `1.3.2`, `1.3.3`, `3.2.2`, `4.2.1`.
-- **Outputs:** `ui/src/components/mobile/*`, responsive updates to `ui/src/routes/{programs,registry,analytics,recommendations}.tsx`, `ui/e2e/phase5_mobile_parity.spec.ts`, `tests/phase5_user_test.md`.
-- **Files touched:** `ui/src/components/mobile/MobileProgramWizard.tsx`, `ui/src/components/mobile/MobileRegistrySheet.tsx`, `ui/src/components/mobile/MobileAnalyticsDeck.tsx`, `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/routes/registry.tsx`, `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/e2e/phase5_mobile_parity.spec.ts`, `tests/phase5_user_test.md`.
+- **Outputs:** `ui/src/components/mobile/*`, responsive updates to `ui/src/routes/{programs,registry,analytics,recommendations}.tsx`, `ui/e2e/phase5_mobile_parity.spec.ts`, `tests/stage_5_2_user_test.md`.
+- **Files touched:** `ui/src/components/mobile/MobileProgramWizard.tsx`, `ui/src/components/mobile/MobileRegistrySheet.tsx`, `ui/src/components/mobile/MobileAnalyticsDeck.tsx`, `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/routes/registry.tsx`, `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/e2e/phase5_mobile_parity.spec.ts`, `tests/stage_5_2_user_test.md`.
 - **Steps:**
   1. Implement `MobileProgramWizard` (step-by-step Goal → Split → Muscle-filtered exercises → Setup Profile drawer → Benchmark), `MobileRegistrySheet`, and `MobileAnalyticsDeck` (touch-scrubbable `uPlot` cards + HITL swipe/tap actions).
   2. Wire responsive breakpoint switching cleanly in route components without duplicating store logic.
-  3. Write Playwright `390×844` Light/Dark full-journey test (author program on phone → execute offline → live sync → review analytics & approve HITL recommendation on phone) and `tests/phase5_user_test.md`.
+  3. Write Playwright `390×844` Light/Dark full-journey test (author program on phone → execute offline → live sync → review analytics & approve HITL recommendation on phone) and `tests/stage_5_2_user_test.md`.
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit && scripts/test_ui.sh e2e`.
 - **Depends on:** `5.1.1`.
 - **Handoff note:** Write `tmp/handoff/5.2.1.md` confirming full mobile parity and Phase 5 release readiness.
