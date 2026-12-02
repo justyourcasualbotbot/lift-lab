@@ -88,8 +88,28 @@ Run all commands below from your `lift-lab` repository root (the directory conta
 ## Pillar 2 — Visuals & Layout *(Initial UI Scaffold Smoke)*
 
 6. [ ] **Desktop (`1440×900`) & Mobile (`390×844`) scaffold render (Light & Dark):**
-   - *Manual browser option:* Start `./scripts/dev_ui.sh` (in a separate terminal), open `http://127.0.0.1:20610` in your browser, inspect Desktop (`1440×900`) and Mobile (`390×844`) viewports in both Light and Dark color schemes, then stop `dev_ui.sh` with `Ctrl-C`.
-   - *Automated headless option (uses Playwright inside `ws-workspaces-cpp23-web`):* Start `dev_ui.sh` under isolated `PORTMAP_HOME` as in Item 4, open `http://127.0.0.1:20610` with `WS_DOCKER_ARGS="--network=host"` via Playwright Chromium across `1440×900` and `390×844` in both `light` and `dark`, then stop `dev_ui.sh`.
+   - *Option A — Local machine browser (on the same machine running `lift-lab`):*
+     Start `./scripts/dev_ui.sh` in a separate terminal, open `http://127.0.0.1:20610` in your browser, inspect Desktop (`1440×900`) and Mobile (`390×844`) in both Light and Dark color schemes, then stop `dev_ui.sh` with `Ctrl-C`.
+   - *Option B — Over SSH with port forwarding (when `lift-lab` is on a remote host; full guide in `docs/user/ssh-port-forwarding.md`):*
+     1. On the **remote host** (from the `lift-lab` project root), start the dev server:
+        ```bash
+        ./scripts/dev_ui.sh
+        ```
+        *(Listens on remote `127.0.0.1:20610`, claim `lift-lab-dev-ui`.)*
+     2. On your **local workstation**, use `portmap` to pick and claim a free local port and open the SSH tunnel:
+        ```bash
+        REMOTE_HOST="<user>@<remote-host>"
+        LOCAL_PORT="$(portmap check --port auto --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["port"])')"
+        TUNNEL_CMD="ssh -N -L ${LOCAL_PORT}:127.0.0.1:20610 ${REMOTE_HOST}"
+        portmap tunnel --app lift-lab-dev-ui-tunnel --local-port "$LOCAL_PORT" --pid $$ \
+          --purpose "SSH tunnel to lift-lab dev UI" --command "$TUNNEL_CMD"
+        echo "Open in local browser: http://127.0.0.1:${LOCAL_PORT}"
+        trap 'portmap release --app lift-lab-dev-ui-tunnel >/dev/null 2>&1 || true' EXIT INT TERM
+        $TUNNEL_CMD
+        ```
+     3. Open `http://127.0.0.1:<LOCAL_PORT>` in your local browser, toggle DevTools Device Toolbar (`1440×900` Desktop and `390×844` Mobile) and Light/Dark `prefers-color-scheme`, then press `Ctrl-C` on both the SSH tunnel and remote `dev_ui.sh`.
+   - *Option C — Automated headless option (Playwright inside `ws-workspaces-cpp23-web`):*
+     Start `dev_ui.sh` under isolated `PORTMAP_HOME` as in Item 4, open `http://127.0.0.1:20610` with `WS_DOCKER_ARGS="--network=host"` via Playwright Chromium across `1440×900` and `390×844` in both `light` and `dark`, then stop `dev_ui.sh`.
    - **Expected:** App shell renders cleanly with zero console errors, zero uncaught page errors, and zero horizontal overflow (`scrollWidth <= clientWidth`).
 
 ---
