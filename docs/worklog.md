@@ -140,3 +140,14 @@
 - **Handoff:** `tmp/handoff/0.2.2.md`
 - **Deliverables:** Standalone, zero-dependency strict-ESM TypeScript package in `libs/base/ws-error-typescript/` exporting `WsError<Code>`, `Result<T, E>`, `ok`, `err`, `isOk`, `isErr`, `makeError`, `mapResult`, `andThen`, and `createErrorDisplayMap` (mandatory fallback arm).
 - **Self-Verify (Gates 1–2):** **PASS** — `pnpm install --frozen-lockfile`, `biome check` (7 files), strict `tsc --noEmit` (`exactOptionalPropertyTypes`), `tsc` declaration emit + Node 24 ESM import smoke, and `15/15` Vitest tests passed.
+
+---
+
+## Task `0.2.3` — `ws-bus-cpp23` & `ws-config-cpp23` Base Libraries Workshop (`2026-12-03`)
+
+- **Handoffs:** `tmp/handoff/0.2.3_bus.md`, `tmp/handoff/0.2.3_config.md`
+- **Deliverables:**
+  - `libs/base/ws-bus-cpp23/`: domain-free C++23 typed event bus, single-handler directed commands with correlation IDs, bounded `RingBuffer<T>` (`DropOldest | DropNewest | Reject`), serial per-endpoint inbox drain, handler exception firewall; targets `ws-bus-cpp23` / `ws::bus`.
+  - `libs/base/ws-config-cpp23/`: domain-free C++23 three-tier JSON config loader, strict whitelist validator (`UnknownKey`, `NotWhitelisted`, `TypeMismatch`, `ValidationFailed`), field-level hot-reload `ConfigDiff` (`hot_updates` vs `restart_required`); targets `ws-config-cpp23` / `ws::config`.
+- **Self-Verify (Gates 1–2):** **PASS** — `ws-bus-cpp23` (`16/16` Catch2) and `ws-config-cpp23` (`16/16` Catch2) passed with 0 warnings/leaks/races across GCC 15.2 (`debug`, `release`, `asan`, `tsan`) and Clang 21.1 (`clang-debug`), `clang-format`, `clang-tidy`, and external `add_subdirectory` consumer checks.
+- **Next Action:** Task `0.2.4` — promote all 4 workshop libs to `ws-base-libs` (`v0.1.0`), pin in `deps.json`, sync into `$WS_ROOT/ws-libs/`, remove workshop copies, and close Stage `0.2` Gates 1–4.
