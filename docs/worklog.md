@@ -151,3 +151,16 @@
   - `libs/base/ws-config-cpp23/`: domain-free C++23 three-tier JSON config loader, strict whitelist validator (`UnknownKey`, `NotWhitelisted`, `TypeMismatch`, `ValidationFailed`), field-level hot-reload `ConfigDiff` (`hot_updates` vs `restart_required`); targets `ws-config-cpp23` / `ws::config`.
 - **Self-Verify (Gates 1–2):** **PASS** — `ws-bus-cpp23` (`16/16` Catch2) and `ws-config-cpp23` (`16/16` Catch2) passed with 0 warnings/leaks/races across GCC 15.2 (`debug`, `release`, `asan`, `tsan`) and Clang 21.1 (`clang-debug`), `clang-format`, `clang-tidy`, and external `add_subdirectory` consumer checks.
 - **Next Action:** Task `0.2.4` — promote all 4 workshop libs to `ws-base-libs` (`v0.1.0`), pin in `deps.json`, sync into `$WS_ROOT/ws-libs/`, remove workshop copies, and close Stage `0.2` Gates 1–4.
+
+
+---
+
+## Task `0.2.4` — Pin & Consume Promoted `ws-base-libs` (`v0.1.0`), Retire `libs/base/` & Gate-4 Checklist (`2026-12-03`)
+
+- **Handoff:** `tmp/handoff/0.2.4.md`
+- **Deliverables:**
+  - Updated `schemas/deps.schema.json` (`schema_version: 2`) and `deps.json` (`third_party` layout compatible with `$WS_ROOT/ws-tools/sync.sh`) pinning all four `v0.1.0` `ws-base-libs` repos (`ws-error-cpp23` `9ea5e042...`, `ws-error-typescript` `6125847d...`, `ws-bus-cpp23` `73e7a6f4...`, `ws-config-cpp23` `4f1aa85f...`) plus `Catch2` (`min_version: 3.7.0`) and `nlohmann_json` (`min_version: 3.11.0`); synced `$WS_ROOT/ws-libs/` via `$WS_ROOT/ws-tools/sync.sh deps.json`.
+  - Added `cmake/Dependencies.cmake` (prefers `$ENV{WS_ROOT}/ws-libs/<name>` via `add_subdirectory(... EXCLUDE_FROM_ALL)`, falls back to HTTPS `FetchContent` at the exact 40-char commit SHA when absent; resolves `ws::error` on all presets including `wasm` and `ws::bus` + `ws::config` on native presets) and updated `CMakeLists.txt`, `tests/cpp/smoke_test.cpp`, and `tests/cpp/base_libs_smoke_test.cpp`.
+  - Exact-pinned `ws-error-typescript` in `ui/package.json` (`git+https://...#6125847d...`), added pnpm 12 `allowBuilds` entry in `ui/pnpm-workspace.yaml`, updated `ui/pnpm-lock.yaml`, and added consumer tests in `ui/tests/smoke.test.ts`.
+  - Retired all four workshop directories under `libs/base/*` and authored the Stage `0.2` Gate-4 user-test checklist `tests/stage_0_2_user_test.md`.
+- **Self-Verify (Gates 1–2):** **PASS** — `debug` (`6/6`, `0.01s`), `wasm`, `clang-debug` (`6/6`, `0.02s`), `asan` (`6/6`, `0.08s`), `tsan` (`6/6`), `lint_cpp.sh`, FetchContent fallback (`WS_ROOT=/nonexistent`, `6/6`), clean-room `pnpm --dir ui install --frozen-lockfile`, `lint_ui.sh`, `build_ui.sh` (`69.19 KiB` gzipped `<= 500 KiB`), `test_ui.sh unit` (`3/3`, `3ms`), and `deploy/Dockerfile.runtime` all passed with zero warnings and zero `libs/base` or host-path references.

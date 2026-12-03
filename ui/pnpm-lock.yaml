@@ -203,6 +203,9 @@ importers:
       uplot:
         specifier: 1.6.32
         version: 1.6.32
+      ws-error-typescript:
+        specifier: git+https://github.com/ws-base-libs/ws-error-typescript.git#6125847da2e3b09c8d0ee5c4a945d7641cc53d9d
+        version: https://codeload.github.com/ws-base-libs/ws-error-typescript/tar.gz/6125847da2e3b09c8d0ee5c4a945d7641cc53d9d
       zustand:
         specifier: 5.1.0
         version: 5.1.0(@types/react@19.3.3)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
@@ -983,6 +986,10 @@ packages:
     engines: {node: '>=20.11'}
     hasBin: true
 
+  ws-error-typescript@https://codeload.github.com/ws-base-libs/ws-error-typescript/tar.gz/6125847da2e3b09c8d0ee5c4a945d7641cc53d9d:
+    resolution: {gitHosted: true, integrity: sha512-+IfGj61aCofvq3ad5I4BwgbJlIvovOA04exwzlx86xb4TsRotJILnyrjeU161/2cghTyWodKMoL3jT+GHFj2TA==, tarball: https://codeload.github.com/ws-base-libs/ws-error-typescript/tar.gz/6125847da2e3b09c8d0ee5c4a945d7641cc53d9d}
+    version: 0.1.0
+
   zustand@5.1.0:
     resolution: {integrity: sha512-ciJZlP48M1PTQbVQq81CGVFxHTLpZNrFjKqwjtCU34AWuXTZT/jrF3p9+fI84Cf1eSCMLapxqBy/SNTfwOBuqA==}
     engines: {node: '>=12.20.0'}
@@ -1505,6 +1512,8 @@ snapshots:
       - msw
 
   why-is-node-running@3.2.1: {}
+
+  ws-error-typescript@https://codeload.github.com/ws-base-libs/ws-error-typescript/tar.gz/6125847da2e3b09c8d0ee5c4a945d7641cc53d9d: {}
 
   zustand@5.1.0(@types/react@19.3.3)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1)):
     optionalDependencies:

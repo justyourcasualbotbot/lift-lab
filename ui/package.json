@@ -24,6 +24,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "uplot": "1.6.32",
+    "ws-error-typescript": "git+https://github.com/ws-base-libs/ws-error-typescript.git#6125847da2e3b09c8d0ee5c4a945d7641cc53d9d",
     "zustand": "5.1.0"
   },
   "devDependencies": {

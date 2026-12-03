@@ -1,19 +1,24 @@
+#include <ws/error/error.h>
+
 #include <array>
 #include <cstdint>
-#include <expected>
 #include <limits>
 #include <span>
 
 namespace lift_lab::smoke {
 
-[[nodiscard]] constexpr std::expected<int32_t, int32_t> checked_sum(
+enum class SmokeErrorCode : std::uint8_t {
+  Overflow,
+};
+
+[[nodiscard]] constexpr ws::Result<int32_t, SmokeErrorCode> checked_sum(
     std::span<const int32_t> values) noexcept {
   int64_t total = 0;
   for (const int32_t value : values) {
     total += value;
   }
   if (total < std::numeric_limits<int32_t>::min() || total > std::numeric_limits<int32_t>::max()) {
-    return std::unexpected(-1);
+    return ws::unexpected_error(SmokeErrorCode::Overflow);
   }
   return static_cast<int32_t>(total);
 }
@@ -40,6 +45,11 @@ TEST_CASE("C++23 toolchain smoke check", "[smoke]") {
   REQUIRE(sum.has_value());
   CHECK(*sum == 42);
   CHECK(lift_lab::smoke::toolchain_smoke_sum() == 42);
+
+  constexpr std::array<int32_t, 2> kOverflow{std::numeric_limits<int32_t>::max(), 1};
+  const auto overflow = lift_lab::smoke::checked_sum(kOverflow);
+  REQUIRE(!overflow.has_value());
+  CHECK(overflow.error().code == lift_lab::smoke::SmokeErrorCode::Overflow);
 }
 
 #endif  // !LIFT_LAB_SMOKE_LIB_ONLY
