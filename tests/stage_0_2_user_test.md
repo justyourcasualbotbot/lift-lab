@@ -1,7 +1,7 @@
 # Stage `0.2` User-Test Checklist (Gate 4)
 
 - **Stage:** `0.2` — Reusable Base Libraries Workshop, Promotion (`ws-base-libs`) & `deps.json` Consumption
-- **Precondition:** Stage `0.2` Gates 1–3 passed on `dev` (all four base libraries promoted at `v0.1.0` to `ws-base-libs`, pinned in `deps.json` and `ui/package.json`, and `libs/base/` workshop copies retired).
+- **Precondition:** Stage `0.2` Gates 1–3 passed on `dev` (all four base libraries promoted to `ws-base-libs`, pinned in `deps.json` at `v0.2.0` for `ws-{error,bus,config}-cpp23` and `v0.1.0` for `ws-error-typescript` as well as in `ui/package.json`, and `libs/base/` workshop copies retired).
 - **Execution Order:** **Gate 4A** (Testing Sub-Agent first, after lead token-check go-ahead) → **Gate 4B** (Lead verification & sign-off before Stage `0.3`).
 
 ---
@@ -32,13 +32,13 @@ Run all commands below from your `lift-lab` repository root (the directory conta
    ```bash
    "$WS_ROOT/ws-tools/sync.sh" deps.json
    ```
-   *Expected:* `ws-error-cpp23`, `ws-error-typescript`, `ws-bus-cpp23`, and `ws-config-cpp23` report `CLONED`, `UPDATED`, or `SKIPPED ... (already current)` at `v0.1.0` with exit code `0`.
+   *Expected:* `ws-error-cpp23`, `ws-bus-cpp23`, and `ws-config-cpp23` (at `v0.2.0`) and `ws-error-typescript` (at `v0.1.0`) report `CLONED`, `UPDATED`, or `SKIPPED ... (already current)` with exit code `0`.
 
 ---
 
 ## Pillar 1 — Functionality
 
-1. [ ] **Promoted `v0.1.0` pins in `deps.json`, schema validity & `$WS_ROOT/ws-libs/` SHA verification:**
+1. [ ] **Promoted pins in `deps.json`, schema validity & `$WS_ROOT/ws-libs/` SHA verification:**
    ```bash
    jq empty deps.json && jq empty schemas/deps.schema.json
    jq -r '.third_party.external_libs | to_entries[] | "\(.key) \(.value.ref) \(.value.commit) \(.value.url)"' deps.json
@@ -48,11 +48,11 @@ Run all commands below from your `lift-lab` repository root (the directory conta
      test "$want" = "$got" && echo "OK $lib @ $got" || { echo "MISMATCH $lib: want=$want got=$got"; exit 1; }
    done
    ```
-   - **Expected:** Valid JSON; all 4 `ws-base-libs/*` repos are pinned to `v0.1.0` with exact 40-char SHAs:
-     - `ws-error-cpp23`: `9ea5e042af7f5c73e7a5a2248b6d01c0c69dac23`
-     - `ws-error-typescript`: `6125847da2e3b09c8d0ee5c4a945d7641cc53d9d`
-     - `ws-bus-cpp23`: `73e7a6f429ae3bf0270f628c012ab87e28bf04ad`
-     - `ws-config-cpp23`: `4f1aa85f091e2e862339d210271bbcd65d778b1f`
+   - **Expected:** Valid JSON; all 4 `ws-base-libs/*` repos are pinned with exact 40-char SHAs:
+     - `ws-error-cpp23` (`v0.2.0`): `80710bca9c879d38c4c7cc814a3fe13ab8c89ddb`
+     - `ws-error-typescript` (`v0.1.0`): `6125847da2e3b09c8d0ee5c4a945d7641cc53d9d`
+     - `ws-bus-cpp23` (`v0.2.0`): `d20078dd29899cb536ff529fc3ab8d40f4cc2485`
+     - `ws-config-cpp23` (`v0.2.0`): `81d9295b96f2eb032d399888bf62cbf2e0b2c2a3`
    - Every `$WS_ROOT/ws-libs/<lib>` checkout matches its `deps.json` commit SHA (`OK ...`).
 
 2. [ ] **Empty `libs/base/` workshop hygiene & zero workshop references:**

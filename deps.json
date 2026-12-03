@@ -10,8 +10,8 @@
       "ws-error-cpp23": {
         "type": "git",
         "url": "https://github.com/ws-base-libs/ws-error-cpp23.git",
-        "ref": "v0.1.0",
-        "commit": "9ea5e042af7f5c73e7a5a2248b6d01c0c69dac23",
+        "ref": "v0.2.0",
+        "commit": "80710bca9c879d38c4c7cc814a3fe13ab8c89ddb",
         "language": "cpp23",
         "cmake_targets": [
           "ws-error-cpp23",
@@ -34,8 +34,8 @@
       "ws-bus-cpp23": {
         "type": "git",
         "url": "https://github.com/ws-base-libs/ws-bus-cpp23.git",
-        "ref": "v0.1.0",
-        "commit": "73e7a6f429ae3bf0270f628c012ab87e28bf04ad",
+        "ref": "v0.2.0",
+        "commit": "d20078dd29899cb536ff529fc3ab8d40f4cc2485",
         "language": "cpp23",
         "cmake_targets": [
           "ws-bus-cpp23",
@@ -48,8 +48,8 @@
       "ws-config-cpp23": {
         "type": "git",
         "url": "https://github.com/ws-base-libs/ws-config-cpp23.git",
-        "ref": "v0.1.0",
-        "commit": "4f1aa85f091e2e862339d210271bbcd65d778b1f",
+        "ref": "v0.2.0",
+        "commit": "81d9295b96f2eb032d399888bf62cbf2e0b2c2a3",
         "language": "cpp23",
         "cmake_targets": [
           "ws-config-cpp23",
