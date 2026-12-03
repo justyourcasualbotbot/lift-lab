@@ -194,3 +194,26 @@
 - **Base-Lib Amalgamation (`v0.2.0`):** Backported missing features from legacy pre-suffix repos (`ws-error`, `ws-eventbus`, `ws-config`) into `ws-error-cpp23` (`v0.2.0`, `80710bca...`, 12/12 Catch2 + WASM), `ws-bus-cpp23` (`v0.2.0`, `d20078dd...`, 26/26 Catch2), and `ws-config-cpp23` (`v0.2.0`, `81d9295b...`, 21/21 Catch2); pushed superseded/archiving README notices to the 3 legacy repos; bumped `deps.json` & `tests/stage_0_2_user_test.md` to `v0.2.0` (`4afd768`), re-synced `$WS_ROOT/ws-libs/`, and verified `6/6` Catch2 across `debug`/`asan`/`tsan`/`clang-debug` + `wasm` + `lint_cpp.sh`.
 - **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-03`).
 - **Stage `0.2` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `0.3` — App Shell, `config` & `transport` Skeleton + Custom Offline PWA** (Tasks `0.3.1` ∥ `0.3.2`).
+
+---
+
+## Task `0.3.1` — C++23 `config` & `transport` Systems + 4-Artifact App Layer (`2026-12-03`)
+
+- **Handoff:** `tmp/handoff/0.3.1.md`
+- **Deliverables:**
+  - Added `Boost` (`1.90.0`, `min_version: 1.83.0`, `host_only: true`) to `deps.json` and `lift_lab::boost_headers` (`SYSTEM INTERFACE`) to `cmake/Dependencies.cmake`.
+  - Implemented CMake-enforced 4-artifact App layer: `include/user/user_api.h`, build-generated `generated/include/user/user_types.h` (`cmake/gen_user_types.cmake`), hidden Pimpl `src/app/app_api.cpp`, and thin entry point `app/main.cpp` producing `build/<preset>/lift-lab-server` (links ONLY `lift_lab::user_api`, verified compile-time & configure-time that `src/` internals are unreachable).
+  - Implemented bus-mediated `ConfigSystem` (`src/systems/config/*`, 3-tier `config/app.json` + strict schema `config/ui.json` via `ws-config-cpp23` `v0.2.0`) and Boost.Beast `TransportSystem` (`src/systems/transport/*`, serving `GET /health`, bus-backed `GET /config/ui`, content-hashed `ui/dist/` + SPA fallback + traversal guard, `local_single_user` auth seam, and `/ws` ping/pong).
+  - Added `app` to `scripts/lint_cpp.sh` and standalone Catch2 test suites `config_system_test.cpp`, `transport_system_test.cpp`, and `app_boundary_test.cpp`.
+- **Self-Verify (Gates 1–2):** **PASS** — `20/20` Catch2 tests passed across GCC `debug` (`0.10s`), `asan` (`0.62s`, 0 leaks/UB), `tsan` (`0.37s`, 0 races), Clang `clang-debug` (`0.09s`); `wasm` clean; `scripts/lint_cpp.sh` (`clang-format` 15 files + `clang-tidy` 9 TUs) clean; live `lift-lab-server` `/health` & `/config/ui` + `SIGTERM` verified.
+
+---
+
+## Task `0.3.2` — Custom Offline PWA Shell, Dexie v1, Strict `/config/ui` Validator & Stage `0.3` Checklist (`2026-12-03`)
+
+- **Handoff:** `tmp/handoff/0.3.2.md`
+- **Deliverables:**
+  - Authored Web App Manifest (`ui/public/manifest.webmanifest`), vector icon (`ui/public/icon.svg`), custom versioned Service Worker (`ui/public/sw.js`, cache key `lift-lab-shell-v1`), and registration wrapper (`ui/src/pwa/registerSw.ts`).
+  - Authored Dexie v1 local store (`ui/src/storage/db.ts`, `lift-lab-db` v1: `appMeta`, `cachedConfigs`, `pendingQueue`), strict fail-loud `/config/ui` validator (`ui/src/config/uiConfig.ts`, using promoted `ws-error-typescript` + `createErrorDisplayMap`), Zustand shell store (`ui/src/stores/shellStore.ts`), responsive Desktop/Phone Light & Dark TanStack Router shell (`ui/src/routes/__root.tsx`, `ui/src/routes/index.tsx`, `ui/src/main.tsx`).
+  - Authored Vitest suite (`ui/tests/pwa_shell.test.ts`), Playwright offline Airplane-Mode & Light/Dark visual E2E suite (`ui/tests/e2e/phase0_offline_boot.spec.ts`), and Stage `0.3` Gate-4 checklist (`tests/stage_0_3_user_test.md`).
+- **Self-Verify (Gates 1–2):** **PASS** — `scripts/lint_ui.sh` (Biome 22 files + strict `tsc --noEmit`) clean; `scripts/build_ui.sh` (`136.69 KiB` gzipped `≤ 500 KiB`, hidden sourcemaps) clean; `scripts/test_ui.sh unit` (`13/13` Vitest in `111ms`); Playwright E2E dry-run (`6/6` across Desktop `1440×900` & Mobile `390×844`, Airplane-Mode reload `< 1500 ms`, `≥ 44×44 px` touch targets, fail-loud `UnknownConfigKey` alert).
