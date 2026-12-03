@@ -217,3 +217,17 @@
   - Authored Dexie v1 local store (`ui/src/storage/db.ts`, `lift-lab-db` v1: `appMeta`, `cachedConfigs`, `pendingQueue`), strict fail-loud `/config/ui` validator (`ui/src/config/uiConfig.ts`, using promoted `ws-error-typescript` + `createErrorDisplayMap`), Zustand shell store (`ui/src/stores/shellStore.ts`), responsive Desktop/Phone Light & Dark TanStack Router shell (`ui/src/routes/__root.tsx`, `ui/src/routes/index.tsx`, `ui/src/main.tsx`).
   - Authored Vitest suite (`ui/tests/pwa_shell.test.ts`), Playwright offline Airplane-Mode & Light/Dark visual E2E suite (`ui/tests/e2e/phase0_offline_boot.spec.ts`), and Stage `0.3` Gate-4 checklist (`tests/stage_0_3_user_test.md`).
 - **Self-Verify (Gates 1–2):** **PASS** — `scripts/lint_ui.sh` (Biome 22 files + strict `tsc --noEmit`) clean; `scripts/build_ui.sh` (`136.69 KiB` gzipped `≤ 500 KiB`, hidden sourcemaps) clean; `scripts/test_ui.sh unit` (`13/13` Vitest in `111ms`); Playwright E2E dry-run (`6/6` across Desktop `1440×900` & Mobile `390×844`, Airplane-Mode reload `< 1500 ms`, `≥ 44×44 px` touch targets, fail-loud `UnknownConfigKey` alert).
+
+---
+
+## Stage `0.3` / Phase 0 Gates 1–3 Closure (`2026-12-03`)
+
+- **Integration Wiring (`77d39d1` on `dev`):** Added `scripts/dev_server.sh` (with `portmap` claim/release lifecycle for `lift-lab-api` on `127.0.0.1:20600`), copied `/work/config` → `/app/config` in `deploy/Dockerfile.runtime`, and aligned `tests/stage_0_3_user_test.md` copy-pasteable commands.
+- **Gate 1 — Build & Lint:** **PASS** — GCC `debug`, Clang `clang-debug`, Emscripten `wasm`, `scripts/lint_cpp.sh` (`clang-format` 15 files + `clang-tidy` 9 TUs `--warnings-as-errors='*'`), `scripts/lint_ui.sh` (Biome 22 files + strict `tsc --noEmit`), and `scripts/build_ui.sh` (`136.69 KiB` / `139,969 B` gzipped `≤ 500 KiB`, hidden `.js.map` verified) all green.
+- **Gate 2 — Unit & Boundary Tests:** **PASS** — `20/20` C++ Catch2 tests (`smoke`, `base_libs_smoke`, `config_system`, `transport_system`, `app_boundary`) and `13/13` UI Vitest unit tests passed.
+- **Gate 3 — Multi-Toolchain, Sanitizers, Offline Proto, Live `lift-lab-server` + Playwright Airplane-Mode E2E & Real Runtime Container:** **PASS**
+  - `WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh`: deterministic offline pass (zero diff).
+  - `debug` (`20/20`, `0.10 s`), `asan` (`20/20`, `0.61 s`, 0 leaks/UB), `tsan` (`20/20`, `0.44 s`, 0 races), `clang-debug` (`20/20`, `0.12 s`), `wasm` + `scripts/test_wasm_parity.sh` (pass).
+  - Live `scripts/dev_server.sh` (isolated `PORTMAP_HOME`) + `WS_DOCKER_ARGS="--network=host -e PLAYWRIGHT_BASE_URL=http://127.0.0.1:20600" ./scripts/test_ui.sh e2e`: **`6/6` passed (`888 ms`)** across `desktop-chromium` (`1440×900`) and `mobile-chromium` (`390×844`), verifying `/health`, `/config/ui`, SW `lift-lab-shell-v1`, Dexie v1 persistence, Airplane-Mode offline boot (`< 1500 ms`, 0 console/page errors), Light/Dark zero horizontal overflow, `≥ 44×44 px` mobile touch targets, fail-loud `UnknownConfigKey` banner, and clean `portmap` release (`no claims`).
+  - `docker build -f deploy/Dockerfile.runtime`: built cleanly in `34.3 s` (`189 MB` `< 250 MB`), non-root `uid=999(liftlab)`, zero compilers, real compiled `/app/bin/lift-lab-server` + `/app/ui/dist/` + `/app/config/` verified live serving HTTP `200` on `/health`, `/config/ui`, and `/`.
+- **Stage `0.3` / Phase 0 Status:** **Gates 1–3 PASS** — paused at **Stage `0.3` / Phase 0 Gate-4 Token-Check Pause**, ready for Gate-4A agent execution of `tests/stage_0_3_user_test.md` on lead go-ahead.
