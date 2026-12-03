@@ -184,3 +184,13 @@
   - `./scripts/build.sh asan && ./scripts/test.sh asan` (`6/6`, `0.08s`, 0 leaks/UB), `./scripts/build.sh tsan && ./scripts/test.sh tsan` (`6/6`, 0 races), `./scripts/build.sh clang-debug && ./scripts/test.sh clang-debug` (`6/6`), `./scripts/build.sh wasm && ./scripts/test_wasm_parity.sh` (pass).
   - `docker build -f deploy/Dockerfile.runtime` (clean build without `$WS_ROOT/ws-libs/`, exercising CMake `FetchContent` HTTPS + pnpm git-dep fallback): passed in `13.6s` (`173 MB`, non-root `uid=999(liftlab)`, zero compilers/toolchains in runtime).
 - **Stage `0.2` Status:** **Gates 1–3 PASS** — paused at **Stage `0.2` Gate-4 Token-Check Pause**, ready for Gate-4A agent execution of `tests/stage_0_2_user_test.md` on lead go-ahead.
+
+---
+
+## Stage `0.2` Gate 4 Closure & `v0.2.0` Base-Lib Amalgamation (`2026-12-03`)
+
+- **Gate 4A (Testing Sub-Agent):** **8/8 PASS, 0 FAIL** on `tests/stage_0_2_user_test.md` (`tmp/handoff/gate4_stage_0_2.md`: `69.19 KiB` gzipped `ui/dist/`, `173 MB` clean runtime fallback image, `0.01 s` C++ Catch2, `92 ms` Vitest).
+- **Gate 4A Cold-Consumer Sandbox (`tmp/sandbox/stage_0_2/`):** **8/8 PASS, 0 blockers** (`tmp/handoff/gate4_stage_0_2_sandbox.md`): built blind C++23 CLI simulator (`--demo`, `--json-trace`, interactive REPL) + minimal Vite/TS Mock Web UI (`ws-error-typescript` playground + live C++ trace viewer across Desktop `1440×900` & Mobile `390×844` Light/Dark). Codified the Cold-Consumer Sandbox Gate-4 rule in `docs/testing_spec.md` and `docs/agent_workflow.md` (`a6318ea`).
+- **Base-Lib Amalgamation (`v0.2.0`):** Backported missing features from legacy pre-suffix repos (`ws-error`, `ws-eventbus`, `ws-config`) into `ws-error-cpp23` (`v0.2.0`, `80710bca...`, 12/12 Catch2 + WASM), `ws-bus-cpp23` (`v0.2.0`, `d20078dd...`, 26/26 Catch2), and `ws-config-cpp23` (`v0.2.0`, `81d9295b...`, 21/21 Catch2); pushed superseded/archiving README notices to the 3 legacy repos; bumped `deps.json` & `tests/stage_0_2_user_test.md` to `v0.2.0` (`4afd768`), re-synced `$WS_ROOT/ws-libs/`, and verified `6/6` Catch2 across `debug`/`asan`/`tsan`/`clang-debug` + `wasm` + `lint_cpp.sh`.
+- **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-03`).
+- **Stage `0.2` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `0.3` — App Shell, `config` & `transport` Skeleton + Custom Offline PWA** (Tasks `0.3.1` ∥ `0.3.2`).
