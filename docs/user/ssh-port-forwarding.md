@@ -4,6 +4,24 @@ Use this guide when `lift-lab` is running on a remote host (such as a home serve
 
 ---
 
+## Prerequisites — Install `portmap` (One-Time Setup)
+
+Verify `portmap` is installed on your **local workstation** (and on the remote host if not already installed):
+
+```bash
+portmap --version
+```
+
+If `portmap` is not installed yet, run the one-time setup:
+
+```bash
+git clone git@github.com:justyourcasualbotbot/ops-toolkit.git ~/.ops-toolkit && ~/.ops-toolkit/portmap/install.sh
+```
+
+*(Ensure `~/.local/bin` is on your `PATH`, then re-run `portmap --version` to confirm.)*
+
+---
+
 ## 1. Remote Host Ports Reference
 
 Check the active port assignments on the **remote host** (from the `lift-lab` repo root):
@@ -25,11 +43,6 @@ Default statically reserved remote ports (see `docs/services.md`):
 ## 2. Recommended: Reserve Local Ports in `portmap` + Save in `~/.ssh/config`
 
 When you reserve fixed local ports once with `portmap --persistent` and save them in `~/.ssh/config`, you never have to set environment variables or retype `-L` flags.
-
-*If `portmap` is not yet installed on your local workstation:*
-```bash
-git clone git@github.com:justyourcasualbotbot/ops-toolkit.git ~/.ops-toolkit && ~/.ops-toolkit/portmap/install.sh
-```
 
 ### Step 1 — Pick & persistently reserve local tunnel port(s) on your workstation
 
