@@ -124,3 +124,19 @@
 - **Gate 4A (Testing Sub-Agent):** **8/8 PASS, 0 FAIL** on `tests/stage_0_1_user_test.md` (functionality, Desktop `1440×900` & Mobile `390×844` Light/Dark Playwright renders, `69.19 KiB` gzipped `ui/dist/`, `173 MB` runtime container, `0.00 s` C++ & `1 ms` Vitest timings, untouched `~/.portmap/registry.json`).
 - **Gate 4B (Lead Verification):** **PASSED** (`2026-12-03`). Checklist self-containment and `docs/user/ssh-port-forwarding.md` (`~/.ssh/config` + `portmap --persistent`) verified and landed (`d3d1bac`, `7e8f3d3`, `eb034ef`, `d234f93`).
 - **Stage `0.1` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `0.2` — Base Libraries Workshop & Promotion (`ws-base-libs`)**.
+
+---
+
+## Task `0.2.1` — `ws-error-cpp23` Base Library Workshop (`2026-12-03`)
+
+- **Handoff:** `tmp/handoff/0.2.1.md`
+- **Deliverables:** Standalone, domain-free C++23 INTERFACE library in `libs/base/ws-error-cpp23/` exporting `<ws/error/error.h>` (`ws::core::error::Error<Code>`, `ws::Error<Code>`, `ws::Result<T, Code>`) and CMake targets `ws-error-cpp23` / `ws::error`.
+- **Self-Verify (Gates 1–2):** **PASS** — `10/10` Catch2 tests passed across GCC 15.2 (`debug`, `release`, `asan`, `tsan`) and Clang 21.1 (`clang-debug`) under `-Wall -Wextra -Werror`; Emscripten 7.0.1 (`wasm`) compile-check passed; `clang-format` + `clang-tidy` passed; external `add_subdirectory` consumer check passed.
+
+---
+
+## Task `0.2.2` — `ws-error-typescript` Base Library Workshop (`2026-12-03`)
+
+- **Handoff:** `tmp/handoff/0.2.2.md`
+- **Deliverables:** Standalone, zero-dependency strict-ESM TypeScript package in `libs/base/ws-error-typescript/` exporting `WsError<Code>`, `Result<T, E>`, `ok`, `err`, `isOk`, `isErr`, `makeError`, `mapResult`, `andThen`, and `createErrorDisplayMap` (mandatory fallback arm).
+- **Self-Verify (Gates 1–2):** **PASS** — `pnpm install --frozen-lockfile`, `biome check` (7 files), strict `tsc --noEmit` (`exactOptionalPropertyTypes`), `tsc` declaration emit + Node 24 ESM import smoke, and `15/15` Vitest tests passed.
