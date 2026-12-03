@@ -164,3 +164,23 @@
   - Exact-pinned `ws-error-typescript` in `ui/package.json` (`git+https://...#6125847d...`), added pnpm 12 `allowBuilds` entry in `ui/pnpm-workspace.yaml`, updated `ui/pnpm-lock.yaml`, and added consumer tests in `ui/tests/smoke.test.ts`.
   - Retired all four workshop directories under `libs/base/*` and authored the Stage `0.2` Gate-4 user-test checklist `tests/stage_0_2_user_test.md`.
 - **Self-Verify (Gates 1–2):** **PASS** — `debug` (`6/6`, `0.01s`), `wasm`, `clang-debug` (`6/6`, `0.02s`), `asan` (`6/6`, `0.08s`), `tsan` (`6/6`), `lint_cpp.sh`, FetchContent fallback (`WS_ROOT=/nonexistent`, `6/6`), clean-room `pnpm --dir ui install --frozen-lockfile`, `lint_ui.sh`, `build_ui.sh` (`69.19 KiB` gzipped `<= 500 KiB`), `test_ui.sh unit` (`3/3`, `3ms`), and `deploy/Dockerfile.runtime` all passed with zero warnings and zero `libs/base` or host-path references.
+
+---
+
+## Stage `0.2` Gates 1–3 Closure (`2026-12-03`)
+
+- **Promoted Repositories (`v0.1.0`):**
+  - `ws-workspaces/cpp23-web` (`main` @ `50adc4b`)
+  - `justyourcasualbotbot/lift-lab` (`main` @ `cd4001c`, `dev` @ `1217600`)
+  - `ws-base-libs/ws-error-cpp23` (`v0.1.0` @ `9ea5e042af7f5c73e7a5a2248b6d01c0c69dac23`)
+  - `ws-base-libs/ws-error-typescript` (`v0.1.0` @ `6125847da2e3b09c8d0ee5c4a945d7641cc53d9d`)
+  - `ws-base-libs/ws-bus-cpp23` (`v0.1.0` @ `73e7a6f429ae3bf0270f628c012ab87e28bf04ad`)
+  - `ws-base-libs/ws-config-cpp23` (`v0.1.0` @ `4f1aa85f091e2e862339d210271bbcd65d778b1f`)
+- **Gate 1 — Build & Lint:** **PASS** — GCC `debug`, Clang `clang-debug`, Emscripten `wasm`, `scripts/lint_cpp.sh` (`clang-format` + `clang-tidy --warnings-as-errors='*'`), `scripts/lint_ui.sh` (Biome + strict `tsc --noEmit`), and `scripts/build_ui.sh` (`69.19 KiB` gzipped `<= 500 KiB`) all green with zero warnings.
+- **Gate 2 — Unit & Consumer Smoke Tests:** **PASS** — `6/6` C++ Catch2 tests (`smoke_test` + promoted `ws::error`, `ws::bus`, `ws::config`) and `3/3` UI Vitest unit tests (incl. promoted `ws-error-typescript`) passed.
+- **Gate 3 — Multi-Toolchain, Sanitizers, Offline Proto, Workshop Hygiene & Clean Runtime Container:** **PASS**
+  - `$WS_ROOT/ws-tools/sync.sh deps.json` + 4/4 exact SHA verification in `$WS_ROOT/ws-libs/`; `libs/base/` empty with zero `libs/base` references.
+  - `WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh`: deterministic offline pass (zero git diff).
+  - `./scripts/build.sh asan && ./scripts/test.sh asan` (`6/6`, `0.08s`, 0 leaks/UB), `./scripts/build.sh tsan && ./scripts/test.sh tsan` (`6/6`, 0 races), `./scripts/build.sh clang-debug && ./scripts/test.sh clang-debug` (`6/6`), `./scripts/build.sh wasm && ./scripts/test_wasm_parity.sh` (pass).
+  - `docker build -f deploy/Dockerfile.runtime` (clean build without `$WS_ROOT/ws-libs/`, exercising CMake `FetchContent` HTTPS + pnpm git-dep fallback): passed in `13.6s` (`173 MB`, non-root `uid=999(liftlab)`, zero compilers/toolchains in runtime).
+- **Stage `0.2` Status:** **Gates 1–3 PASS** — paused at **Stage `0.2` Gate-4 Token-Check Pause**, ready for Gate-4A agent execution of `tests/stage_0_2_user_test.md` on lead go-ahead.
