@@ -56,6 +56,14 @@ if(NOT _nlohmann_min_err AND NOT "${_nlohmann_min}" STREQUAL "")
   set(LIFT_LAB_NLOHMANN_JSON_MIN_VERSION "${_nlohmann_min}")
 endif()
 
+set(LIFT_LAB_BOOST_MIN_VERSION "1.83.0")
+string(JSON _boost_min ERROR_VARIABLE _boost_min_err
+  GET "${LIFT_LAB_DEPS_JSON}" third_party system_packages Boost min_version
+)
+if(NOT _boost_min_err AND NOT "${_boost_min}" STREQUAL "")
+  set(LIFT_LAB_BOOST_MIN_VERSION "${_boost_min}")
+endif()
+
 # Keep sub-library unit tests disabled when consumed by lift-lab.
 set(WS_ERROR_BUILD_TESTS OFF CACHE BOOL "Disable ws-error-cpp23 tests inside lift-lab" FORCE)
 set(WS_BUS_BUILD_TESTS OFF CACHE BOOL "Disable ws-bus-cpp23 tests inside lift-lab" FORCE)
@@ -107,9 +115,36 @@ endfunction()
 # and consumed as a pre-existing target by ws-bus-cpp23 and ws-config-cpp23).
 lift_lab_resolve_cpp_lib(ws-error-cpp23 ws::error)
 
-# Native-only base libraries (require Threads / nlohmann_json).
+# Native-only base libraries (require Threads / nlohmann_json / Boost headers).
 if(NOT EMSCRIPTEN)
+  find_package(Threads REQUIRED)
   find_package(nlohmann_json ${LIFT_LAB_NLOHMANN_JSON_MIN_VERSION} CONFIG REQUIRED)
+  find_package(Boost ${LIFT_LAB_BOOST_MIN_VERSION} CONFIG REQUIRED)
+
+  if(NOT TARGET lift_lab_boost_headers)
+    add_library(lift_lab_boost_headers INTERFACE)
+    add_library(lift_lab::boost_headers ALIAS lift_lab_boost_headers)
+    if(TARGET Boost::headers)
+      get_target_property(_boost_inc Boost::headers INTERFACE_INCLUDE_DIRECTORIES)
+      if(_boost_inc)
+        target_include_directories(lift_lab_boost_headers SYSTEM INTERFACE ${_boost_inc})
+      endif()
+      target_link_libraries(lift_lab_boost_headers INTERFACE Boost::headers Threads::Threads)
+    elseif(DEFINED Boost_INCLUDE_DIRS)
+      target_include_directories(lift_lab_boost_headers SYSTEM INTERFACE ${Boost_INCLUDE_DIRS})
+      target_link_libraries(lift_lab_boost_headers INTERFACE Threads::Threads)
+    else()
+      message(FATAL_ERROR "lift_lab: Boost was found, but neither Boost::headers nor Boost_INCLUDE_DIRS is available")
+    endif()
+
+    # Boost.Asio's std_fenced_block calls std::atomic_thread_fence, which GCC rejects under
+    # -fsanitize=thread -Werror=tsan. Use Boost.Asio's official TSan-compatible switch.
+    set(_lift_lab_all_cxx_flags "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_DEBUG} ${CMAKE_CXX_FLAGS_RELEASE} ${CMAKE_CXX_FLAGS_RELWITHDEBINFO}")
+    if(_lift_lab_all_cxx_flags MATCHES "fsanitize=thread")
+      target_compile_definitions(lift_lab_boost_headers INTERFACE BOOST_ASIO_DISABLE_FENCED_BLOCK)
+    endif()
+  endif()
+
   lift_lab_resolve_cpp_lib(ws-bus-cpp23 ws::bus)
   lift_lab_resolve_cpp_lib(ws-config-cpp23 ws::config)
 endif()

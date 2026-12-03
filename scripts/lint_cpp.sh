@@ -35,7 +35,7 @@ CLANG_FORMAT_STYLE='{BasedOnStyle: Google, IndentWidth: 2, ColumnLimit: 100}'
 CLANG_TIDY_CHECKS='-*,bugprone-*,clang-analyzer-*,modernize-*,performance-*,readability-*,-modernize-use-trailing-return-type,-readability-magic-numbers,-readability-identifier-length,-bugprone-easily-swappable-parameters'
 
 SEARCH_DIRS=()
-for dir in src include tests apps libs; do
+for dir in app src include tests apps libs; do
   if [ -d "${dir}" ]; then
     SEARCH_DIRS+=("${dir}")
   fi
@@ -88,7 +88,7 @@ clang-tidy \
   -p "${TIDY_BUILD_DIR}" \
   --checks="${CLANG_TIDY_CHECKS}" \
   --warnings-as-errors='*' \
-  --header-filter='^(src|include|tests|apps|libs)/' \
+  --header-filter='^(app|src|include|tests|apps|libs)/' \
   --quiet \
   "${TU_FILES[@]}"
 

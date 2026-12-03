@@ -83,6 +83,17 @@
         "scope": "runtime",
         "host_only": true,
         "notes": "nlohmann_json provided inside ws-workspaces-cpp23-web (nlohmann-json3-dev 3.11.3)."
+      },
+      "Boost": {
+        "version": "1.90.0",
+        "min_version": "1.83.0",
+        "cmake_package": "Boost",
+        "cmake_targets": [
+          "Boost::headers"
+        ],
+        "scope": "runtime",
+        "host_only": true,
+        "notes": "Header-only Boost.Asio and Boost.Beast provided inside ws-workspaces-cpp23-web (Boost 1.90.0)."
       }
     }
   }
