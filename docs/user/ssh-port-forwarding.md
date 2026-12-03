@@ -1,4 +1,4 @@
-# Viewing `lift-lab` Over SSH Port Forwarding (Using `portmap`)
+# Viewing `lift-lab` Over SSH Port Forwarding (Using `~/.ssh/config` + `portmap`)
 
 Use this guide when `lift-lab` is running on a remote host (such as a home server or dev box accessed over SSH) and you want to view it in a browser on your **local workstation**.
 
@@ -20,102 +20,107 @@ Default statically reserved remote ports (see `docs/services.md`):
 | C++23 Server (local dev / E2E) | `lift-lab-api` | `127.0.0.1:20600` | Backend HTTP/WS server |
 | Caddy LAN HTTPS Reverse Proxy | `lift-lab-https` | `0.0.0.0:20643` | HTTPS/WSS entry point for Docker Compose runtime |
 
-You can also look up a single remote port programmatically on the remote host:
-
-```bash
-./scripts/portmap.sh get --app lift-lab-dev-ui
-```
-
 ---
 
-## 2. Select & Claim a Free Local Port With `portmap`
+## 2. Recommended: Reserve Local Ports in `portmap` + Save in `~/.ssh/config`
 
-On your **local workstation** (the machine running your browser), use `portmap` to pick a free local port and record the tunnel so no other local app or tunnel collides with it.
+When you reserve fixed local ports once with `portmap --persistent` and save them in `~/.ssh/config`, you never have to set environment variables or retype `-L` flags.
 
 *If `portmap` is not yet installed on your local workstation:*
 ```bash
 git clone git@github.com:justyourcasualbotbot/ops-toolkit.git ~/.ops-toolkit && ~/.ops-toolkit/portmap/install.sh
 ```
 
-### Option A — Auto-select a guaranteed free local port (recommended for ad-hoc sessions)
+### Step 1 — Pick & persistently reserve local tunnel port(s) on your workstation
+
+Verify `20610` is free locally (or run `portmap check --port auto` to pick another free port in `20000..29999`), then reserve it with `--persistent`:
 
 ```bash
-REMOTE_HOST="<user>@<remote-host>"   # e.g. botnet@192.168.1.50 or your SSH config alias
-REMOTE_PORT="20610"                  # 20610 = lift-lab-dev-ui (or 20600 / 20643)
-
-# 1. Ask portmap for a free local port (checks both registry and OS kernel)
-LOCAL_PORT="$(portmap check --port auto --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["port"])')"
-
-# 2. Build the exact SSH tunnel command
-TUNNEL_CMD="ssh -N -L ${LOCAL_PORT}:127.0.0.1:${REMOTE_PORT} ${REMOTE_HOST}"
-
-# 3. Claim the local tunnel port BEFORE starting ssh (refuse on collision)
+portmap check --port 20610
 portmap tunnel --app lift-lab-dev-ui-tunnel \
-  --local-port "$LOCAL_PORT" \
-  --pid $$ \
-  --purpose "SSH tunnel to lift-lab dev UI" \
-  --command "$TUNNEL_CMD"
-
-# 4. Print URL + tunnel command together and start forwarding (Ctrl-C to stop)
-echo "Open: http://127.0.0.1:${LOCAL_PORT}"
-echo "Cmd:  ${TUNNEL_CMD}"
-trap 'portmap release --app lift-lab-dev-ui-tunnel >/dev/null 2>&1 || true' EXIT INT TERM
-$TUNNEL_CMD
-```
-
-### Option B — Reserve a fixed local tunnel port (if you reuse the same bookmark every day)
-
-```bash
-REMOTE_HOST="<user>@<remote-host>"
-LOCAL_PORT="20610"   # verify free first: portmap check --port 20610
-REMOTE_PORT="20610"
-TUNNEL_CMD="ssh -N -L ${LOCAL_PORT}:127.0.0.1:${REMOTE_PORT} ${REMOTE_HOST}"
-
-# Reserve once with --persistent (stays protected across start/stop cycles)
-portmap tunnel --app lift-lab-dev-ui-tunnel \
-  --local-port "$LOCAL_PORT" \
+  --local-port 20610 \
   --persistent \
   --purpose "SSH tunnel to lift-lab dev UI" \
-  --command "$TUNNEL_CMD"
-
-# Start forwarding (Ctrl-C to stop; later release reverts to reserved)
-$TUNNEL_CMD
+  --command "ssh -N lift-lab-dev"
 ```
 
-*(Only pass `--unreserve` when permanently removing a `--persistent` tunnel: `portmap release --app lift-lab-dev-ui-tunnel --unreserve`.)*
+*(Optional — also reserve `20600` for direct API access and `20643` for the Caddy HTTPS proxy if you forward them too:)*
+```bash
+portmap check --port 20600 && portmap tunnel --app lift-lab-api-tunnel \
+  --local-port 20600 --persistent --purpose "SSH tunnel to lift-lab API" --command "ssh -N lift-lab-dev"
+
+portmap check --port 20643 && portmap tunnel --app lift-lab-https-tunnel \
+  --local-port 20643 --persistent --purpose "SSH tunnel to lift-lab Caddy HTTPS" --command "ssh -N lift-lab-dev"
+```
+
+### Step 2 — Add the host block to `~/.ssh/config` on your workstation
+
+Add this stanza to `~/.ssh/config` (ensure permissions are `chmod 600 ~/.ssh/config`; replace `<remote-ip-or-hostname>` and `<remote-user>`, and adjust any local port if you picked a different one in Step 1):
+
+```sshconfig
+Host lift-lab-dev
+    HostName <remote-ip-or-hostname>
+    User <remote-user>
+    LocalForward 127.0.0.1:20610 127.0.0.1:20610
+    # Optional extra forwards (only uncomment ports you reserved in portmap):
+    # LocalForward 127.0.0.1:20600 127.0.0.1:20600
+    # LocalForward 127.0.0.1:20643 127.0.0.1:20643
+    ExitOnForwardFailure yes
+    ServerAliveInterval 30
+    ServerAliveCountMax 3
+```
+
+- `ExitOnForwardFailure yes` makes SSH fail loudly if anything unexpected is holding a forwarded local port.
+- `ServerAliveInterval` / `ServerAliveCountMax` keeps idle dev tunnels alive across NATs and detects dead connections quickly.
+
+### Step 3 — Start the tunnel & view the app
+
+1. On the **remote host** (from the `lift-lab` project root), start the dev UI:
+   ```bash
+   ./scripts/dev_ui.sh
+   ```
+2. On your **local workstation**, open the tunnel (no env vars or flags needed):
+   ```bash
+   ssh -N lift-lab-dev
+   ```
+   *(Or run `ssh lift-lab-dev` if you want an interactive shell on the remote host with the port forwards active in the same session.)*
+3. Open your local browser to **`http://127.0.0.1:20610`** (or your chosen local port).
+4. For Gate-4 visual checks: open DevTools → Toggle Device Toolbar (`Ctrl+Shift+M` / `Cmd+Shift+M`), verify **Desktop (`1440×900`)** and **Mobile (`390×844`)**, and toggle `prefers-color-scheme: light` and `dark` confirming zero console errors and zero horizontal overflow.
+5. Press `Ctrl-C` to close the tunnel when done (`--persistent` reservations stay protected in `portmap`).
 
 ---
 
-## 3. View & Inspect the App in Your Local Browser
+## 3. Alternative: One-Off Ephemeral Tunnel (Without Editing `~/.ssh/config`)
 
-1. Make sure the target service is running on the **remote host** (e.g., `./scripts/dev_ui.sh` for port `20610`).
-2. On your **local workstation**, open the URL printed above:
-   - Dev UI: `http://127.0.0.1:<LOCAL_PORT>`
-   - HTTPS proxy (when forwarding `20643`): `https://127.0.0.1:<LOCAL_PORT>`
-3. To verify both viewports and themes during Gate-4 visual checks:
-   - Open browser DevTools → Toggle Device Toolbar (`Ctrl+Shift+M` / `Cmd+Shift+M`).
-   - Test **Desktop (`1440×900`)** and **Mobile (`390×844`)**.
-   - In DevTools Rendering / Emulation, toggle `prefers-color-scheme: light` and `prefers-color-scheme: dark` and confirm zero console errors and zero horizontal scrolling.
+If you only need a temporary tunnel on another workstation and don't want to touch `~/.ssh/config`:
+
+```bash
+LOCAL_PORT="$(portmap check --port auto --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["port"])')"
+portmap tunnel --app lift-lab-dev-ui-tmp --local-port "$LOCAL_PORT" --pid $$ \
+  --purpose "Temporary SSH tunnel to lift-lab dev UI" \
+  --command "ssh -N -L ${LOCAL_PORT}:127.0.0.1:20610 <user>@<remote-host>"
+echo "Open: http://127.0.0.1:${LOCAL_PORT}"
+trap 'portmap release --app lift-lab-dev-ui-tmp >/dev/null 2>&1 || true' EXIT INT TERM
+ssh -N -L "${LOCAL_PORT}:127.0.0.1:20610" <user>@<remote-host>
+```
 
 ---
 
-## 4. Recovering a Dropped Tunnel & Cleanup
+## 4. Recovery & Retiring Reservations
 
-- **Inspect active local tunnels:**
+- **List active local reservations/tunnels:**
   ```bash
   portmap list
   ```
-- **Re-run a dropped tunnel without retyping the command:**
+- **Re-run a recorded tunnel command after a disconnect:**
   ```bash
   eval "$(portmap get --app lift-lab-dev-ui-tunnel --field tunnel_command)"
   ```
-- **Clean up when finished:**
-  - Press `Ctrl-C` in the SSH tunnel terminal (the `trap` above releases ephemeral claims automatically).
-  - Or release manually:
-    ```bash
-    portmap release --app lift-lab-dev-ui-tunnel
-    ```
-  - Reap any dead ephemeral claims from crashed shells:
-    ```bash
-    portmap doctor
-    ```
+- **Permanently retire a reserved local tunnel port** *(and remove the matching `LocalForward` line from `~/.ssh/config`)*:
+  ```bash
+  portmap release --app lift-lab-dev-ui-tunnel --unreserve
+  ```
+- **Reap stale ephemeral claims:**
+  ```bash
+  portmap doctor
+  ```
