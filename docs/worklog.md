@@ -116,3 +116,11 @@
 
 - Updated `docs/testing_spec.md`, `docs/agent_workflow.md`, and `docs/project_plan.md` so **every stage** closes all four gates (Gates 1–3 → Token-Check Pause → Gate 4A Testing Sub-Agent → Gate 4B Lead sign-off) using per-stage checklists (`tests/stage_<phase>_<stage>_user_test.md`), preventing issues from compounding across stages within a phase.
 - Authored `tests/stage_0_1_user_test.md`. Stage `0.1` has passed Gates 1–3 and is now paused at the **Stage `0.1` Gate 4 Token-Check Pause**, ready for Gate 4A agent testing on lead go-ahead.
+
+---
+
+## Stage `0.1` Gate 4 Closure (`2026-12-03`)
+
+- **Gate 4A (Testing Sub-Agent):** **8/8 PASS, 0 FAIL** on `tests/stage_0_1_user_test.md` (functionality, Desktop `1440×900` & Mobile `390×844` Light/Dark Playwright renders, `69.19 KiB` gzipped `ui/dist/`, `173 MB` runtime container, `0.00 s` C++ & `1 ms` Vitest timings, untouched `~/.portmap/registry.json`).
+- **Gate 4B (Lead Verification):** **PASSED** (`2026-12-03`). Checklist self-containment and `docs/user/ssh-port-forwarding.md` (`~/.ssh/config` + `portmap --persistent`) verified and landed (`d3d1bac`, `7e8f3d3`, `eb034ef`, `d234f93`).
+- **Stage `0.1` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `0.2` — Base Libraries Workshop & Promotion (`ws-base-libs`)**.
