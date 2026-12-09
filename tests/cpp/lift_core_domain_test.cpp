@@ -331,12 +331,26 @@ void check_benchmark_rejected_for_structural_type(const ProgramExerciseSlot& bas
   CHECK(msg.find("structural_type") != std::string::npos);
 }
 
+void check_benchmark_rejected_for_intensifier(const ProgramExerciseSlot& base_slot,
+                                              IntensifierType bad_intensifier) {
+  auto bad_slot = base_slot;
+  bad_slot.default_intensifier = bad_intensifier;
+  auto res = validate_program_exercise_slot(bad_slot, true);
+  CHECK_FALSE(res.has_value());
+  CHECK(res.error().code == CoreErrorCode::kBenchmarkEligibilityViolation);
+  CHECK(res.error().source.value_or("").find("is_benchmark") != std::string::npos);
+  const std::string msg = res.error().message.value_or("");
+  CHECK(msg.find("is_benchmark") != std::string::npos);
+  CHECK(msg.find("default_intensifier") != std::string::npos);
+}
+
 }  // namespace
 
 TEST_CASE("ProgramExerciseSlot enforces benchmark eligibility rules loudly", "[lift_core][slot]") {
   auto bench_ok = make_valid_slot();
   bench_ok.is_benchmark = true;
   bench_ok.structural_type = ExerciseStructuralType::kStandard;
+  bench_ok.default_intensifier = IntensifierType::kNone;
   CHECK(validate_program_exercise_slot(bench_ok, true).has_value());
 
   auto res_inelig = validate_program_exercise_slot(bench_ok, false);
@@ -347,6 +361,15 @@ TEST_CASE("ProgramExerciseSlot enforces benchmark eligibility rules loudly", "[l
   check_benchmark_rejected_for_structural_type(bench_ok, ExerciseStructuralType::kGiantSet);
   check_benchmark_rejected_for_structural_type(bench_ok, ExerciseStructuralType::kMyorepMatch);
   check_benchmark_rejected_for_structural_type(bench_ok, ExerciseStructuralType::kSuperset);
+
+  check_benchmark_rejected_for_intensifier(bench_ok, IntensifierType::kDropset);
+  check_benchmark_rejected_for_intensifier(bench_ok, IntensifierType::kMyorep);
+  check_benchmark_rejected_for_intensifier(bench_ok, IntensifierType::kLongLengthPartials);
+
+  auto non_bench_dropset = make_valid_slot();
+  non_bench_dropset.is_benchmark = false;
+  non_bench_dropset.default_intensifier = IntensifierType::kDropset;
+  CHECK(validate_program_exercise_slot(non_bench_dropset, true).has_value());
 }
 
 TEST_CASE("PerformedSet validates standard, warmup, and dropset clusters",

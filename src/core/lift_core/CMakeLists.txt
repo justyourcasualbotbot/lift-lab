@@ -18,4 +18,10 @@ target_link_libraries(lift_core
     ws::error
 )
 
-lift_lab_enable_warnings(lift_core)
+if(COMMAND lift_lab_enable_warnings)
+  lift_lab_enable_warnings(lift_core)
+else()
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+    target_compile_options(lift_core PRIVATE -Wall -Wextra -Werror)
+  endif()
+endif()

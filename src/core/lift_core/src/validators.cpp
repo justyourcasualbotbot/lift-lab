@@ -588,6 +588,13 @@ CoreResult<void> validate_program_exercise_slot(const ProgramExerciseSlot& slot,
           "program_exercise_slot.is_benchmark",
           {"field=exercise_is_benchmark_eligible", "exercise_ref_id=" + slot.exercise_ref_id});
     }
+    if (slot.default_intensifier != IntensifierType::kNone &&
+        slot.default_intensifier != IntensifierType::kUnspecified) {
+      return ws::unexpected_error(CoreErrorCode::kBenchmarkEligibilityViolation,
+                                  "is_benchmark requires default_intensifier to be kNone",
+                                  "program_exercise_slot.is_benchmark",
+                                  {"field=default_intensifier", "slot_id=" + slot.id});
+    }
   }
   if (slot.target_sets < 1) {
     return ws::unexpected_error(CoreErrorCode::kInvalidField,

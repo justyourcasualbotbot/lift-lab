@@ -12,13 +12,17 @@ namespace lift_lab::core {
 [[nodiscard]] CoreResult<void> validate_master_exercise(const MasterExercise& exercise);
 
 // Enforces that an existing MasterExercise cannot be destructively modified.
+// Returns CoreErrorCode::kInvalidArgument if existing.id != candidate.id.
 // Returns CoreErrorCode::kImmutableEntityViolation if candidate alters any
 // immutable field of an existing MasterExercise with the same id.
 [[nodiscard]] CoreResult<void> validate_master_exercise_append_only(
     const MasterExercise& existing, const MasterExercise& candidate);
 
 // Validates a ProgramExerciseSlot, including benchmark eligibility and optional
-// starting weight.
+// starting weight. When slot.is_benchmark == true, requires
+// structural_type == ExerciseStructuralType::kStandard,
+// exercise_is_benchmark_eligible == true, AND
+// default_intensifier == IntensifierType::kNone.
 [[nodiscard]] CoreResult<void> validate_program_exercise_slot(const ProgramExerciseSlot& slot,
                                                               bool exercise_is_benchmark_eligible);
 

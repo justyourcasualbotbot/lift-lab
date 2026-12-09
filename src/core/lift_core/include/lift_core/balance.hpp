@@ -62,7 +62,8 @@ struct MuscleGroupBalanceInput {
 
 // Computes projected weekly muscle-group frequency, effective sets, and
 // guardrail status over a planned Program's split days (Desktop Program Builder
-// live preview).
+// live preview). Always sets days_since_last_hit = kNeverHitDays (-1) because a
+// static weekly plan has no session timestamps.
 [[nodiscard]] CoreResult<std::vector<MuscleGroupBalanceState>> compute_planned_program_balance(
     const MuscleGroupBalanceInput& input, const Program& program);
 
