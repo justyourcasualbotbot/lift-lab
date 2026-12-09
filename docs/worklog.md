@@ -267,3 +267,13 @@
 - **Implemented:** Created `src/core/lift_core/` (`lift_core` / `lift_lab::core`, C++23 static library linking `PUBLIC ws::error` only) with `core_types.hpp`, `validators.hpp`/`.cpp`, `metrics.hpp`/`.cpp`, and `balance.hpp`/`.cpp`, wired into `CMakeLists.txt` for both native and Emscripten WASM presets.
 - **Coverage:** Added `tests/cpp/lift_core_domain_test.cpp` (12 new Catch2 test cases covering append-only `MasterExercise`, all structural types, benchmark eligibility & optional starting weight, unified `PerformedSet` / `SetClusterEntry` intensifier rules, `ScheduleAdjustment` kinds/modes/calendar dates, e1RM, untimed `nullopt` vs timed `avg_rep_time_sec`, `kg`/`lb` load quantization, and rolling 7-day + planned program muscle-group balance guardrails) and `tests/stage_1_1_user_test.md`.
 - **Verification:** `debug` (32/32), `wasm` (`liblift_core.a` clean), `asan` (32/32), `tsan` (32/32), `clang-debug` (32/32), and `lint_cpp.sh` (`clang-format` + `clang-tidy --warnings-as-errors='*'`) all passed with 0 warnings, 0 leaks, and 0 races. Handoff: `tmp/handoff/1.1.2.md`.
+
+---
+
+## Stage `1.1` Gates 1–3 Closure (`2026-12-09`)
+
+- **Deliverables on `dev`:** `2c6cb48` (`1.1.1`: `domain.proto`, `catalog_api.proto`, deterministic `docs/api_projection.md`) and `1ef540d` (`1.1.2`: zero-I/O C++23/WASM `lift_core`, `lift_core_domain_test.cpp`, `tests/stage_1_1_user_test.md`).
+- **Gate 1 — Build & Lint:** **PASS** — Offline `gen_proto.sh` (`buf lint` + 3 C++ units + 3 TS modules + clean diff), GCC `debug`, Clang `clang-debug`, Emscripten `wasm` (`build/wasm/src/core/lift_core/liblift_core.a`, `373K`, 0 warnings), `scripts/lint_cpp.sh` (`clang-format` 23 files + `clang-tidy` 13 TUs `--warnings-as-errors='*'`), `scripts/lint_ui.sh` (Biome 22 files + strict `tsc --noEmit`), and `scripts/build_ui.sh` (`136.69 KiB` gzipped `≤ 500 KiB`) all green.
+- **Gate 2 — Domain Unit Tests:** **PASS** — `32/32` Catch2 tests (`12` new `lift_core` suites + `20` Phase 0 suites) and `13/13` Vitest unit tests passed.
+- **Gate 3 — Multi-Toolchain, Sanitizers & WASM Parity:** **PASS** — `debug` (`32/32`), `asan` (`32/32`, 0 leaks/UB), `tsan` (`32/32`, 0 races), `clang-debug` (`32/32`, `0.12 s`), `wasm` (`liblift_core.a`) + `scripts/test_wasm_parity.sh` all green.
+- **Stage `1.1` Status:** **Gates 1–3 PASS** — paused at **Stage `1.1` Gate-4 Token-Check Pause**, ready for Gate-4A cold-consumer sandbox & checklist execution (`tests/stage_1_1_user_test.md`) on lead go-ahead.
