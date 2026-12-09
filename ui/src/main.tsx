@@ -9,10 +9,10 @@ import {
   DashboardRouteView,
   NotFoundView,
   ProgramsRouteView,
-  RegistryRouteView,
   SyncRouteView,
   TodayWorkoutRouteView,
 } from "@/routes/index";
+import { RegistryRouteView } from "@/routes/registry";
 import {
   getStorageSummary,
   loadCachedUiConfig,

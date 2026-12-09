@@ -356,3 +356,13 @@
   - Implemented pessimistic Zustand store (`ui/src/stores/catalogStore.ts`) with 4-state UX modeling, live/cache fallback on network/timeout errors, and pure selectors (`selectResolvedExercises`, `selectDefaultEquipmentProfile`, `selectMuscleGroupById`).
   - Authored Vitest L1 contract suite (`ui/tests/catalog_contract.test.ts`, `9/9` suites testing real `@bufbuild/protobuf` binary wire payloads across all 12 routes, error decoding/fallback arm, pessimistic store mutations, and selectors).
 - **Self-Verify (Gates 1–2):** **PASS** — `gen_proto.sh` (`--network=none`) clean; `lint_ui.sh` (`biome` 27 files + strict `tsc --noEmit`) clean; `build_ui.sh` **`136.70 KiB`** gzipped (`≤ 500 KiB`); `test_ui.sh unit` `22/22` passed in `203 ms`.
+
+---
+
+### Task `1.3.2` — Desktop `/registry` View, Collapsed Equipment Setup Profiles & Vitest L2 Tests (`2026-12-10`)
+- **Handoff:** `tmp/handoff/1.3.2.md`
+- **Deliverables:**
+  - Implemented Desktop `/registry` route (`ui/src/routes/registry.tsx`), `ExerciseList` (`ui/src/components/registry/ExerciseList.tsx`), `EquipmentProfileAccordion` (`ui/src/components/registry/EquipmentProfileAccordion.tsx`), `CustomExerciseForm` (`ui/src/components/registry/CustomExerciseForm.tsx`), and `formatters.tsx`, wired `/registry` into `ui/src/main.tsx`.
+  - Enforced append-only master exercise invariant (Archive/Restore overlay toggle only, zero Delete controls), collapsed-by-default equipment setup profiles (`aria-expanded="false"` with default profile summary chip + inline setup profile & pinned note management), pessimistic mutations with inline `formatCatalogError()` alerts, all 4 UX states (`loading`/`empty`/`populated`/`error` + unknown error fallback), and semantic Light/Dark WCAG 2.2 AA tokens (`min-h-11`).
+  - Authored Vitest L2 accessibility & view suite (`ui/tests/registry_view.test.tsx`, `10/10` new tests).
+- **Self-Verify (Gates 1–2):** **PASS** — `lint_ui.sh` (`biome` 33 files + strict `tsc --noEmit`, zero proto boundary violations) clean; `build_ui.sh` **`179.73 KiB`** gzipped (`≤ 500 KiB`); `test_ui.sh unit` `32/32` passed in `201 ms`.
