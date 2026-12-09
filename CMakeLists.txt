@@ -33,11 +33,31 @@ add_subdirectory(src/core/lift_core)
 if(EMSCRIPTEN)
   message(STATUS "lift_lab: Emscripten/WASM preset active; skipping host server, systems, and Catch2 tests")
 else()
+  # Generated Protobuf C++ wire bindings (host-only; project -Werror intentionally not enabled).
+  add_library(lift_lab_proto STATIC
+    generated/cpp/common.pb.cc
+    generated/cpp/domain.pb.cc
+    generated/cpp/catalog_api.pb.cc
+  )
+  add_library(lift_lab::proto ALIAS lift_lab_proto)
+  target_compile_features(lift_lab_proto PUBLIC cxx_std_23)
+  target_include_directories(lift_lab_proto
+    SYSTEM PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}/generated/cpp"
+  )
+  target_link_libraries(lift_lab_proto
+    PUBLIC
+      protobuf::libprotobuf
+  )
+
   # Artifact 2 of the 4-artifact App layer: generated user_types.h re-exporting
   # system *_types.hpp headers without exposing src/ to user targets.
   set(LIFT_LAB_SYSTEM_TYPE_HEADERS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/lift_core/include/lift_core/core_types.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/config/config_types.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/transport/transport_types.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/persistence/persistence_types.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/catalog_program/catalog_program_types.hpp"
   )
   string(JOIN "|" LIFT_LAB_SYSTEM_TYPE_HEADERS_JOINED ${LIFT_LAB_SYSTEM_TYPE_HEADERS})
   set(LIFT_LAB_GENERATED_USER_TYPES_H
@@ -89,8 +109,9 @@ else()
   )
   lift_lab_enable_warnings(lift_lab_config_system)
 
-  # Transport system (standalone Boost.Beast library; communicates with config only via ws::Bus).
+  # Transport system (standalone Boost.Beast library; communicates with peer systems only via ws::Bus).
   add_library(lift_lab_transport_system STATIC
+    src/systems/transport/routes_catalog.cpp
     src/systems/transport/transport_system.cpp
   )
   add_library(lift_lab::transport_system ALIAS lift_lab_transport_system)
@@ -105,6 +126,8 @@ else()
       ws::bus
     PRIVATE
       lift_lab::boost_headers
+      lift_lab::core
+      lift_lab::proto
       nlohmann_json::nlohmann_json
   )
   lift_lab_enable_warnings(lift_lab_transport_system)
@@ -176,6 +199,8 @@ else()
       lift_lab::user_types
     PRIVATE
       lift_lab::config_system
+      lift_lab::persistence_system
+      lift_lab::catalog_program_system
       lift_lab::transport_system
       ws::bus
   )
@@ -286,6 +311,7 @@ else()
     lift_lab_enable_warnings(lift_lab_app_boundary_test)
 
     catch_discover_tests(lift_lab_app_boundary_test
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
       DISCOVERY_MODE PRE_TEST
       PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
     )
@@ -320,10 +346,9 @@ else()
     lift_lab_enable_warnings(lift_lab_persistence_system_test)
 
     catch_discover_tests(lift_lab_persistence_system_test
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
       DISCOVERY_MODE PRE_TEST
-      PROPERTIES
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+      PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
     )
 
     add_executable(lift_lab_catalog_program_system_test
@@ -338,10 +363,31 @@ else()
     lift_lab_enable_warnings(lift_lab_catalog_program_system_test)
 
     catch_discover_tests(lift_lab_catalog_program_system_test
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
+    add_executable(lift_lab_phase1_integration_test
+      tests/cpp/phase1_integration_test.cpp
+    )
+    target_compile_features(lift_lab_phase1_integration_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_phase1_integration_test
+      PRIVATE
+        lift_lab::user_api
+        lift_lab::proto
+        lift_lab::boost_headers
+        nlohmann_json::nlohmann_json
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_phase1_integration_test)
+
+    catch_discover_tests(lift_lab_phase1_integration_test
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
       DISCOVERY_MODE PRE_TEST
       PROPERTIES
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+        LABELS "integration"
+        TIMEOUT 30
     )
   endif()
 endif()

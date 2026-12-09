@@ -6,9 +6,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/_in_workspace.sh" "$@"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/test.sh [preset] [extra ctest args...]
+Usage: scripts/test.sh [preset|integration] [extra ctest args...]
 
-Presets: debug (default), release, asan, tsan, clang-debug
+Presets: debug (default), release, asan, tsan, clang-debug, integration
+  integration   Shortcut running CTest integration tests (-L integration) on debug preset
 EOF
 }
 
@@ -24,6 +25,14 @@ fi
 
 case "${PRESET}" in
   debug|release|asan|tsan|clang-debug)
+    ;;
+  integration)
+    if [ ! -f "build/debug/CTestTestfile.cmake" ]; then
+      echo "error: build/debug is not configured; run './scripts/build.sh debug' first." >&2
+      exit 1
+    fi
+    ctest --preset debug -L integration --output-on-failure "$@"
+    exit 0
     ;;
   wasm)
     echo "info: preset 'wasm' skips host Catch2 tests (use scripts/test_wasm_parity.sh for WASM checks)."

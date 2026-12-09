@@ -72,6 +72,14 @@ if(NOT _sqlite3_min_err AND NOT "${_sqlite3_min}" STREQUAL "")
   set(LIFT_LAB_SQLITE3_MIN_VERSION "${_sqlite3_min}")
 endif()
 
+set(LIFT_LAB_PROTOBUF_MIN_VERSION "3.21.0")
+string(JSON _protobuf_min ERROR_VARIABLE _protobuf_min_err
+  GET "${LIFT_LAB_DEPS_JSON}" third_party system_packages Protobuf min_version
+)
+if(NOT _protobuf_min_err AND NOT "${_protobuf_min}" STREQUAL "")
+  set(LIFT_LAB_PROTOBUF_MIN_VERSION "${_protobuf_min}")
+endif()
+
 # Keep sub-library unit tests disabled when consumed by lift-lab.
 set(WS_ERROR_BUILD_TESTS OFF CACHE BOOL "Disable ws-error-cpp23 tests inside lift-lab" FORCE)
 set(WS_BUS_BUILD_TESTS OFF CACHE BOOL "Disable ws-bus-cpp23 tests inside lift-lab" FORCE)
@@ -123,12 +131,13 @@ endfunction()
 # and consumed as a pre-existing target by ws-bus-cpp23 and ws-config-cpp23).
 lift_lab_resolve_cpp_lib(ws-error-cpp23 ws::error)
 
-# Native-only base libraries (require Threads / nlohmann_json / Boost headers / SQLite3).
+# Native-only base libraries (require Threads / nlohmann_json / Boost headers / SQLite3 / Protobuf).
 if(NOT EMSCRIPTEN)
   find_package(Threads REQUIRED)
   find_package(nlohmann_json ${LIFT_LAB_NLOHMANN_JSON_MIN_VERSION} CONFIG REQUIRED)
   find_package(Boost ${LIFT_LAB_BOOST_MIN_VERSION} CONFIG REQUIRED)
   find_package(SQLite3 ${LIFT_LAB_SQLITE3_MIN_VERSION} REQUIRED)
+  find_package(Protobuf ${LIFT_LAB_PROTOBUF_MIN_VERSION} REQUIRED)
 
   if(NOT TARGET lift_lab_boost_headers)
     add_library(lift_lab_boost_headers INTERFACE)

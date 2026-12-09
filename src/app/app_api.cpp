@@ -15,13 +15,17 @@
 #include <utility>
 
 #include "system/isystem.hpp"
+#include "systems/catalog_program/catalog_program_system.hpp"
 #include "systems/config/config_system.hpp"
+#include "systems/persistence/persistence_system.hpp"
 #include "systems/transport/transport_system.hpp"
 #include "user/user_api.h"
 
 namespace lift_lab {
 
 namespace {
+
+constexpr std::uint32_t kDefaultBusRequestTimeoutMs = 2000;
 
 [[nodiscard]] AppErrorCode map_system_error(SystemErrorCode code) noexcept {
   switch (code) {
@@ -79,8 +83,27 @@ void apply_string_env_override(std::optional<std::string>& target, const char* e
   }
 }
 
-[[nodiscard]] AppResult<void> apply_env_overrides(const AppConfig& config,
-                                                  config::ConfigSystemOptions& options) {
+[[nodiscard]] AppResult<std::filesystem::path> resolve_data_dir(const AppConfig& config) {
+  if (config.data_dir_override.has_value()) {
+    if (config.data_dir_override->empty()) {
+      return ws::unexpected_error(AppErrorCode::InvalidConfig,
+                                  "data_dir_override must not be empty when set", "app");
+    }
+    return std::filesystem::path(*config.data_dir_override);
+  }
+  if (config.apply_env_overrides) {
+    if (auto env_data_dir = read_env_var("LIFT_LAB_DATA_DIR"); env_data_dir.has_value()) {
+      if (env_data_dir->empty()) {
+        return ws::unexpected_error(AppErrorCode::InvalidConfig,
+                                    "LIFT_LAB_DATA_DIR must not be empty when set", "app");
+      }
+      return std::filesystem::path(*env_data_dir);
+    }
+  }
+  return std::filesystem::path("data");
+}
+
+[[nodiscard]] AppResult<void> apply_env_overrides(config::ConfigSystemOptions& options) {
   apply_string_env_override(options.bind_address_override, "LIFT_LAB_HOST");
   apply_string_env_override(options.static_dist_dir_override, "LIFT_LAB_UI_DIST");
 
@@ -91,14 +114,6 @@ void apply_string_env_override(std::optional<std::string>& target, const char* e
         return ws::unexpected_error(std::move(parsed.error()));
       }
       options.port_override = *parsed;
-    }
-  }
-
-  if (!config.data_dir_override.has_value()) {
-    if (auto env_data_dir = read_env_var("LIFT_LAB_DATA_DIR");
-        env_data_dir.has_value() && env_data_dir->empty()) {
-      return ws::unexpected_error(AppErrorCode::InvalidConfig,
-                                  "LIFT_LAB_DATA_DIR must not be empty when set", "app");
     }
   }
 
@@ -122,7 +137,7 @@ void apply_string_env_override(std::optional<std::string>& target, const char* e
   options.ui_config_path_override = config.ui_config_path_override;
 
   if (config.apply_env_overrides) {
-    auto env_res = apply_env_overrides(config, options);
+    auto env_res = apply_env_overrides(options);
     if (!env_res.has_value()) {
       return ws::unexpected_error(std::move(env_res.error()));
     }
@@ -133,6 +148,8 @@ void apply_string_env_override(std::optional<std::string>& target, const char* e
 
 [[nodiscard]] transport::HealthSummary summarize_health(
     const std::shared_ptr<config::ConfigSystem>& config_sys,
+    const std::shared_ptr<persistence::PersistenceSystem>& persistence_sys,
+    const std::shared_ptr<catalog_program::CatalogProgramSystem>& catalog_sys,
     const std::shared_ptr<transport::TransportSystem>& transport_sys) {
   transport::HealthSummary summary{.healthy_systems = 0, .degraded_systems = 0};
   auto count_system = [&summary](const ISystem* sys) {
@@ -148,6 +165,8 @@ void apply_string_env_override(std::optional<std::string>& target, const char* e
     }
   };
   count_system(config_sys.get());
+  count_system(persistence_sys.get());
+  count_system(catalog_sys.get());
   count_system(transport_sys.get());
   return summary;
 }
@@ -165,6 +184,8 @@ struct App::Impl {
 
   std::shared_ptr<ws::Bus> bus;
   std::shared_ptr<config::ConfigSystem> config_system;
+  std::shared_ptr<persistence::PersistenceSystem> persistence_system;
+  std::shared_ptr<catalog_program::CatalogProgramSystem> catalog_program_system;
   std::shared_ptr<transport::TransportSystem> transport_system;
 
   explicit Impl(AppConfig cfg) : config(std::move(cfg)) {}
@@ -172,6 +193,8 @@ struct App::Impl {
   static void teardown_locked_components(
       std::shared_ptr<ws::Bus>& active_bus,
       std::shared_ptr<transport::TransportSystem>& active_transport,
+      std::shared_ptr<catalog_program::CatalogProgramSystem>& active_catalog,
+      std::shared_ptr<persistence::PersistenceSystem>& active_persistence,
       std::shared_ptr<config::ConfigSystem>& active_config) {
     if (active_bus != nullptr && !active_bus->is_stopped()) {
       [[maybe_unused]] const auto drained = active_bus->stop_and_drain();
@@ -179,10 +202,18 @@ struct App::Impl {
     if (active_transport != nullptr) {
       [[maybe_unused]] const auto transport_stopped = active_transport->stop();
     }
+    if (active_catalog != nullptr) {
+      [[maybe_unused]] const auto catalog_stopped = active_catalog->stop();
+    }
+    if (active_persistence != nullptr) {
+      [[maybe_unused]] const auto persistence_stopped = active_persistence->stop();
+    }
     if (active_config != nullptr) {
       [[maybe_unused]] const auto config_stopped = active_config->stop();
     }
     active_transport.reset();
+    active_catalog.reset();
+    active_persistence.reset();
     active_config.reset();
     active_bus.reset();
   }
@@ -203,6 +234,13 @@ AppResult<void> App::start() {
       impl_->state = AppLifecycleState::Starting;
     }
 
+    auto data_dir_res = resolve_data_dir(impl_->config);
+    if (!data_dir_res.has_value()) {
+      std::scoped_lock lock(impl_->mutex);
+      impl_->state = AppLifecycleState::Failed;
+      return ws::unexpected_error(std::move(data_dir_res.error()));
+    }
+
     auto cfg_options_res = build_config_options(impl_->config);
     if (!cfg_options_res.has_value()) {
       std::scoped_lock lock(impl_->mutex);
@@ -212,15 +250,41 @@ AppResult<void> App::start() {
 
     auto bus = std::make_shared<ws::Bus>();
     auto config_sys = std::make_shared<config::ConfigSystem>(bus, std::move(*cfg_options_res));
+    std::shared_ptr<persistence::PersistenceSystem> persistence_sys;
+    std::shared_ptr<catalog_program::CatalogProgramSystem> catalog_sys;
+    std::shared_ptr<transport::TransportSystem> transport_sys;
 
-    auto cfg_start = config_sys->start();
-    if (!cfg_start.has_value()) {
-      std::shared_ptr<transport::TransportSystem> no_transport;
-      Impl::teardown_locked_components(bus, no_transport, config_sys);
+    auto fail_startup = [&](const SystemError& err) -> AppResult<void> {
+      Impl::teardown_locked_components(bus, transport_sys, catalog_sys, persistence_sys,
+                                       config_sys);
       std::scoped_lock lock(impl_->mutex);
       impl_->state = AppLifecycleState::Failed;
-      return ws::unexpected_error(map_system_error(cfg_start.error().code),
-                                  format_system_error(cfg_start.error()), "app");
+      return ws::unexpected_error(map_system_error(err.code), format_system_error(err), "app");
+    };
+
+    // Startup order: config -> persistence -> catalog_program -> transport.
+    if (auto cfg_start = config_sys->start(); !cfg_start.has_value()) {
+      return fail_startup(cfg_start.error());
+    }
+
+    persistence_sys = std::make_shared<persistence::PersistenceSystem>(
+        bus, persistence::PersistenceOptions{
+                 .db_path = *data_dir_res / "lift_lab.db",
+                 .migrations_dir = "migrations",
+                 .create_parent_dirs = true,
+             });
+    if (auto persistence_start = persistence_sys->start(); !persistence_start.has_value()) {
+      return fail_startup(persistence_start.error());
+    }
+
+    catalog_sys = std::make_shared<catalog_program::CatalogProgramSystem>(
+        bus, catalog_program::CatalogProgramOptions{
+                 .seed_file_path = "config/master_exercises_seed.json",
+                 .seed_on_start = true,
+                 .bus_request_timeout_ms = kDefaultBusRequestTimeoutMs,
+             });
+    if (auto catalog_start = catalog_sys->start(); !catalog_start.has_value()) {
+      return fail_startup(catalog_start.error());
     }
 
     const config::AppConfigSnapshot snap = config_sys->snapshot();
@@ -232,28 +296,27 @@ AppResult<void> App::start() {
         .max_payload_bytes = snap.max_payload_bytes,
         .service_name = "lift-lab",
         .service_version = "0.1.0",
-        .bus_request_timeout_ms = 2000,
+        .bus_request_timeout_ms = kDefaultBusRequestTimeoutMs,
         .io_threads = 2,
     };
 
     std::weak_ptr<config::ConfigSystem> weak_config = config_sys;
+    std::weak_ptr<persistence::PersistenceSystem> weak_persistence = persistence_sys;
+    std::weak_ptr<catalog_program::CatalogProgramSystem> weak_catalog = catalog_sys;
     auto weak_transport_holder = std::make_shared<std::weak_ptr<transport::TransportSystem>>();
 
-    auto health_provider = [weak_config, weak_transport_holder]() -> transport::HealthSummary {
-      return summarize_health(weak_config.lock(), weak_transport_holder->lock());
+    auto health_provider = [weak_config, weak_persistence, weak_catalog,
+                            weak_transport_holder]() -> transport::HealthSummary {
+      return summarize_health(weak_config.lock(), weak_persistence.lock(), weak_catalog.lock(),
+                              weak_transport_holder->lock());
     };
 
-    auto transport_sys = std::make_shared<transport::TransportSystem>(bus, std::move(transport_cfg),
-                                                                      std::move(health_provider));
+    transport_sys = std::make_shared<transport::TransportSystem>(bus, std::move(transport_cfg),
+                                                                 std::move(health_provider));
     *weak_transport_holder = transport_sys;
 
-    auto transport_start = transport_sys->start();
-    if (!transport_start.has_value()) {
-      Impl::teardown_locked_components(bus, transport_sys, config_sys);
-      std::scoped_lock lock(impl_->mutex);
-      impl_->state = AppLifecycleState::Failed;
-      return ws::unexpected_error(map_system_error(transport_start.error().code),
-                                  format_system_error(transport_start.error()), "app");
+    if (auto transport_start = transport_sys->start(); !transport_start.has_value()) {
+      return fail_startup(transport_start.error());
     }
 
     const std::uint16_t actual_port = transport_sys->bound_port();
@@ -261,6 +324,8 @@ AppResult<void> App::start() {
       std::scoped_lock lock(impl_->mutex);
       impl_->bus = std::move(bus);
       impl_->config_system = std::move(config_sys);
+      impl_->persistence_system = std::move(persistence_sys);
+      impl_->catalog_program_system = std::move(catalog_sys);
       impl_->transport_system = std::move(transport_sys);
       impl_->bind_address = snap.bind_address;
       impl_->auth_mode = snap.auth_mode;
@@ -280,22 +345,28 @@ AppResult<void> App::stop() {
   try {
     std::shared_ptr<ws::Bus> active_bus;
     std::shared_ptr<transport::TransportSystem> active_transport;
+    std::shared_ptr<catalog_program::CatalogProgramSystem> active_catalog;
+    std::shared_ptr<persistence::PersistenceSystem> active_persistence;
     std::shared_ptr<config::ConfigSystem> active_config;
 
     {
       std::scoped_lock lock(impl_->mutex);
       if (impl_->state == AppLifecycleState::Stopped && impl_->bus == nullptr &&
-          impl_->transport_system == nullptr && impl_->config_system == nullptr) {
+          impl_->transport_system == nullptr && impl_->catalog_program_system == nullptr &&
+          impl_->persistence_system == nullptr && impl_->config_system == nullptr) {
         return {};
       }
       impl_->state = AppLifecycleState::Stopping;
       active_bus = std::move(impl_->bus);
       active_transport = std::move(impl_->transport_system);
+      active_catalog = std::move(impl_->catalog_program_system);
+      active_persistence = std::move(impl_->persistence_system);
       active_config = std::move(impl_->config_system);
       impl_->bound_port.store(0, std::memory_order_release);
     }
 
-    Impl::teardown_locked_components(active_bus, active_transport, active_config);
+    Impl::teardown_locked_components(active_bus, active_transport, active_catalog,
+                                     active_persistence, active_config);
 
     {
       std::scoped_lock lock(impl_->mutex);
@@ -311,6 +382,8 @@ AppResult<void> App::stop() {
 
 AppStatus App::status() const {
   std::shared_ptr<config::ConfigSystem> config_sys;
+  std::shared_ptr<persistence::PersistenceSystem> persistence_sys;
+  std::shared_ptr<catalog_program::CatalogProgramSystem> catalog_sys;
   std::shared_ptr<transport::TransportSystem> transport_sys;
   AppStatus out;
   {
@@ -320,10 +393,13 @@ AppStatus App::status() const {
     out.bound_port = impl_->bound_port.load(std::memory_order_acquire);
     out.auth_mode = impl_->auth_mode;
     config_sys = impl_->config_system;
+    persistence_sys = impl_->persistence_system;
+    catalog_sys = impl_->catalog_program_system;
     transport_sys = impl_->transport_system;
   }
 
-  const transport::HealthSummary summary = summarize_health(config_sys, transport_sys);
+  const transport::HealthSummary summary =
+      summarize_health(config_sys, persistence_sys, catalog_sys, transport_sys);
   out.healthy_systems = summary.healthy_systems;
   out.degraded_systems = summary.degraded_systems;
   return out;

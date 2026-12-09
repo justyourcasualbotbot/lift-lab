@@ -44,10 +44,11 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd --system liftlab && \
     useradd --system --gid liftlab --home-dir /app --shell /usr/sbin/nologin liftlab && \
-    mkdir -p /app/bin /app/config /app/ui/dist /var/lib/lift-lab && \
+    mkdir -p /app/bin /app/config /app/migrations /app/ui/dist /var/lib/lift-lab && \
     chown -R liftlab:liftlab /app /var/lib/lift-lab
 
 COPY --from=builder --chown=liftlab:liftlab /work/config /app/config
+COPY --from=builder --chown=liftlab:liftlab /work/migrations /app/migrations
 COPY --from=builder --chown=liftlab:liftlab /work/ui/dist /app/ui/dist
 COPY --from=builder --chown=liftlab:liftlab /out/bin /app/bin
 

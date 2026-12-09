@@ -12,6 +12,7 @@
 #include <boost/beast/http.hpp>
 #include <boost/beast/websocket.hpp>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -33,6 +34,7 @@
 #include <vector>
 
 #include "systems/config/config_types.hpp"
+#include "systems/transport/routes_catalog.hpp"
 
 namespace lift_lab::transport {
 
@@ -49,6 +51,57 @@ constexpr std::string_view kHtmlContentType = "text/html; charset=utf-8";
 constexpr std::string_view kCacheNoStore = "no-store";
 constexpr std::string_view kCacheNoCache = "no-cache";
 constexpr std::string_view kCacheImmutable = "public, max-age=31536000, immutable";
+constexpr std::string_view kCorrelationHeader = "X-Correlation-Id";
+
+struct ResolvedCorrelation {
+  std::string header_value;
+  ws::CorrelationId bus_id = ws::kNoCorrelationId;
+};
+
+[[nodiscard]] ResolvedCorrelation resolve_correlation(const http::request<http::string_body>& req) {
+  if (const auto it = req.find(kCorrelationHeader); it != req.end()) {
+    const std::string_view raw(it->value().data(), it->value().size());
+    if (!raw.empty()) {
+      std::uint64_t parsed = 0;
+      const auto [ptr, ec] = std::from_chars(raw.data(), raw.data() + raw.size(), parsed);
+      if (ec == std::errc{} && ptr == raw.data() + raw.size() && parsed != ws::kNoCorrelationId) {
+        return ResolvedCorrelation{.header_value = std::string(raw), .bus_id = parsed};
+      }
+      // Deterministic non-zero FNV-1a 64-bit hash for arbitrary string correlation IDs.
+      std::uint64_t hash = 14695981039346656037ULL;
+      for (const char ch : raw) {
+        hash ^= static_cast<std::uint8_t>(ch);
+        hash *= 1099511628211ULL;
+      }
+      if (hash == ws::kNoCorrelationId) {
+        hash = 1;
+      }
+      return ResolvedCorrelation{.header_value = std::string(raw), .bus_id = hash};
+    }
+  }
+  const ws::CorrelationId generated = ws::next_correlation_id();
+  return ResolvedCorrelation{.header_value = std::to_string(generated), .bus_id = generated};
+}
+
+[[nodiscard]] std::string_view extract_query_string(std::string_view target) noexcept {
+  const std::size_t q_pos = target.find('?');
+  if (q_pos == std::string_view::npos) {
+    return {};
+  }
+  const std::string_view after_q = target.substr(q_pos + 1);
+  const std::size_t hash_pos = after_q.find('#');
+  if (hash_pos == std::string_view::npos) {
+    return after_q;
+  }
+  return after_q.substr(0, hash_pos);
+}
+
+void ensure_correlation_header(http::response<http::string_body>& res,
+                               std::string_view correlation_id) {
+  if (!correlation_id.empty() && !res.contains(kCorrelationHeader)) {
+    res.set(kCorrelationHeader, correlation_id);
+  }
+}
 
 [[nodiscard]] int hex_digit_value(char ch) noexcept {
   if (ch >= '0' && ch <= '9') {
@@ -370,20 +423,25 @@ struct ServerRuntime {
                               kCacheNoStore, body.dump(), head_only);
   }
 
-  [[nodiscard]] http::response<http::string_body> handle_config_ui(unsigned version,
-                                                                   bool keep_alive,
-                                                                   bool head_only) const {
+  [[nodiscard]] http::response<http::string_body> handle_config_ui(
+      unsigned version, bool keep_alive, bool head_only,
+      ws::CorrelationId bus_correlation_id) const {
     if (bus == nullptr) {
       return make_error_response(http::status::service_unavailable, version, keep_alive,
                                  "ServiceUnavailable", "config bus unavailable", head_only);
     }
     auto reply = bus->send_request<config::UiRuntimeConfigReply>(
         config::GetUiRuntimeConfig{.check_disk_updates = true},
-        ws::CommandOptions{.source = "transport"},
+        ws::CommandOptions{.correlation_id = bus_correlation_id, .source = "transport"},
         std::chrono::milliseconds(config.bus_request_timeout_ms));
     if (!reply.has_value()) {
-      return make_error_response(http::status::service_unavailable, version, keep_alive,
-                                 "ServiceUnavailable", ws::format_bus_error(reply.error()),
+      const http::status st = (reply.error().code == ws::BusErrorCode::Timeout)
+                                  ? http::status::gateway_timeout
+                                  : http::status::service_unavailable;
+      const std::string_view code = (reply.error().code == ws::BusErrorCode::Timeout)
+                                        ? "GatewayTimeout"
+                                        : "ServiceUnavailable";
+      return make_error_response(st, version, keep_alive, code, ws::format_bus_error(reply.error()),
                                  head_only);
     }
     if (!reply->ok) {
@@ -436,11 +494,12 @@ struct ServerRuntime {
     const unsigned version = req.version();
     const bool keep_alive = req.keep_alive();
     const bool head_only = (req.method() == http::verb::head);
+    const ResolvedCorrelation corr = resolve_correlation(req);
 
-    if (req.method() != http::verb::get && req.method() != http::verb::head) {
-      return make_error_response(http::status::method_not_allowed, version, keep_alive,
-                                 "MethodNotAllowed", "only GET and HEAD are supported", head_only);
-    }
+    auto finalize = [&corr](http::response<http::string_body> res) {
+      ensure_correlation_header(res, corr.header_value);
+      return res;
+    };
 
     std::optional<std::string_view> auth_header = std::nullopt;
     if (const auto it = req.find(http::field::authorization); it != req.end()) {
@@ -448,30 +507,48 @@ struct ServerRuntime {
     }
     const AuthContext auth = TransportSystem::authenticate_request(config.auth_mode, auth_header);
     if (!auth.authenticated) {
-      return make_error_response(http::status::unauthorized, version, keep_alive, "Unauthorized",
-                                 "authentication failed", head_only);
+      return finalize(make_error_response(http::status::unauthorized, version, keep_alive,
+                                          "Unauthorized", "authentication failed", head_only));
     }
 
     const std::string_view raw_target(req.target().data(), req.target().size());
     const std::string_view raw_path = strip_query_and_fragment(raw_target);
+    const std::string_view raw_query = extract_query_string(raw_target);
     const auto sanitized = decode_and_sanitize_path(raw_path);
     if (!sanitized.has_value()) {
-      return make_error_response(http::status::bad_request, version, keep_alive, "BadRequest",
-                                 "invalid request path", head_only);
+      return finalize(make_error_response(http::status::bad_request, version, keep_alive,
+                                          "BadRequest", "invalid request path", head_only));
+    }
+
+    if (*sanitized == "/api/v1" || sanitized->starts_with("/api/v1/")) {
+      const CatalogRouteContext ctx{
+          .bus = bus,
+          .auth = auth,
+          .bus_request_timeout_ms = config.bus_request_timeout_ms,
+          .correlation_id_header = corr.header_value,
+          .bus_correlation_id = corr.bus_id,
+      };
+      return finalize(handle_catalog_v1_request(req, *sanitized, raw_query, ctx));
+    }
+
+    if (req.method() != http::verb::get && req.method() != http::verb::head) {
+      return finalize(make_error_response(http::status::method_not_allowed, version, keep_alive,
+                                          "MethodNotAllowed", "only GET and HEAD are supported",
+                                          head_only));
     }
 
     if (*sanitized == "/health") {
-      return handle_health(version, keep_alive, head_only);
+      return finalize(handle_health(version, keep_alive, head_only));
     }
     if (*sanitized == "/config/ui") {
-      return handle_config_ui(version, keep_alive, head_only);
+      return finalize(handle_config_ui(version, keep_alive, head_only, corr.bus_id));
     }
     if (*sanitized == "/api" || sanitized->starts_with("/api/")) {
-      return make_error_response(http::status::not_found, version, keep_alive, "NotFound",
-                                 "API route not found", head_only);
+      return finalize(make_error_response(http::status::not_found, version, keep_alive, "NotFound",
+                                          "API route not found", head_only));
     }
 
-    return handle_static_or_spa(*sanitized, version, keep_alive, head_only);
+    return finalize(handle_static_or_spa(*sanitized, version, keep_alive, head_only));
   }
 };
 
@@ -665,8 +742,15 @@ class HttpSession final : public SessionControl, public std::enable_shared_from_
       return;
     }
     if (ec == http::error::body_limit) {
-      send_response(make_error_response(http::status::payload_too_large, 11, false,
-                                        "PayloadTooLarge", "request payload exceeds limit", false));
+      auto res = make_error_response(http::status::payload_too_large, 11, false, "PayloadTooLarge",
+                                     "request payload exceeds limit", false);
+      if (parser_.has_value() && parser_->is_header_done()) {
+        const auto corr = resolve_correlation(parser_->get());
+        ensure_correlation_header(res, corr.header_value);
+      } else {
+        ensure_correlation_header(res, std::to_string(ws::next_correlation_id()));
+      }
+      send_response(std::move(res));
       return;
     }
     if (ec || !parser_.has_value()) {

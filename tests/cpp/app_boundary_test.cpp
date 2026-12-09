@@ -23,6 +23,13 @@
 #if __has_include("systems/transport/transport_system.hpp")
 #error "user code must not be able to include src/systems/transport/transport_system.hpp"
 #endif
+#if __has_include("systems/persistence/persistence_system.hpp")
+#error "user code must not be able to include src/systems/persistence/persistence_system.hpp"
+#endif
+#if __has_include("systems/catalog_program/catalog_program_system.hpp")
+#error \
+    "user code must not be able to include src/systems/catalog_program/catalog_program_system.hpp"
+#endif
 #endif
 
 namespace {
@@ -96,7 +103,7 @@ class TempWorkspace {
   const auto body = nlohmann::json::parse(res.body());
   return body.at("status") == "ok" && body.at("service") == "lift-lab" &&
          body.at("version") == "0.1.0" && body.at("auth_mode") == "local_single_user" &&
-         body.at("healthy_systems") == 2 && body.at("degraded_systems") == 0;
+         body.at("healthy_systems") == 4 && body.at("degraded_systems") == 0;
 }
 
 [[nodiscard]] std::string run_app_end_to_end_scenario() {
@@ -105,6 +112,10 @@ class TempWorkspace {
       .auth_mode = "local_single_user",
       .authenticated = true,
   };
+  const lift_lab::catalog_program::ListMuscleGroupsRequest catalog_probe{};
+  const lift_lab::persistence::ListMuscleGroupsRequest persistence_probe{};
+  (void)catalog_probe;
+  (void)persistence_probe;
   if (!auth_probe.authenticated) {
     return "generated user_types.h AuthContext probe failed";
   }
@@ -137,6 +148,7 @@ class TempWorkspace {
   lift_lab::App app(lift_lab::AppConfig{
       .config_path = app_path.string(),
       .port_override = static_cast<std::uint16_t>(0),
+      .data_dir_override = (ws.path() / "data").string(),
       .apply_env_overrides = false,
   });
 
@@ -147,7 +159,7 @@ class TempWorkspace {
   const lift_lab::AppStatus st = app.status();
   if (port == 0 || st.state != lift_lab::AppLifecycleState::Running ||
       st.bind_address != "127.0.0.1" || st.bound_port != port ||
-      st.auth_mode != "local_single_user" || st.healthy_systems != 2 || st.degraded_systems != 0) {
+      st.auth_mode != "local_single_user" || st.healthy_systems != 4 || st.degraded_systems != 0) {
     return "App::status mismatch";
   }
   if (!verify_app_health(http_get(port, "/health"))) {
@@ -202,6 +214,7 @@ TEST_CASE("App fails loud when ui.json violates strict schema", "[app]") {
 
   lift_lab::App app(lift_lab::AppConfig{
       .config_path = app_path.string(),
+      .data_dir_override = (ws.path() / "data").string(),
       .apply_env_overrides = false,
   });
 

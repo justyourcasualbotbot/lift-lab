@@ -311,3 +311,24 @@
   - Implemented `lift_lab::catalog_program` (`src/systems/catalog_program/{catalog_program_types.hpp, catalog_program_system.{hpp,cpp}}`, target `lift_lab::catalog_program_system` — zero link to `persistence_system` or `SQLite3`, bus-only via `persistence_types.hpp`) with all 12 `ws::Bus` request/reply handlers, startup idempotent seeding, default `EquipmentSetupProfile` auto-population on program slots, benchmark eligibility & `default_intensifier == kNone` enforcement, mesocycle progression loop (`Initial → Intense → Deload → Benchmark → Initial`), `planned_balance` computation via `lift_core`, and 8 typed bus events.
   - Authored standalone Catch2 suite `tests/cpp/catalog_program_system_test.cpp` (8 test suites against an in-process `ws::Bus` with simulated in-memory persistence handlers).
 - **Self-Verify (Gates 1–2):** **PASS** — `debug` (`46/46`, `0.29s`), `clang-debug` (`46/46`, `0.29s`), `asan` (`46/46`, `1.40s`, 0 leaks/UB), `tsan` (`46/46`, `1.44s`, 0 races), `wasm` (0 warnings), and `lint_cpp.sh` (`clang-format` 33 files + `clang-tidy` 18 TUs) all clean.
+
+---
+
+### Task `1.2.3` — App & Transport HTTP/Protobuf Wiring, Full-App Integration Tests & Stage `1.2` Checklist (`2026-12-09`)
+- **Handoff:** `tmp/handoff/1.2.3.md`
+- **Deliverables:**
+  - Pinned `Protobuf` (`3.21.12`, `min_version: 3.21.0`) in `deps.json` & `cmake/Dependencies.cmake`; added host-only `lift_lab::proto` library (`SYSTEM PUBLIC` `generated/cpp`) and updated `cmake/gen_user_types.cmake` so generated `user_types.h` re-exports `core_types`, `config_types`, `transport_types`, `persistence_types`, and `catalog_program_types` with zero `src/` include leakage.
+  - Wired `PersistenceSystem` & `CatalogProgramSystem` into `src/app/app_api.cpp` (start order: `config → persistence → catalog_program → transport`; strict reverse shutdown after `bus->stop_and_drain()`; `data_dir_override → LIFT_LAB_DATA_DIR → "data"`; 4-system `summarize_health`).
+  - Implemented all 12 `/api/v1/*` HTTP/Protobuf routes (`src/systems/transport/routes_catalog.{hpp,cpp}` + `transport_system.cpp`) with canonical `application/x-protobuf` + `application/json` ProtoJSON negotiation, `X-Correlation-Id` echo/bus propagation, cross-tenant `403` enforcement, `413` payload limits, `504` bus timeout mapping, and structured `CatalogApiErrorResponse` + `FieldValidationError[]`.
+  - Copied `/work/migrations` → `/app/migrations` in `deploy/Dockerfile.runtime`; added `./scripts/test.sh integration` shortcut; updated `tests/cpp/app_boundary_test.cpp`; authored `tests/cpp/phase1_integration_test.cpp` (2 full-app integration suites labeled `integration`) and `tests/stage_1_2_user_test.md`.
+- **Self-Verify (Gates 1–2):** **PASS** — `debug` (`48/48`, `0.34s`), `integration` (`2/2`, `0.05s`), `clang-debug` (`48/48`, `0.34s`), `asan` (`48/48`, `1.76s`, 0 leaks/UB), `tsan` (`48/48`, `1.54s`, 0 races), `wasm` (0 warnings), `lint_cpp.sh` (`clang-format` 36 files + `clang-tidy` 20 TUs), and live `deploy/Dockerfile.runtime` (`193 MB`, `/app/migrations`, `healthy_systems: 4`, 14 muscle groups / 32 master exercises) all clean.
+
+---
+
+## Stage `1.2` Gates 1–3 Closure (`2026-12-09`)
+
+- **Deliverables on `dev`:** `f69a580` (`1.2.1`: SQLite WAL `persistence` + 1-year volume/latency budget test), `8b7bb5c` (`1.2.2`: `catalog_program` + `14`/`32` baseline exercise seed), and `1.2.3` (`app_api.cpp`, 12 `/api/v1/*` HTTP/Protobuf+ProtoJSON routes, `Dockerfile.runtime` `/app/migrations`, `phase1_integration_test.cpp`, `tests/stage_1_2_user_test.md`).
+- **Gate 1 — Build & Lint:** **PASS** — Offline `gen_proto.sh` (`--network=none`, zero diff), `debug`, `clang-debug`, `wasm` (0 warnings), `scripts/lint_cpp.sh` (`clang-format` 36 files + `clang-tidy` 20 TUs `--warnings-as-errors='*'`), `scripts/lint_ui.sh` (Biome 22 files + strict `tsc --noEmit`), and `scripts/build_ui.sh` (`136.69 KiB` gzipped `≤ 500 KiB`) all green.
+- **Gate 2 — Unit & Budget Tests:** **PASS** — `48/48` Catch2 tests (`persistence` incl. 1-year **1.45 MB** SQLite footprint `≤ 30 MB` and **2.92 ms** 90d / **11.46 ms** 365d window queries `< 150 ms`; `catalog_program` standalone against simulated persistence; `lift_core`; `config`; `transport`; `app_boundary`) and `13/13` UI Vitest unit tests passed.
+- **Gate 3 — Full-App Integration, Multi-Toolchain, Sanitizers & Runtime Image:** **PASS** — `./scripts/test.sh integration` (`2/2`, `0.04s`), `asan` (`48/48`, `1.76s`, 0 leaks/UB), `tsan` (`48/48`, `1.54s`, 0 races), `clang-debug` (`48/48`, `0.34s`), `wasm` + `scripts/test_wasm_parity.sh` (`3/3`), and live `deploy/Dockerfile.runtime` (`193 MB` `< 250 MB`, non-root `liftlab`, serving `/health` + `/api/v1/registry/*`) all green.
+- **Stage `1.2` Status:** **Gates 1–3 PASS** — paused at **Stage `1.2` Gate-4 Token-Check Pause**, ready for Gate-4A execution of `tests/stage_1_2_user_test.md` + Blind Cold-Consumer HTTP/Protobuf CLI Sandbox on lead go-ahead.
