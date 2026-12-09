@@ -277,3 +277,15 @@
 - **Gate 2 — Domain Unit Tests:** **PASS** — `32/32` Catch2 tests (`12` new `lift_core` suites + `20` Phase 0 suites) and `13/13` Vitest unit tests passed.
 - **Gate 3 — Multi-Toolchain, Sanitizers & WASM Parity:** **PASS** — `debug` (`32/32`), `asan` (`32/32`, 0 leaks/UB), `tsan` (`32/32`, 0 races), `clang-debug` (`32/32`, `0.12 s`), `wasm` (`liblift_core.a`) + `scripts/test_wasm_parity.sh` all green.
 - **Stage `1.1` Status:** **Gates 1–3 PASS** — paused at **Stage `1.1` Gate-4 Token-Check Pause**, ready for Gate-4A cold-consumer sandbox & checklist execution (`tests/stage_1_1_user_test.md`) on lead go-ahead.
+
+---
+
+## Stage `1.1` Gate 4 Closure (`2026-12-09`)
+
+- **Gate 4A (Testing & Blind Cold-Consumer Sandbox Sub-Agent):** **PASS** across all checklist pillars (`P1`, `P2`, `P3`), native & Emscripten WASM standalone consumer builds, native-vs-WASM parity diff, and interactive REPL (`tmp/handoff/gate4_stage_1_1.md`):
+  - Offline double-run `./scripts/gen_proto.sh` (`--network=none`): `10/10` files + `docs/api_projection.md` byte-identical (`sha256sum -c` OK).
+  - Native `debug` (`0.12 s`), `asan` (`0.78 s`), `tsan` (`0.54 s`), `clang-debug` (`0.12 s`): `32/32` Catch2 tests passed (`0` warnings/leaks/UB/races); `wasm` `liblift_core.a` (`373K`, `0` warnings); `./scripts/lint_cpp.sh` clean.
+  - Blind Cold-Consumer Sandbox (`tmp/sandbox/stage_1_1/`): standalone C++23 CMake consumer linking ONLY `lift_lab::core` (`0` SQLite/Boost/Protobuf symbols via `ldd`/`nm -u`) compiled cleanly on native GCC 15.2 and Emscripten WASM (`lift_core_sandbox.wasm` `266K`), with **byte-for-byte identical** `--demo` output between native and Node WASM and passing interactive REPL across all 6 invariant/math/balance categories.
+  - Non-blocking polish items noted for future maintenance: `if(COMMAND lift_lab_enable_warnings)` guard in `src/core/lift_core/CMakeLists.txt`, two header doc notes (`validators.hpp`, `balance.hpp`), and future benchmark-slot `default_intensifier` confirmation.
+- **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-09`).
+- **Stage `1.1` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `1.2` — `persistence` & `catalog_program` C++23 Systems** (`1.2.1` → `1.2.2` → `1.2.3`).
