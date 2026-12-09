@@ -94,6 +94,17 @@
         "scope": "runtime",
         "host_only": true,
         "notes": "Header-only Boost.Asio and Boost.Beast provided inside ws-workspaces-cpp23-web (Boost 1.90.0)."
+      },
+      "SQLite3": {
+        "version": "3.46.1",
+        "min_version": "3.45.0",
+        "cmake_package": "SQLite3",
+        "cmake_targets": [
+          "SQLite::SQLite3"
+        ],
+        "scope": "runtime",
+        "host_only": true,
+        "notes": "SQLite3 C library provided inside ws-workspaces-cpp23-web (libsqlite3-dev 3.46.1)."
       }
     }
   }

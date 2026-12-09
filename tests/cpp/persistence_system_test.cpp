@@ -1,0 +1,1418 @@
+#include "systems/persistence/persistence_system.hpp"
+
+#include <sqlite3.h>
+#include <ws/bus/bus.h>
+
+#include <atomic>
+#include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using namespace lift_lab;
+using namespace lift_lab::persistence;
+
+constexpr auto kRequestTimeout = std::chrono::milliseconds(3000);
+
+class TempDir {
+ public:
+  TempDir() {
+    static std::atomic<std::uint64_t> counter{0};
+    const auto suffix =
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" +
+        std::to_string(++counter);
+    path_ = std::filesystem::temp_directory_path() / ("lift_lab_persist_test_" + suffix);
+    std::filesystem::create_directories(path_);
+  }
+
+  ~TempDir() {
+    std::error_code ec;
+    std::filesystem::remove_all(path_, ec);
+  }
+
+  TempDir(const TempDir&) = delete;
+  TempDir& operator=(const TempDir&) = delete;
+
+  [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
+
+ private:
+  std::filesystem::path path_;
+};
+
+[[nodiscard]] std::filesystem::path resolve_migrations_dir() {
+  if (std::filesystem::exists("migrations/0001_initial.sql")) {
+    return {"migrations"};
+  }
+  if (std::filesystem::exists("../../migrations/0001_initial.sql")) {
+    return {"../../migrations"};
+  }
+  return {"migrations"};
+}
+
+template <typename ReplyT, typename RequestT>
+[[nodiscard]] ReplyT must_request(ws::Bus& bus, RequestT request) {
+  auto res = bus.send_request<ReplyT>(std::move(request), ws::CommandOptions{}, kRequestTimeout);
+  REQUIRE(res.has_value());
+  return std::move(*res);
+}
+
+template <typename T>
+[[nodiscard]] const T& require_present(const std::optional<T>& opt) {
+  REQUIRE(opt.has_value());
+  if (!opt.has_value()) {
+    throw std::runtime_error("expected optional value to be present");
+  }
+  return *opt;
+}
+
+[[nodiscard]] std::vector<core::MuscleGroup> sample_muscle_groups() {
+  return {
+      core::MuscleGroup{
+          .id = "chest",
+          .name = "Chest",
+          .region = core::MuscleRegion::kUpperPush,
+          .default_recovery_hours = 48,
+          .default_min_freq_per_week = 2,
+          .default_max_freq_per_week = 4,
+      },
+      core::MuscleGroup{
+          .id = "triceps",
+          .name = "Triceps",
+          .region = core::MuscleRegion::kArms,
+          .default_recovery_hours = 36,
+          .default_min_freq_per_week = 2,
+          .default_max_freq_per_week = 4,
+      },
+      core::MuscleGroup{
+          .id = "quads",
+          .name = "Quadriceps",
+          .region = core::MuscleRegion::kLowerQuad,
+          .default_recovery_hours = 72,
+          .default_min_freq_per_week = 2,
+          .default_max_freq_per_week = 3,
+      },
+      core::MuscleGroup{
+          .id = "lats",
+          .name = "Lats",
+          .region = core::MuscleRegion::kUpperPull,
+          .default_recovery_hours = 48,
+          .default_min_freq_per_week = 2,
+          .default_max_freq_per_week = 4,
+      },
+  };
+}
+
+[[nodiscard]] core::MasterExercise make_bench_exercise() {
+  return core::MasterExercise{
+      .id = "ex-bench-barbell",
+      .canonical_name = "Barbell Bench Press",
+      .movement_pattern = core::MovementPattern::kHorizontalPush,
+      .equipment_category = core::EquipmentCategory::kBarbell,
+      .primary_muscle_group_id = "chest",
+      .secondary_muscles = {core::SecondaryMuscleWeight{.muscle_group_id = "triceps",
+                                                        .volume_weight = 0.5}},
+      .is_benchmark_eligible = true,
+      .biomechanical_profile = "flat_press_mid_range",
+      .created_at_epoch_ms = 1700000000000LL,
+  };
+}
+
+[[nodiscard]] core::MasterExercise make_squat_exercise() {
+  return core::MasterExercise{
+      .id = "ex-squat-barbell",
+      .canonical_name = "Barbell Back Squat",
+      .movement_pattern = core::MovementPattern::kSquat,
+      .equipment_category = core::EquipmentCategory::kBarbell,
+      .primary_muscle_group_id = "quads",
+      .secondary_muscles = {},
+      .is_benchmark_eligible = true,
+      .biomechanical_profile = "high_bar_knee_dominant",
+      .created_at_epoch_ms = 1700000000100LL,
+  };
+}
+
+[[nodiscard]] core::MasterExercise make_pulldown_exercise() {
+  return core::MasterExercise{
+      .id = "ex-lat-pulldown",
+      .canonical_name = "Cable Lat Pulldown",
+      .movement_pattern = core::MovementPattern::kVerticalPull,
+      .equipment_category = core::EquipmentCategory::kCable,
+      .primary_muscle_group_id = "lats",
+      .secondary_muscles = {},
+      .is_benchmark_eligible = false,
+      .biomechanical_profile = "vertical_pull_sagittal",
+      .created_at_epoch_ms = 1700000000200LL,
+  };
+}
+
+[[nodiscard]] std::uint64_t total_sqlite_footprint_bytes(const std::filesystem::path& db_path) {
+  std::uint64_t total = 0;
+  std::error_code ec;
+  for (const auto& suffix : {"", "-wal", "-shm"}) {
+    const std::filesystem::path candidate(db_path.string() + suffix);
+    if (std::filesystem::exists(candidate, ec) && !ec) {
+      const auto sz = std::filesystem::file_size(candidate, ec);
+      if (!ec) {
+        total += sz;
+      }
+    }
+  }
+  return total;
+}
+
+[[nodiscard]] std::string verify_first_boot_migrations(
+    const std::filesystem::path& db_path, const std::filesystem::path& migrations_dir) {
+  auto bus = std::make_shared<ws::Bus>();
+  auto obs_ep = bus->create_endpoint(ws::EndpointConfig{.name = "observer"});
+  if (!obs_ep.has_value()) {
+    return "create_endpoint failed";
+  }
+
+  std::vector<MigrationApplied> migrations;
+  std::vector<PersistenceStarted> started_events;
+  auto mig_sub = bus->subscribe<MigrationApplied>(
+      *obs_ep, [&](const MigrationApplied& ev) { migrations.push_back(ev); });
+  auto start_sub = bus->subscribe<PersistenceStarted>(
+      *obs_ep, [&](const PersistenceStarted& ev) { started_events.push_back(ev); });
+  if (!mig_sub.has_value() || !start_sub.has_value()) {
+    return "subscribe failed";
+  }
+
+  PersistenceSystem sys(bus, PersistenceOptions{
+                                 .db_path = db_path,
+                                 .migrations_dir = migrations_dir,
+                                 .create_parent_dirs = true,
+                             });
+  if (sys.name() != "persistence" || sys.health().status != HealthStatus::Stopped) {
+    return "initial state mismatch";
+  }
+  if (!sys.start().has_value() || sys.health().status != HealthStatus::Healthy) {
+    return "start failed";
+  }
+  if (!(*obs_ep)->drain().has_value()) {
+    return "drain failed";
+  }
+  if (migrations.size() != 1 || migrations[0].version != "0001_initial") {
+    return "MigrationApplied event mismatch";
+  }
+  if (started_events.size() != 1 || started_events[0].latest_migration != "0001_initial" ||
+      started_events[0].applied_migrations_count != 1) {
+    return "PersistenceStarted event mismatch";
+  }
+
+  const auto seed_res = bus->send_request<SeedMuscleGroupsReply>(
+      SeedMuscleGroupsRequest{.muscle_groups = sample_muscle_groups()}, ws::CommandOptions{},
+      kRequestTimeout);
+  if (!seed_res.has_value() || !seed_res->ok || seed_res->inserted_count != 4 ||
+      seed_res->total_count != 4) {
+    return "seed muscle groups failed";
+  }
+  if (!sys.stop().has_value() || sys.health().status != HealthStatus::Stopped) {
+    return "stop failed";
+  }
+  return {};
+}
+
+[[nodiscard]] std::string verify_wal_and_fk_pragmas(const std::filesystem::path& db_path,
+                                                    const std::filesystem::path& migrations_dir) {
+  SqliteStore direct_store;
+  if (!direct_store
+           .open(PersistenceOptions{
+               .db_path = db_path,
+               .migrations_dir = migrations_dir,
+               .create_parent_dirs = false,
+           })
+           .has_value()) {
+    return "direct store open failed";
+  }
+  const auto journal_mode = direct_store.pragma_string("journal_mode");
+  const auto fk_enabled = direct_store.pragma_int("foreign_keys");
+  if (!journal_mode.has_value() || *journal_mode != "wal") {
+    return "journal_mode is not wal";
+  }
+  if (!fk_enabled.has_value() || *fk_enabled != 1) {
+    return "foreign_keys is not enabled";
+  }
+  if (!direct_store.close().has_value()) {
+    return "direct store close failed";
+  }
+  return {};
+}
+
+[[nodiscard]] std::string verify_second_boot_idempotent(
+    const std::filesystem::path& db_path, const std::filesystem::path& migrations_dir) {
+  auto bus = std::make_shared<ws::Bus>();
+  auto obs_ep = bus->create_endpoint(ws::EndpointConfig{.name = "observer2"});
+  if (!obs_ep.has_value()) {
+    return "create_endpoint failed";
+  }
+
+  std::vector<MigrationApplied> migrations;
+  std::vector<PersistenceStarted> started_events;
+  auto mig_sub = bus->subscribe<MigrationApplied>(
+      *obs_ep, [&](const MigrationApplied& ev) { migrations.push_back(ev); });
+  auto start_sub = bus->subscribe<PersistenceStarted>(
+      *obs_ep, [&](const PersistenceStarted& ev) { started_events.push_back(ev); });
+  if (!mig_sub.has_value() || !start_sub.has_value()) {
+    return "subscribe failed";
+  }
+
+  PersistenceSystem sys(bus, PersistenceOptions{
+                                 .db_path = db_path,
+                                 .migrations_dir = migrations_dir,
+                                 .create_parent_dirs = true,
+                             });
+  if (!sys.start().has_value() || !(*obs_ep)->drain().has_value()) {
+    return "second boot start/drain failed";
+  }
+  if (!migrations.empty()) {
+    return "expected zero newly applied migrations on restart";
+  }
+  if (started_events.size() != 1 || started_events[0].latest_migration != "0001_initial" ||
+      started_events[0].applied_migrations_count != 1) {
+    return "second boot PersistenceStarted mismatch";
+  }
+
+  const auto mg_list = bus->send_request<ListMuscleGroupsReply>(
+      ListMuscleGroupsRequest{}, ws::CommandOptions{}, kRequestTimeout);
+  if (!mg_list.has_value() || !mg_list->ok || mg_list->muscle_groups.size() != 4) {
+    return "persisted muscle groups missing on restart";
+  }
+
+  const auto reseed = bus->send_request<SeedMuscleGroupsReply>(
+      SeedMuscleGroupsRequest{.muscle_groups = sample_muscle_groups()}, ws::CommandOptions{},
+      kRequestTimeout);
+  if (!reseed.has_value() || !reseed->ok || reseed->inserted_count != 0 ||
+      reseed->total_count != 4) {
+    return "muscle group reseed not idempotent";
+  }
+  if (!sys.stop().has_value()) {
+    return "second boot stop failed";
+  }
+  return {};
+}
+
+[[nodiscard]] core::WorkoutSession build_synthetic_session(int session_idx,
+                                                           core::TimestampMs base_epoch_ms,
+                                                           int total_sessions,
+                                                           int exercises_per_session,
+                                                           int sets_per_exercise) {
+  constexpr core::TimestampMs kDayMs = 86400000LL;
+  const core::TimestampMs start_ms =
+      base_epoch_ms +
+      ((static_cast<core::TimestampMs>(session_idx) * 365 * kDayMs) / total_sessions);
+
+  core::WorkoutSession sess{
+      .id = "sess-" + std::to_string(session_idx),
+      .user_id = "user_budget",
+      .mesocycle_id = "meso-" + std::to_string(session_idx / 30),
+      .split_day_id = "day-" + std::to_string(session_idx % 4),
+      .phase_tag = core::MesocyclePhase::kIntense,
+      .started_at_epoch_ms = start_ms,
+      .completed_at_epoch_ms = start_ms + 3600000LL,
+      .device_id = "phone-1",
+      .sync_status = core::SessionSyncStatus::kSynced,
+      .readiness_tag = core::ReadinessTag::kNormal,
+      .context_tags = {"gym_a"},
+      .exercises = {},
+      .notes =
+          {
+              core::SessionLogNote{
+                  .id = "sn-" + std::to_string(session_idx),
+                  .user_id = "user_budget",
+                  .session_id = "sess-" + std::to_string(session_idx),
+                  .performed_exercise_id = std::nullopt,
+                  .content = "Solid progression session #" + std::to_string(session_idx),
+                  .created_at_epoch_ms = start_ms + 1800000LL,
+              },
+          },
+  };
+  sess.exercises.reserve(static_cast<std::size_t>(exercises_per_session));
+
+  for (int e = 0; e < exercises_per_session; ++e) {
+    const std::string pe_id = "pe-" + std::to_string(session_idx) + "-" + std::to_string(e);
+    core::PerformedExercise pe{
+        .id = pe_id,
+        .session_id = sess.id,
+        .program_slot_id = "slot-" + std::to_string(e),
+        .planned_exercise_ref_id = "ex-" + std::to_string(e),
+        .actual_exercise_ref_id = "ex-" + std::to_string(e),
+        .swap_reason = std::nullopt,
+        .superset_group_id = std::nullopt,
+        .execution_order = e,
+        .structural_type = core::ExerciseStructuralType::kStandard,
+        .equipment_profile_snapshot = std::nullopt,
+        .rep_target_established = std::nullopt,
+        .total_rep_pool_target = std::nullopt,
+        .timer_enabled = (e % 2 == 0),
+        .joint_flag = core::JointFlag::kOk,
+        .stimulus_rating = core::StimulusRating::kHigh,
+        .sets = {},
+    };
+    pe.sets.reserve(static_cast<std::size_t>(sets_per_exercise));
+
+    for (int k = 0; k < sets_per_exercise; ++k) {
+      const double target_weight = 80.0 + (static_cast<double>(e) * 10.0);
+      core::PerformedSet ps{
+          .id = "set-" + std::to_string(session_idx) + "-" + std::to_string(e) + "-" +
+                std::to_string(k),
+          .performed_exercise_id = pe_id,
+          .set_index = k,
+          .set_kind = k == 0 ? core::SetKind::kWarmup : core::SetKind::kWorking,
+          .rest_before_sec = pe.timer_enabled ? std::optional<std::int32_t>(120) : std::nullopt,
+          .set_duration_sec = pe.timer_enabled ? std::optional<std::int32_t>(28) : std::nullopt,
+          .avg_rep_time_sec = pe.timer_enabled ? std::optional<double>(2.8) : std::nullopt,
+          .prescribed_target_snapshot =
+              core::PrescribedSetTarget{
+                  .target_weight_kg = target_weight,
+                  .target_reps = 10,
+                  .target_rir = 1.5,
+                  .policy_version = "det-v1",
+              },
+          .clusters =
+              {
+                  core::SetClusterEntry{
+                      .cluster_index = 0,
+                      .cluster_type = core::SetClusterType::kPrimary,
+                      .weight_kg = target_weight,
+                      .weight_unit = core::WeightUnit::kKg,
+                      .reps_completed = 10,
+                      .rir = 1.0,
+                      .failure_rep_marker = std::nullopt,
+                      .predicted_failure_rep = std::nullopt,
+                      .followup_target = std::nullopt,
+                      .intra_cluster_rest_sec = std::nullopt,
+                  },
+              },
+      };
+      if (k == sets_per_exercise - 1) {
+        ps.clusters.push_back(core::SetClusterEntry{
+            .cluster_index = 1,
+            .cluster_type = core::SetClusterType::kDropset,
+            .weight_kg = 60.0 + (static_cast<double>(e) * 7.5),
+            .weight_unit = core::WeightUnit::kKg,
+            .reps_completed = 8,
+            .rir = 0.0,
+            .failure_rep_marker = std::nullopt,
+            .predicted_failure_rep = std::nullopt,
+            .followup_target = std::nullopt,
+            .intra_cluster_rest_sec = 12,
+        });
+      }
+      pe.sets.push_back(std::move(ps));
+    }
+    sess.exercises.push_back(std::move(pe));
+  }
+  return sess;
+}
+
+[[nodiscard]] std::string run_one_year_budget_scenario() {
+  const TempDir dir;
+  const auto db_path = dir.path() / "one_year_budget.db";
+  auto bus = std::make_shared<ws::Bus>();
+  auto obs_ep = bus->create_endpoint(ws::EndpointConfig{.name = "budget_obs"});
+  if (!obs_ep.has_value()) {
+    return "create_endpoint failed";
+  }
+
+  std::vector<WalCheckpointed> ckpt_events;
+  auto ckpt_sub = bus->subscribe<WalCheckpointed>(
+      *obs_ep, [&](const WalCheckpointed& ev) { ckpt_events.push_back(ev); });
+  if (!ckpt_sub.has_value()) {
+    return "subscribe WalCheckpointed failed";
+  }
+
+  PersistenceSystem sys(bus, PersistenceOptions{
+                                 .db_path = db_path,
+                                 .migrations_dir = resolve_migrations_dir(),
+                             });
+  if (!sys.start().has_value()) {
+    return "start failed";
+  }
+
+  constexpr int kSessionsCount = 200;
+  constexpr int kExercisesPerSession = 5;
+  constexpr int kSetsPerExercise = 4;  // 200 * 5 * 4 = 4,000 PerformedSets.
+  constexpr core::TimestampMs kBaseEpochMs = 1700000000000LL;
+  constexpr core::TimestampMs kDayMs = 86400000LL;
+
+  for (int s = 0; s < kSessionsCount; ++s) {
+    auto sess = build_synthetic_session(s, kBaseEpochMs, kSessionsCount, kExercisesPerSession,
+                                        kSetsPerExercise);
+    const auto save_res = bus->send_request<WorkoutSessionReply>(
+        SaveWorkoutSessionRequest{.session = std::move(sess)}, ws::CommandOptions{},
+        kRequestTimeout);
+    if (!save_res.has_value() || !save_res->ok) {
+      return "save synthetic session failed";
+    }
+  }
+
+  const auto ckpt_res = bus->send_request<CheckpointWalReply>(
+      CheckpointWalRequest{.truncate = true}, ws::CommandOptions{}, kRequestTimeout);
+  if (!ckpt_res.has_value() || !ckpt_res->ok || !(*obs_ep)->drain().has_value()) {
+    return "checkpoint WAL failed";
+  }
+  if (ckpt_events.size() != 1 || !ckpt_events[0].truncated) {
+    return "WalCheckpointed event mismatch";
+  }
+
+  const std::uint64_t footprint_bytes = total_sqlite_footprint_bytes(db_path);
+  const double footprint_mb = static_cast<double>(footprint_bytes) / (1024.0 * 1024.0);
+
+  const core::TimestampMs ninety_day_start = kBaseEpochMs + (275 * kDayMs);
+  const core::TimestampMs year_end = kBaseEpochMs + (366 * kDayMs);
+
+  const auto t90_begin = std::chrono::steady_clock::now();
+  const auto q90 = bus->send_request<QuerySessionsWindowReply>(
+      QuerySessionsWindowRequest{
+          .user_id = "user_budget",
+          .since_epoch_ms = ninety_day_start,
+          .until_epoch_ms = year_end,
+      },
+      ws::CommandOptions{}, kRequestTimeout);
+  const auto t90_end = std::chrono::steady_clock::now();
+  const double q90_ms = std::chrono::duration<double, std::milli>(t90_end - t90_begin).count();
+  if (!q90.has_value() || !q90->ok || q90->sessions.empty()) {
+    return "90d window query failed";
+  }
+
+  const auto t365_begin = std::chrono::steady_clock::now();
+  const auto q365 = bus->send_request<QuerySessionsWindowReply>(
+      QuerySessionsWindowRequest{
+          .user_id = "user_budget",
+          .since_epoch_ms = kBaseEpochMs,
+          .until_epoch_ms = year_end,
+      },
+      ws::CommandOptions{}, kRequestTimeout);
+  const auto t365_end = std::chrono::steady_clock::now();
+  const double q365_ms = std::chrono::duration<double, std::milli>(t365_end - t365_begin).count();
+  if (!q365.has_value() || !q365->ok || q365->sessions.size() != kSessionsCount) {
+    return "365d window query count mismatch";
+  }
+
+  std::size_t total_sets = 0;
+  for (const auto& s : q365->sessions) {
+    for (const auto& e : s.exercises) {
+      total_sets += e.sets.size();
+    }
+  }
+  const auto expected_sets = static_cast<std::size_t>(kSessionsCount) *
+                             static_cast<std::size_t>(kExercisesPerSession) *
+                             static_cast<std::size_t>(kSetsPerExercise);
+  if (total_sets != expected_sets) {
+    return "total set count mismatch";
+  }
+
+  std::cout << "[budget] 1yr_db_mb=" << footprint_mb << " (" << footprint_bytes
+            << " bytes), query_90d_ms=" << q90_ms << ", query_365d_ms=" << q365_ms << '\n';
+
+  if (footprint_mb > 30.0) {
+    return "1yr DB footprint exceeded 30 MB: " + std::to_string(footprint_mb);
+  }
+  if (q90_ms >= 150.0 || q365_ms >= 150.0) {
+    return "analytics window query exceeded 150 ms: 90d=" + std::to_string(q90_ms) +
+           " 365d=" + std::to_string(q365_ms);
+  }
+  if (!sys.stop().has_value()) {
+    return "stop failed";
+  }
+  return {};
+}
+
+void run_concurrent_worker(ws::Bus& bus, int thread_idx, int ops_per_thread,
+                           std::atomic<int>& failures) {
+  const std::string user = "user_t_" + std::to_string(thread_idx);
+  for (int i = 0; i < ops_per_thread; ++i) {
+    auto note_res = bus.send_request<PinnedNoteReply>(
+        UpsertPinnedNoteRequest{
+            .note =
+                core::PinnedNote{
+                    .id = "note-" + std::to_string(i),
+                    .user_id = user,
+                    .exercise_ref_id = "ex-bench-barbell",
+                    .program_id = std::nullopt,
+                    .content = "Thread cue " + std::to_string(thread_idx) + "-" + std::to_string(i),
+                    .status = core::PinnedNoteStatus::kActive,
+                    .updated_at_epoch_ms = 1000 + i,
+                    .version = 1,
+                },
+        },
+        ws::CommandOptions{}, kRequestTimeout);
+    if (!note_res.has_value() || !note_res->ok) {
+      ++failures;
+    }
+
+    auto list_res = bus.send_request<ListPinnedNotesReply>(ListPinnedNotesRequest{.user_id = user},
+                                                           ws::CommandOptions{}, kRequestTimeout);
+    if (!list_res.has_value() || !list_res->ok) {
+      ++failures;
+    }
+
+    if (i % 4 == 0) {
+      auto ckpt_res = bus.send_request<CheckpointWalReply>(CheckpointWalRequest{.truncate = false},
+                                                           ws::CommandOptions{}, kRequestTimeout);
+      if (!ckpt_res.has_value() || !ckpt_res->ok) {
+        ++failures;
+      }
+    }
+  }
+
+  auto exp_res = bus.send_request<ExportUserDataReply>(ExportUserDataRequest{.user_id = user},
+                                                       ws::CommandOptions{}, kRequestTimeout);
+  if (!exp_res.has_value() || !exp_res->ok) {
+    ++failures;
+  }
+}
+
+}  // namespace
+
+TEST_CASE("PersistenceSystem migrations are idempotent and enforce SQLite WAL + foreign keys",
+          "[persistence][migrations]") {
+  const TempDir dir;
+  const auto db_path = dir.path() / "nested" / "lift_lab.db";
+  const auto migrations_dir = resolve_migrations_dir();
+
+  REQUIRE(verify_first_boot_migrations(db_path, migrations_dir).empty());
+  REQUIRE(verify_wal_and_fk_pragmas(db_path, migrations_dir).empty());
+  REQUIRE(verify_second_boot_idempotent(db_path, migrations_dir).empty());
+}
+
+TEST_CASE("MasterExercise append-only immutability is enforced at API and SQLite trigger levels",
+          "[persistence][immutability]") {
+  const TempDir dir;
+  const auto db_path = dir.path() / "immutability.db";
+  auto bus = std::make_shared<ws::Bus>();
+  PersistenceSystem sys(bus, PersistenceOptions{
+                                 .db_path = db_path,
+                                 .migrations_dir = resolve_migrations_dir(),
+                             });
+  REQUIRE(sys.start().has_value());
+
+  REQUIRE(must_request<SeedMuscleGroupsReply>(
+              *bus, SeedMuscleGroupsRequest{.muscle_groups = sample_muscle_groups()})
+              .ok);
+
+  const auto bench = make_bench_exercise();
+  const auto squat = make_squat_exercise();
+
+  const auto seed1 = must_request<SeedMasterExercisesReply>(
+      *bus, SeedMasterExercisesRequest{.exercises = {bench, squat}});
+  REQUIRE(seed1.ok);
+  REQUIRE(seed1.inserted_count == 2);
+  REQUIRE(seed1.skipped_count == 0);
+  REQUIRE(seed1.total_count == 2);
+
+  const auto seed2 = must_request<SeedMasterExercisesReply>(
+      *bus, SeedMasterExercisesRequest{.exercises = {bench, squat}});
+  REQUIRE(seed2.ok);
+  REQUIRE(seed2.inserted_count == 0);
+  REQUIRE(seed2.skipped_count == 2);
+  REQUIRE(seed2.total_count == 2);
+
+  auto mutated_bench = bench;
+  mutated_bench.canonical_name = "Mutated Bench Press";
+  const auto pulldown = make_pulldown_exercise();
+  const auto bad_seed = must_request<SeedMasterExercisesReply>(
+      *bus, SeedMasterExercisesRequest{.exercises = {pulldown, mutated_bench}});
+  REQUIRE_FALSE(bad_seed.ok);
+  REQUIRE(bad_seed.error_code == PersistenceErrorCode::kImmutableViolation);
+
+  const auto missing_pulldown =
+      must_request<MasterExerciseReply>(*bus, GetMasterExerciseRequest{.exercise_id = pulldown.id});
+  REQUIRE_FALSE(missing_pulldown.ok);
+  REQUIRE(missing_pulldown.error_code == PersistenceErrorCode::kNotFound);
+
+  const auto appended =
+      must_request<MasterExerciseReply>(*bus, AppendMasterExerciseRequest{.exercise = pulldown});
+  REQUIRE(appended.ok);
+  REQUIRE(appended.exercise == pulldown);
+
+  const auto dup_append =
+      must_request<MasterExerciseReply>(*bus, AppendMasterExerciseRequest{.exercise = pulldown});
+  REQUIRE_FALSE(dup_append.ok);
+  REQUIRE(dup_append.error_code == PersistenceErrorCode::kAlreadyExists);
+
+  auto conflicting_pulldown = pulldown;
+  conflicting_pulldown.is_benchmark_eligible = true;
+  const auto conflict_append = must_request<MasterExerciseReply>(
+      *bus, AppendMasterExerciseRequest{.exercise = conflicting_pulldown});
+  REQUIRE_FALSE(conflict_append.ok);
+  REQUIRE(conflict_append.error_code == PersistenceErrorCode::kImmutableViolation);
+
+  REQUIRE(sys.stop().has_value());
+
+  sqlite3* raw_db = nullptr;
+  REQUIRE(sqlite3_open_v2(db_path.c_str(), &raw_db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+  REQUIRE(raw_db != nullptr);
+
+  char* upd_err = nullptr;
+  const int upd_rc = sqlite3_exec(
+      raw_db,
+      "UPDATE master_exercises SET canonical_name = 'Tampered' WHERE id = 'ex-bench-barbell';",
+      nullptr, nullptr, &upd_err);
+  REQUIRE(upd_rc == SQLITE_CONSTRAINT);
+  REQUIRE(sqlite3_extended_errcode(raw_db) == SQLITE_CONSTRAINT_TRIGGER);
+  REQUIRE(upd_err != nullptr);
+  REQUIRE(std::string(upd_err).find("append-only") != std::string::npos);
+  sqlite3_free(upd_err);
+
+  char* del_err = nullptr;
+  const int del_rc =
+      sqlite3_exec(raw_db, "DELETE FROM master_exercises WHERE id = 'ex-bench-barbell';", nullptr,
+                   nullptr, &del_err);
+  REQUIRE(del_rc == SQLITE_CONSTRAINT);
+  REQUIRE(sqlite3_extended_errcode(raw_db) == SQLITE_CONSTRAINT_TRIGGER);
+  REQUIRE(del_err != nullptr);
+  REQUIRE(std::string(del_err).find("append-only") != std::string::npos);
+  sqlite3_free(del_err);
+
+  REQUIRE(sqlite3_close_v2(raw_db) == SQLITE_OK);
+}
+
+TEST_CASE("PersistenceSystem lossless round-trip across catalog, programs, and workout sessions",
+          "[persistence][roundtrip]") {
+  const TempDir dir;
+  auto bus = std::make_shared<ws::Bus>();
+  PersistenceSystem sys(bus, PersistenceOptions{
+                                 .db_path = dir.path() / "roundtrip.db",
+                                 .migrations_dir = resolve_migrations_dir(),
+                             });
+  REQUIRE(sys.start().has_value());
+
+  REQUIRE(must_request<SeedMuscleGroupsReply>(
+              *bus, SeedMuscleGroupsRequest{.muscle_groups = sample_muscle_groups()})
+              .ok);
+  REQUIRE(must_request<SeedMasterExercisesReply>(
+              *bus,
+              SeedMasterExercisesRequest{.exercises = {make_bench_exercise(), make_squat_exercise(),
+                                                       make_pulldown_exercise()}})
+              .ok);
+
+  const auto chest_ex = must_request<ListMasterExercisesReply>(
+      *bus, ListMasterExercisesRequest{.muscle_group_id = "chest"});
+  REQUIRE(chest_ex.ok);
+  REQUIRE(chest_ex.exercises.size() == 1);
+  REQUIRE(chest_ex.exercises[0] == make_bench_exercise());
+
+  const auto search_ex = must_request<ListMasterExercisesReply>(
+      *bus, ListMasterExercisesRequest{.search_query = "squat"});
+  REQUIRE(search_ex.ok);
+  REQUIRE(search_ex.exercises.size() == 1);
+  REQUIRE(search_ex.exercises[0].id == "ex-squat-barbell");
+
+  const core::UserExerciseOverlay custom_overlay{
+      .exercise_ref_id = "custom-incline-db",
+      .user_id = "user_1",
+      .master_exercise_id = std::nullopt,
+      .is_custom = true,
+      .custom_name = "Incline DB Press 30deg",
+      .custom_primary_muscle_id = "chest",
+      .custom_secondary_muscles = {core::SecondaryMuscleWeight{.muscle_group_id = "triceps",
+                                                               .volume_weight = 0.5}},
+      .is_benchmark_eligible_override = false,
+      .is_archived = false,
+      .updated_at_epoch_ms = 1700001000000LL,
+      .version = 3,
+  };
+  const core::UserExerciseOverlay archived_overlay{
+      .exercise_ref_id = "ex-bench-barbell",
+      .user_id = "user_1",
+      .master_exercise_id = "ex-bench-barbell",
+      .is_custom = false,
+      .custom_name = "Competition Bench",
+      .custom_primary_muscle_id = std::nullopt,
+      .custom_secondary_muscles = {},
+      .is_benchmark_eligible_override = std::nullopt,
+      .is_archived = true,
+      .updated_at_epoch_ms = 1700001000500LL,
+      .version = 2,
+  };
+  REQUIRE(must_request<UserExerciseOverlayReply>(
+              *bus, UpsertUserExerciseOverlayRequest{.overlay = custom_overlay})
+              .ok);
+  REQUIRE(must_request<UserExerciseOverlayReply>(
+              *bus, UpsertUserExerciseOverlayRequest{.overlay = archived_overlay})
+              .ok);
+
+  const auto active_overlays = must_request<ListUserExerciseOverlaysReply>(
+      *bus, ListUserExerciseOverlaysRequest{.user_id = "user_1", .include_archived = false});
+  REQUIRE(active_overlays.ok);
+  REQUIRE(active_overlays.overlays.size() == 1);
+  REQUIRE(active_overlays.overlays[0] == custom_overlay);
+
+  const auto all_overlays = must_request<ListUserExerciseOverlaysReply>(
+      *bus, ListUserExerciseOverlaysRequest{.user_id = "user_1", .include_archived = true});
+  REQUIRE(all_overlays.ok);
+  REQUIRE(all_overlays.overlays.size() == 2);
+
+  const core::EquipmentSetupProfile prof1{
+      .id = "eq-1",
+      .user_id = "user_1",
+      .exercise_ref_id = "ex-bench-barbell",
+      .profile_name = "Main Gym Rack A",
+      .is_default = true,
+      .attributes =
+          core::EquipmentSetupAttributes{
+              .bench_angle_deg = 0.0,
+              .j_hook_height = "hole_11",
+              .safety_pin_slot = "hole_7",
+              .cable_pulley_height = std::nullopt,
+              .seat_slot = std::nullopt,
+              .attachment = std::nullopt,
+              .grip_width = "ring_finger_on_knurl",
+              .custom_kv = {{"bar_type", "power_bar"}, {"collar", "calibrated"}},
+          },
+      .load_increment_kg = 2.5,
+      .updated_at_epoch_ms = 1700002000000LL,
+      .version = 1,
+  };
+  const core::EquipmentSetupProfile prof2{
+      .id = "eq-2",
+      .user_id = "user_1",
+      .exercise_ref_id = "ex-bench-barbell",
+      .profile_name = "Home Rack",
+      .is_default = true,
+      .attributes =
+          core::EquipmentSetupAttributes{
+              .bench_angle_deg = std::nullopt,
+              .j_hook_height = "slot_9",
+              .safety_pin_slot = std::nullopt,
+              .cable_pulley_height = std::nullopt,
+              .seat_slot = std::nullopt,
+              .attachment = std::nullopt,
+              .grip_width = std::nullopt,
+              .custom_kv = {},
+          },
+      .load_increment_kg = 1.25,
+      .updated_at_epoch_ms = 1700002000500LL,
+      .version = 1,
+  };
+  REQUIRE(must_request<EquipmentSetupProfileReply>(
+              *bus, SaveEquipmentSetupProfileRequest{.profile = prof1})
+              .ok);
+  REQUIRE(must_request<EquipmentSetupProfileReply>(
+              *bus, SaveEquipmentSetupProfileRequest{.profile = prof2})
+              .ok);
+
+  const auto prof_list = must_request<ListEquipmentSetupProfilesReply>(
+      *bus, ListEquipmentSetupProfilesRequest{.user_id = "user_1",
+                                              .exercise_ref_id = "ex-bench-barbell"});
+  REQUIRE(prof_list.ok);
+  REQUIRE(prof_list.profiles.size() == 2);
+  REQUIRE(prof_list.profiles[0] == prof2);
+  auto expected_prof1 = prof1;
+  expected_prof1.is_default = false;
+  REQUIRE(prof_list.profiles[1] == expected_prof1);
+
+  const core::PinnedNote note{
+      .id = "note-1",
+      .user_id = "user_1",
+      .exercise_ref_id = "ex-bench-barbell",
+      .program_id = "prog-1",
+      .content = "Keep scapulae retracted on eccentric.",
+      .status = core::PinnedNoteStatus::kActive,
+      .updated_at_epoch_ms = 1700003000000LL,
+      .version = 1,
+  };
+  REQUIRE(must_request<PinnedNoteReply>(*bus, UpsertPinnedNoteRequest{.note = note}).ok);
+
+  const auto active_notes = must_request<ListPinnedNotesReply>(
+      *bus,
+      ListPinnedNotesRequest{
+          .user_id = "user_1", .exercise_ref_id = "ex-bench-barbell", .include_dismissed = false});
+  REQUIRE(active_notes.ok);
+  REQUIRE(active_notes.notes.size() == 1);
+  REQUIRE(active_notes.notes[0] == note);
+
+  const auto dismissed =
+      must_request<PinnedNoteReply>(*bus, DismissPinnedNoteRequest{
+                                              .user_id = "user_1",
+                                              .note_id = "note-1",
+                                              .updated_at_epoch_ms = 1700003100000LL,
+                                          });
+  REQUIRE(dismissed.ok);
+  const auto& dismissed_note = require_present(dismissed.note);
+  REQUIRE(dismissed_note.status == core::PinnedNoteStatus::kDismissed);
+  REQUIRE(dismissed_note.version == 2);
+
+  const auto active_after_dismiss = must_request<ListPinnedNotesReply>(
+      *bus, ListPinnedNotesRequest{.user_id = "user_1", .include_dismissed = false});
+  REQUIRE(active_after_dismiss.ok);
+  REQUIRE(active_after_dismiss.notes.empty());
+
+  const auto all_notes = must_request<ListPinnedNotesReply>(
+      *bus, ListPinnedNotesRequest{.user_id = "user_1", .include_dismissed = true});
+  REQUIRE(all_notes.ok);
+  REQUIRE(all_notes.notes.size() == 1);
+
+  const core::
+      Program
+          program{
+              .id = "prog-1",
+              .user_id = "user_1",
+              .name = "Upper/Lower Hypertrophy",
+              .goal = "Strength & Hypertrophy",
+              .status = core::ProgramStatus::kActive,
+              .history_window_x = 6,
+              .created_at_epoch_ms = 1700004000000LL,
+              .updated_at_epoch_ms = 1700004000000LL,
+              .split_days =
+                  {
+                      core::WorkoutSplitDay{
+                          .id = "day-1",
+                          .program_id = "prog-1",
+                          .day_index = 0,
+                          .name = "Upper A",
+                          .target_muscle_group_ids = {"chest", "triceps", "lats"},
+                          .slots =
+                              {
+                                  core::ProgramExerciseSlot{
+                                      .id = "slot-1",
+                                      .split_day_id = "day-1",
+                                      .order_index = 0,
+                                      .exercise_ref_id = "ex-bench-barbell",
+                                      .equipment_profile_id = "eq-2",
+                                      .structural_type = core::ExerciseStructuralType::kStandard,
+                                      .superset_group_id = std::nullopt,
+                                      .is_benchmark = true,
+                                      .planned_warmups =
+                                          {
+                                              core::PlannedWarmupSet{
+                                                  .sets = 2,
+                                                  .reps = 8,
+                                                  .weight_kg = 40.0,
+                                                  .weight_unit = core::WeightUnit::kKg},
+                                              core::PlannedWarmupSet{.sets = 1,
+                                                                     .reps = 5,
+                                                                     .weight_kg = std::nullopt,
+                                                                     .weight_unit =
+                                                                         core::WeightUnit::kKg},
+                                          },
+                                      .target_sets = 3,
+                                      .target_rep_spec = core::TargetRepSpec::from_rep_range(6, 10),
+                                      .starting_weight_kg = 100.0,
+                                      .weight_unit = core::WeightUnit::kKg,
+                                      .default_intensifier = core::IntensifierType::kNone,
+                                      .program_comments = "Pause 1s on chest",
+                                  },
+                                  core::ProgramExerciseSlot{
+                                      .id = "slot-2",
+                                      .split_day_id = "day-1",
+                                      .order_index = 1,
+                                      .exercise_ref_id = "ex-lat-pulldown",
+                                      .equipment_profile_id = std::nullopt,
+                                      .structural_type = core::ExerciseStructuralType::kMyorepMatch,
+                                      .superset_group_id = std::nullopt,
+                                      .is_benchmark = false,
+                                      .planned_warmups = {},
+                                      .target_sets = 3,
+                                      .target_rep_spec =
+                                          core::TargetRepSpec::from_total_rep_pool(45),
+                                      .starting_weight_kg = 0.0,
+                                      .weight_unit = core::WeightUnit::kKg,
+                                      .default_intensifier = core::IntensifierType::kMyorep,
+                                      .program_comments = "Match rep pool",
+                                  },
+                                  core::ProgramExerciseSlot{
+                                      .id = "slot-3",
+                                      .split_day_id = "day-1",
+                                      .order_index = 2,
+                                      .exercise_ref_id = "custom-incline-db",
+                                      .equipment_profile_id = std::nullopt,
+                                      .structural_type = core::ExerciseStructuralType::kStandard,
+                                      .superset_group_id = std::nullopt,
+                                      .is_benchmark = false,
+                                      .planned_warmups = {},
+                                      .target_sets = 2,
+                                      .target_rep_spec =
+                                          core::TargetRepSpec::from_rep_range(10, 14),
+                                      .starting_weight_kg = std::nullopt,
+                                      .weight_unit = core::WeightUnit::kLb,
+                                      .default_intensifier = core::IntensifierType::kDropset,
+                                      .program_comments = "",
+                                  },
+                              },
+                      },
+                  },
+              .active_mesocycle =
+                  core::Mesocycle{
+                      .id = "meso-1",
+                      .program_id = "prog-1",
+                      .user_id = "user_1",
+                      .cycle_number = 1,
+                      .current_phase = core::MesocyclePhase::kInitial,
+                      .phase_week_plan =
+                          core::PhaseWeekPlan{
+                              .initial_weeks = 1,
+                              .intense_weeks = 4,
+                              .deload_weeks = 1,
+                              .benchmark_weeks = 1,
+                          },
+                      .start_date_epoch_ms = 1700004000000LL,
+                      .end_date_epoch_ms = std::nullopt,
+                      .benchmark_discontinuous = true,
+                  },
+          };
+
+  const auto saved_prog = must_request<ProgramReply>(*bus, SaveProgramRequest{.program = program});
+  REQUIRE(saved_prog.ok);
+  const auto& saved_program_val = require_present(saved_prog.program);
+  REQUIRE(saved_program_val == program);
+  REQUIRE(saved_program_val.split_days[0].slots[0].starting_weight_kg == 100.0);
+  REQUIRE(require_present(saved_program_val.split_days[0].slots[1].starting_weight_kg) == 0.0);
+  REQUIRE_FALSE(saved_program_val.split_days[0].slots[2].starting_weight_kg.has_value());
+
+  const auto fetched_prog = must_request<ProgramReply>(
+      *bus, GetProgramRequest{.user_id = "user_1", .program_id = "prog-1"});
+  REQUIRE(fetched_prog.ok);
+  REQUIRE(fetched_prog.program == program);
+
+  const auto advanced =
+      must_request<MesocycleReply>(*bus, AdvanceMesocyclePhaseRequest{
+                                             .user_id = "user_1",
+                                             .program_id = "prog-1",
+                                             .mesocycle_id = "meso-1",
+                                             .next_phase = core::MesocyclePhase::kIntense,
+                                             .updated_at_epoch_ms = 1700500000000LL,
+                                         });
+  REQUIRE(advanced.ok);
+  REQUIRE(require_present(advanced.mesocycle).current_phase == core::MesocyclePhase::kIntense);
+
+  const core::WorkoutSession
+      session{
+          .id = "sess-1",
+          .user_id = "user_1",
+          .mesocycle_id = "meso-1",
+          .split_day_id = "day-1",
+          .phase_tag = core::MesocyclePhase::kIntense,
+          .started_at_epoch_ms = 1700600000000LL,
+          .completed_at_epoch_ms = 1700603600000LL,
+          .device_id = "phone-pixel",
+          .sync_status = core::SessionSyncStatus::kSynced,
+          .readiness_tag = core::ReadinessTag::kHigh,
+          .context_tags = {"well_rested", "morning"},
+          .exercises =
+              {
+                  core::PerformedExercise{
+                      .id = "pe-1",
+                      .session_id = "sess-1",
+                      .program_slot_id = "slot-1",
+                      .planned_exercise_ref_id = "ex-bench-barbell",
+                      .actual_exercise_ref_id = "ex-bench-barbell",
+                      .swap_reason = std::nullopt,
+                      .superset_group_id = std::nullopt,
+                      .execution_order = 0,
+                      .structural_type = core::ExerciseStructuralType::kStandard,
+                      .equipment_profile_snapshot = prof2,
+                      .rep_target_established = 8,
+                      .total_rep_pool_target = std::nullopt,
+                      .timer_enabled = true,
+                      .joint_flag = core::JointFlag::kOk,
+                      .stimulus_rating = core::StimulusRating::kHigh,
+                      .sets =
+                          {
+                              core::PerformedSet{
+                                  .id = "set-1",
+                                  .performed_exercise_id = "pe-1",
+                                  .set_index = 0,
+                                  .set_kind = core::SetKind::kWorking,
+                                  .rest_before_sec = 0,
+                                  .set_duration_sec = 24,
+                                  .avg_rep_time_sec = 3.0,
+                                  .prescribed_target_snapshot =
+                                      core::PrescribedSetTarget{
+                                          .target_weight_kg = 100.0,
+                                          .target_reps = 8,
+                                          .target_rir = 0.0,
+                                          .policy_version = "det-v1",
+                                      },
+                                  .clusters =
+                                      {
+                                          core::SetClusterEntry{
+                                              .cluster_index = 0,
+                                              .cluster_type = core::SetClusterType::kPrimary,
+                                              .weight_kg = 100.0,
+                                              .weight_unit = core::WeightUnit::kKg,
+                                              .reps_completed = 8,
+                                              .rir = 0.0,
+                                              .failure_rep_marker = 8,
+                                              .predicted_failure_rep = 9,
+                                              .followup_target =
+                                                  core::FollowupClusterTarget{
+                                                      .next_cluster_type =
+                                                          core::SetClusterType::kDropset,
+                                                      .target_weight_kg = 80.0,
+                                                      .target_reps = 6,
+                                                  },
+                                              .intra_cluster_rest_sec = 0,
+                                          },
+                                          core::SetClusterEntry{
+                                              .cluster_index = 1,
+                                              .cluster_type = core::SetClusterType::kDropset,
+                                              .weight_kg = 80.0,
+                                              .weight_unit = core::WeightUnit::kKg,
+                                              .reps_completed = 6,
+                                              .rir = 1.0,
+                                              .failure_rep_marker = std::nullopt,
+                                              .predicted_failure_rep = std::nullopt,
+                                              .followup_target = std::nullopt,
+                                              .intra_cluster_rest_sec = 15,
+                                          },
+                                      },
+                              },
+                              core::PerformedSet{
+                                  .id = "set-2",
+                                  .performed_exercise_id = "pe-1",
+                                  .set_index = 1,
+                                  .set_kind = core::SetKind::kWorking,
+                                  .rest_before_sec = std::nullopt,
+                                  .set_duration_sec = std::nullopt,
+                                  .avg_rep_time_sec = std::nullopt,
+                                  .prescribed_target_snapshot = std::nullopt,
+                                  .clusters =
+                                      {
+                                          core::SetClusterEntry{
+                                              .cluster_index = 0,
+                                              .cluster_type = core::SetClusterType::kPrimary,
+                                              .weight_kg = 100.0,
+                                              .weight_unit = core::WeightUnit::kKg,
+                                              .reps_completed = 7,
+                                              .rir = std::nullopt,
+                                              .failure_rep_marker = std::nullopt,
+                                              .predicted_failure_rep = std::nullopt,
+                                              .followup_target = std::nullopt,
+                                              .intra_cluster_rest_sec = std::nullopt,
+                                          },
+                                      },
+                              },
+                          },
+                  },
+              },
+          .notes =
+              {
+                  core::SessionLogNote{
+                      .id = "sn-1",
+                      .user_id = "user_1",
+                      .session_id = "sess-1",
+                      .performed_exercise_id = "pe-1",
+                      .content = "Bar speed felt snappy.",
+                      .created_at_epoch_ms = 1700601000000LL,
+                  },
+              },
+      };
+
+  REQUIRE(
+      must_request<WorkoutSessionReply>(*bus, SaveWorkoutSessionRequest{.session = session}).ok);
+  REQUIRE(
+      must_request<WorkoutSessionReply>(*bus, SaveWorkoutSessionRequest{.session = session}).ok);
+
+  const auto queried =
+      must_request<QuerySessionsWindowReply>(*bus, QuerySessionsWindowRequest{
+                                                       .user_id = "user_1",
+                                                       .since_epoch_ms = 1700590000000LL,
+                                                       .until_epoch_ms = 1700610000000LL,
+                                                   });
+  REQUIRE(queried.ok);
+  REQUIRE(queried.sessions.size() == 1);
+  REQUIRE(queried.sessions[0] == session);
+  const auto& s0 = queried.sessions[0].exercises[0].sets[0];
+  const auto& s1 = queried.sessions[0].exercises[0].sets[1];
+  REQUIRE(s0.rest_before_sec == 0);
+  REQUIRE(s0.avg_rep_time_sec == 3.0);
+  REQUIRE(s0.clusters[0].rir == 0.0);
+  REQUIRE_FALSE(s1.rest_before_sec.has_value());
+  REQUIRE_FALSE(s1.set_duration_sec.has_value());
+  REQUIRE_FALSE(s1.avg_rep_time_sec.has_value());
+  REQUIRE_FALSE(s1.prescribed_target_snapshot.has_value());
+  REQUIRE_FALSE(s1.clusters[0].rir.has_value());
+
+  REQUIRE(sys.stop().has_value());
+}
+
+TEST_CASE("PersistenceSystem enforces strict multi-user user_id tenant isolation",
+          "[persistence][tenant]") {
+  const TempDir dir;
+  auto bus = std::make_shared<ws::Bus>();
+  PersistenceSystem sys(bus, PersistenceOptions{
+                                 .db_path = dir.path() / "tenant.db",
+                                 .migrations_dir = resolve_migrations_dir(),
+                             });
+  REQUIRE(sys.start().has_value());
+
+  REQUIRE(must_request<SeedMuscleGroupsReply>(
+              *bus, SeedMuscleGroupsRequest{.muscle_groups = sample_muscle_groups()})
+              .ok);
+  REQUIRE(must_request<SeedMasterExercisesReply>(
+              *bus, SeedMasterExercisesRequest{.exercises = {make_bench_exercise()}})
+              .ok);
+
+  REQUIRE(
+      must_request<UserExerciseOverlayReply>(
+          *bus,
+          UpsertUserExerciseOverlayRequest{.overlay =
+                                               core::UserExerciseOverlay{
+                                                   .exercise_ref_id = "shared-ref",
+                                                   .user_id = "user_a",
+                                                   .master_exercise_id = "ex-bench-barbell",
+                                                   .is_custom = false,
+                                                   .custom_name = "User A Bench",
+                                                   .custom_primary_muscle_id = std::nullopt,
+                                                   .custom_secondary_muscles = {},
+                                                   .is_benchmark_eligible_override = std::nullopt,
+                                                   .is_archived = false,
+                                                   .updated_at_epoch_ms = 100,
+                                                   .version = 1,
+                                               }})
+          .ok);
+  REQUIRE(
+      must_request<UserExerciseOverlayReply>(
+          *bus,
+          UpsertUserExerciseOverlayRequest{.overlay =
+                                               core::UserExerciseOverlay{
+                                                   .exercise_ref_id = "shared-ref",
+                                                   .user_id = "user_b",
+                                                   .master_exercise_id = "ex-bench-barbell",
+                                                   .is_custom = false,
+                                                   .custom_name = "SECRET_USER_B_OVERLAY",
+                                                   .custom_primary_muscle_id = std::nullopt,
+                                                   .custom_secondary_muscles = {},
+                                                   .is_benchmark_eligible_override = std::nullopt,
+                                                   .is_archived = false,
+                                                   .updated_at_epoch_ms = 200,
+                                                   .version = 1,
+                                               }})
+          .ok);
+
+  REQUIRE(must_request<EquipmentSetupProfileReply>(
+              *bus, SaveEquipmentSetupProfileRequest{.profile =
+                                                         core::EquipmentSetupProfile{
+                                                             .id = "eq-a",
+                                                             .user_id = "user_a",
+                                                             .exercise_ref_id = "ex-bench-barbell",
+                                                             .profile_name = "A Default",
+                                                             .is_default = true,
+                                                             .attributes =
+                                                                 core::EquipmentSetupAttributes{},
+                                                             .load_increment_kg = 2.5,
+                                                             .updated_at_epoch_ms = 100,
+                                                             .version = 1,
+                                                         }})
+              .ok);
+  REQUIRE(
+      must_request<EquipmentSetupProfileReply>(
+          *bus,
+          SaveEquipmentSetupProfileRequest{.profile =
+                                               core::EquipmentSetupProfile{
+                                                   .id = "eq-b",
+                                                   .user_id = "user_b",
+                                                   .exercise_ref_id = "ex-bench-barbell",
+                                                   .profile_name = "SECRET_USER_B_PROFILE",
+                                                   .is_default = true,
+                                                   .attributes = core::EquipmentSetupAttributes{},
+                                                   .load_increment_kg = 5.0,
+                                                   .updated_at_epoch_ms = 200,
+                                                   .version = 1,
+                                               }})
+          .ok);
+
+  REQUIRE(must_request<PinnedNoteReply>(
+              *bus, UpsertPinnedNoteRequest{.note =
+                                                core::PinnedNote{
+                                                    .id = "note-a",
+                                                    .user_id = "user_a",
+                                                    .exercise_ref_id = "ex-bench-barbell",
+                                                    .program_id = std::nullopt,
+                                                    .content = "User A note",
+                                                    .status = core::PinnedNoteStatus::kActive,
+                                                    .updated_at_epoch_ms = 100,
+                                                    .version = 1,
+                                                }})
+              .ok);
+  REQUIRE(must_request<PinnedNoteReply>(
+              *bus, UpsertPinnedNoteRequest{.note =
+                                                core::PinnedNote{
+                                                    .id = "note-b-secret",
+                                                    .user_id = "user_b",
+                                                    .exercise_ref_id = "ex-bench-barbell",
+                                                    .program_id = std::nullopt,
+                                                    .content = "SECRET_USER_B_NOTE",
+                                                    .status = core::PinnedNoteStatus::kActive,
+                                                    .updated_at_epoch_ms = 200,
+                                                    .version = 1,
+                                                }})
+              .ok);
+
+  const core::Program prog_b{
+      .id = "prog-b-secret",
+      .user_id = "user_b",
+      .name = "SECRET_USER_B_PROGRAM",
+      .goal = "",
+      .status = core::ProgramStatus::kActive,
+      .history_window_x = 6,
+      .created_at_epoch_ms = 100,
+      .updated_at_epoch_ms = 100,
+      .split_days = {},
+      .active_mesocycle =
+          core::Mesocycle{
+              .id = "meso-b-secret",
+              .program_id = "prog-b-secret",
+              .user_id = "user_b",
+              .cycle_number = 1,
+              .current_phase = core::MesocyclePhase::kInitial,
+              .phase_week_plan = core::PhaseWeekPlan{},
+              .start_date_epoch_ms = 100,
+              .end_date_epoch_ms = std::nullopt,
+              .benchmark_discontinuous = false,
+          },
+  };
+  REQUIRE(must_request<ProgramReply>(*bus, SaveProgramRequest{.program = prog_b}).ok);
+
+  REQUIRE(
+      must_request<WorkoutSessionReply>(
+          *bus, SaveWorkoutSessionRequest{.session =
+                                              core::WorkoutSession{
+                                                  .id = "sess-b-secret",
+                                                  .user_id = "user_b",
+                                                  .mesocycle_id = "meso-b-secret",
+                                                  .split_day_id = "day-b",
+                                                  .phase_tag = core::MesocyclePhase::kInitial,
+                                                  .started_at_epoch_ms = 5000,
+                                                  .completed_at_epoch_ms = std::nullopt,
+                                                  .device_id = "SECRET_USER_B_DEVICE",
+                                                  .sync_status = core::SessionSyncStatus::kSynced,
+                                                  .readiness_tag = std::nullopt,
+                                                  .context_tags = {},
+                                                  .exercises = {},
+                                                  .notes = {},
+                                              }})
+          .ok);
+
+  const auto a_overlays = must_request<ListUserExerciseOverlaysReply>(
+      *bus, ListUserExerciseOverlaysRequest{.user_id = "user_a", .include_archived = true});
+  REQUIRE(a_overlays.ok);
+  REQUIRE(a_overlays.overlays.size() == 1);
+  REQUIRE(a_overlays.overlays[0].user_id == "user_a");
+
+  const auto a_profiles = must_request<ListEquipmentSetupProfilesReply>(
+      *bus, ListEquipmentSetupProfilesRequest{.user_id = "user_a"});
+  REQUIRE(a_profiles.ok);
+  REQUIRE(a_profiles.profiles.size() == 1);
+  REQUIRE(a_profiles.profiles[0].is_default == true);
+
+  const auto a_notes = must_request<ListPinnedNotesReply>(
+      *bus, ListPinnedNotesRequest{.user_id = "user_a", .include_dismissed = true});
+  REQUIRE(a_notes.ok);
+  REQUIRE(a_notes.notes.size() == 1);
+  REQUIRE(a_notes.notes[0].id == "note-a");
+
+  const auto a_get_b_prog = must_request<ProgramReply>(
+      *bus, GetProgramRequest{.user_id = "user_a", .program_id = "prog-b-secret"});
+  REQUIRE_FALSE(a_get_b_prog.ok);
+  REQUIRE(a_get_b_prog.error_code == PersistenceErrorCode::kNotFound);
+
+  const auto a_progs = must_request<ListProgramsReply>(
+      *bus, ListProgramsRequest{.user_id = "user_a", .include_archived = true});
+  REQUIRE(a_progs.ok);
+  REQUIRE(a_progs.programs.empty());
+
+  const auto a_sessions = must_request<QuerySessionsWindowReply>(
+      *bus,
+      QuerySessionsWindowRequest{.user_id = "user_a", .since_epoch_ms = 0, .until_epoch_ms = 9999});
+  REQUIRE(a_sessions.ok);
+  REQUIRE(a_sessions.sessions.empty());
+
+  const auto cross_dismiss = must_request<PinnedNoteReply>(
+      *bus, DismissPinnedNoteRequest{
+                .user_id = "user_a", .note_id = "note-b-secret", .updated_at_epoch_ms = 999});
+  REQUIRE_FALSE(cross_dismiss.ok);
+  REQUIRE(cross_dismiss.error_code == PersistenceErrorCode::kNotFound);
+
+  const auto cross_advance =
+      must_request<MesocycleReply>(*bus, AdvanceMesocyclePhaseRequest{
+                                             .user_id = "user_a",
+                                             .program_id = "prog-b-secret",
+                                             .mesocycle_id = "meso-b-secret",
+                                             .next_phase = core::MesocyclePhase::kDeload,
+                                             .updated_at_epoch_ms = 999,
+                                         });
+  REQUIRE_FALSE(cross_advance.ok);
+  REQUIRE(cross_advance.error_code == PersistenceErrorCode::kNotFound);
+
+  const auto b_notes = must_request<ListPinnedNotesReply>(
+      *bus, ListPinnedNotesRequest{.user_id = "user_b", .include_dismissed = false});
+  REQUIRE(b_notes.ok);
+  REQUIRE(b_notes.notes.size() == 1);
+  REQUIRE(b_notes.notes[0].status == core::PinnedNoteStatus::kActive);
+
+  const auto b_prog = must_request<ProgramReply>(
+      *bus, GetProgramRequest{.user_id = "user_b", .program_id = "prog-b-secret"});
+  REQUIRE(b_prog.ok);
+  const auto& b_prog_val = require_present(b_prog.program);
+  REQUIRE(require_present(b_prog_val.active_mesocycle).current_phase ==
+          core::MesocyclePhase::kInitial);
+
+  const auto export_a =
+      must_request<ExportUserDataReply>(*bus, ExportUserDataRequest{.user_id = "user_a"});
+  REQUIRE(export_a.ok);
+  REQUIRE(export_a.json_payload.find("SECRET_USER_B") == std::string::npos);
+  REQUIRE(export_a.json_payload.find("user_b") == std::string::npos);
+  const auto parsed = nlohmann::json::parse(export_a.json_payload);
+  REQUIRE(parsed.at("user_id") == "user_a");
+  REQUIRE(parsed.at("schema_version") == "0001_initial");
+  REQUIRE(parsed.at("global_catalog").at("master_exercises").size() == 1);
+  REQUIRE(parsed.at("user_data").at("exercise_overlays").size() == 1);
+  REQUIRE(parsed.at("user_data").at("programs").empty());
+  REQUIRE(parsed.at("user_data").at("workout_sessions").empty());
+
+  REQUIRE(sys.stop().has_value());
+}
+
+TEST_CASE("PersistenceSystem meets 1-year synthetic volume storage and analytics latency budgets",
+          "[persistence][budget]") {
+  REQUIRE(run_one_year_budget_scenario().empty());
+}
+
+TEST_CASE("PersistenceSystem handles concurrent bus requests and WAL checkpoints safely",
+          "[persistence][concurrency]") {
+  const TempDir dir;
+  auto bus = std::make_shared<ws::Bus>();
+  PersistenceSystem sys(bus, PersistenceOptions{
+                                 .db_path = dir.path() / "concurrent.db",
+                                 .migrations_dir = resolve_migrations_dir(),
+                             });
+  REQUIRE(sys.start().has_value());
+
+  REQUIRE(must_request<SeedMuscleGroupsReply>(
+              *bus, SeedMuscleGroupsRequest{.muscle_groups = sample_muscle_groups()})
+              .ok);
+  REQUIRE(must_request<SeedMasterExercisesReply>(
+              *bus, SeedMasterExercisesRequest{.exercises = {make_bench_exercise()}})
+              .ok);
+
+  constexpr int kThreads = 4;
+  constexpr int kOpsPerThread = 12;
+  std::atomic<int> failures{0};
+
+  std::vector<std::thread> workers;
+  workers.reserve(kThreads);
+  for (int t = 0; t < kThreads; ++t) {
+    workers.emplace_back(run_concurrent_worker, std::ref(*bus), t, kOpsPerThread,
+                         std::ref(failures));
+  }
+  for (auto& worker : workers) {
+    worker.join();
+  }
+
+  REQUIRE(failures.load() == 0);
+  REQUIRE(sys.stop().has_value());
+}

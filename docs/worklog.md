@@ -289,3 +289,15 @@
   - Non-blocking polish items noted for future maintenance: `if(COMMAND lift_lab_enable_warnings)` guard in `src/core/lift_core/CMakeLists.txt`, two header doc notes (`validators.hpp`, `balance.hpp`), and future benchmark-slot `default_intensifier` confirmation.
 - **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-09`).
 - **Stage `1.1` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `1.2` — `persistence` & `catalog_program` C++23 Systems** (`1.2.1` → `1.2.2` → `1.2.3`).
+
+---
+
+### Task `1.2.1` — `persistence` C++23 System (SQLite WAL, Migrations, Repositories, Tenant Isolation) (`2026-12-09`)
+- **Handoff:** `tmp/handoff/1.2.1.md`
+- **Deliverables:**
+  - Pinned `SQLite3` (`3.46.1`, `min_version: 3.45.0`) in `deps.json` (validated against `schemas/deps.schema.json`) and resolved `SQLite::SQLite3` in `cmake/Dependencies.cmake` (host-only, skipped under Emscripten).
+  - Authored `migrations/0001_initial.sql` (16 tables: `schema_migrations`, global `muscle_groups` & `master_exercises` with DB-level `BEFORE UPDATE`/`BEFORE DELETE` `RAISE(ABORT)` append-only triggers, plus 13 `user_id`-scoped tables with covering `(user_id, ...)` indexes including normalized `performed_set_clusters`).
+  - Implemented `lift_lab::persistence` (`src/systems/persistence/{persistence_types.hpp, sqlite_store.{hpp,cpp}, persistence_system.{hpp,cpp}}`, target `lift_lab::persistence_system`) enforcing SQLite WAL + foreign keys + busy timeout, thread-safe mutex serialization, 21 `ws::Bus` request/reply handlers, WAL checkpointing, strict `user_id`-scoped JSON export, and bus events (`MigrationApplied`, `PersistenceStarted`, `WalCheckpointed`).
+  - Authored standalone Catch2 suite `tests/cpp/persistence_system_test.cpp` covering migration idempotency, append-only triggers & API enforcement, lossless round-trips, multi-user `user_id` isolation, concurrent TSan safety, and the 1-year volume/latency budget.
+- **Self-Verify (Gates 1–2):** **PASS** — `debug` (`38/38`, `0.26s`), `clang-debug` (`38/38`, `0.26s`), `asan` (`38/38`, `1.12s`, 0 leaks/UB), `tsan` (`38/38`, `1.15s`, 0 races), `wasm` (0 warnings), and `lint_cpp.sh` (`clang-format` 29 files + `clang-tidy` 16 TUs) all clean.
+- **1-Year Budget Measurements (200 sessions / 4,000 sets / 5,000 clusters):** SQLite footprint **1.45 MB** (`<= 30 MB` CI / `< 15 MB` target); analytics window query **2.92 ms** (90d) / **11.46 ms** (365d) in `debug` (`9.67 ms` / `36.36 ms` in `asan`; `20.42 ms` / `82.04 ms` in `tsan` — all `< 150 ms`).

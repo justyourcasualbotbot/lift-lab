@@ -109,6 +109,34 @@ else()
   )
   lift_lab_enable_warnings(lift_lab_transport_system)
 
+  # Persistence system (standalone SQLite WAL repository & migrations; communicates via ws::Bus).
+  if(TARGET SQLite3::SQLite3)
+    set(LIFT_LAB_SQLITE3_TARGET SQLite3::SQLite3)
+  else()
+    set(LIFT_LAB_SQLITE3_TARGET SQLite::SQLite3)
+  endif()
+
+  add_library(lift_lab_persistence_system STATIC
+    src/systems/persistence/sqlite_store.cpp
+    src/systems/persistence/persistence_system.cpp
+  )
+  add_library(lift_lab::persistence_system ALIAS lift_lab_persistence_system)
+  target_compile_features(lift_lab_persistence_system PUBLIC cxx_std_23)
+  target_include_directories(lift_lab_persistence_system
+    PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(lift_lab_persistence_system
+    PUBLIC
+      ws::error
+      ws::bus
+      lift_lab::core
+    PRIVATE
+      ${LIFT_LAB_SQLITE3_TARGET}
+      nlohmann_json::nlohmann_json
+  )
+  lift_lab_enable_warnings(lift_lab_persistence_system)
+
   # Artifact 1 + 3: public user_api.h + hidden Pimpl src/app/app_api.cpp.
   # src/ and system targets are strictly PRIVATE so user code cannot include internal headers.
   add_library(lift_lab_user_api STATIC
@@ -256,6 +284,26 @@ else()
     catch_discover_tests(lift_lab_lift_core_domain_test
       DISCOVERY_MODE PRE_TEST
       PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
+    add_executable(lift_lab_persistence_system_test
+      tests/cpp/persistence_system_test.cpp
+    )
+    target_compile_features(lift_lab_persistence_system_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_persistence_system_test
+      PRIVATE
+        lift_lab::persistence_system
+        ${LIFT_LAB_SQLITE3_TARGET}
+        nlohmann_json::nlohmann_json
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_persistence_system_test)
+
+    catch_discover_tests(lift_lab_persistence_system_test
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
     )
   endif()
 endif()
