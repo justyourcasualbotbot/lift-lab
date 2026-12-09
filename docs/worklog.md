@@ -366,3 +366,23 @@
   - Enforced append-only master exercise invariant (Archive/Restore overlay toggle only, zero Delete controls), collapsed-by-default equipment setup profiles (`aria-expanded="false"` with default profile summary chip + inline setup profile & pinned note management), pessimistic mutations with inline `formatCatalogError()` alerts, all 4 UX states (`loading`/`empty`/`populated`/`error` + unknown error fallback), and semantic Light/Dark WCAG 2.2 AA tokens (`min-h-11`).
   - Authored Vitest L2 accessibility & view suite (`ui/tests/registry_view.test.tsx`, `10/10` new tests).
 - **Self-Verify (Gates 1–2):** **PASS** — `lint_ui.sh` (`biome` 33 files + strict `tsc --noEmit`, zero proto boundary violations) clean; `build_ui.sh` **`179.73 KiB`** gzipped (`≤ 500 KiB`); `test_ui.sh unit` `32/32` passed in `201 ms`.
+
+---
+
+### Task `1.3.3` — Desktop `/programs` & `/programs/$programId` Builder, Live Muscle-Group Balance Preview, Playwright L3 E2E & Stage `1.3` Checklist (`2026-12-10`)
+- **Handoff:** `tmp/handoff/1.3.3.md`
+- **Deliverables:**
+  - Implemented `MuscleBalanceStrip` (`ui/src/components/programs/MuscleBalanceStrip.tsx`, custom Tailwind/SVG HTML bars with `computeLocalPlannedBalance` local fallback + authoritative server `previewProgramBalance`), `SplitDayEditor` (`ui/src/components/programs/SplitDayEditor.tsx`, muscle-group-first active exercise picker, auto-populated collapsed `EquipmentSetupProfile`, warm-ups, structural types/superset badges, rep range/pool, optional `startingWeightKg`, benchmark guardrail enforcing `standard + none + isBenchmarkEligible`), and `ProgramBuilder` (`ui/src/components/programs/ProgramBuilder.tsx`, pessimistic `createOrUpdateProgram` + `advanceMesocyclePhase` with inline `formatCatalogError()` alerts).
+  - Implemented `/programs` (`ui/src/routes/programs.tsx`) and `/programs/$programId` (`ui/src/routes/programs.$programId.tsx`) with all 4 UX states (`loading`/`empty`/`populated`/`error` + unknown error fallback), wired into `ui/src/main.tsx`.
+  - Authored Vitest L2 suite (`ui/tests/program_builder.test.tsx`, `11/11` new tests), live Playwright L3 Desktop/Mobile authoring & Light/Dark visual E2E suite (`ui/tests/e2e/phase1_desktop_authoring.spec.ts`, parallel-safe unique per-run tags), and `tests/stage_1_3_user_test.md`.
+- **Self-Verify (Gates 1–2 + Live L3 E2E):** **PASS** — `lint_ui.sh` (`biome` 40 files + strict `tsc --noEmit`, zero proto boundary violations) clean; `build_ui.sh` **`191.91 KiB`** gzipped (`≤ 500 KiB`); `test_ui.sh unit` **`43/43`** passed in `200 ms`; live Playwright L3 E2E **`12/12`** passed in `2.9 s` (`phase0_offline_boot` `6/6` + `phase1_desktop_authoring` `6/6`).
+
+---
+
+## Stage `1.3` / Phase 1 Gates 1–3 Closure (`2026-12-10`)
+
+- **Deliverables on `dev`:** `078a396` (`1.3.1`: TS binary Protobuf client, `errorMap`, Dexie v1 cache, `catalogStore`), `0d04776` (`1.3.2`: Desktop `/registry` view + collapsed setup profiles), and `1.3.3` (`/programs` & `/programs/$programId` builder, `MuscleBalanceStrip`, Playwright L3 E2E, `tests/stage_1_3_user_test.md`).
+- **Gate 1 — Build & Lint:** **PASS** — Offline `gen_proto.sh` (`--network=none`, zero diff), `scripts/lint_ui.sh` (`biome` 40 files + strict `tsc --noEmit`, zero `generated/proto` leakage), and `scripts/build_ui.sh` (**`191.91 KiB`** gzipped `≤ 500 KiB` budget; hidden sourcemaps) all green.
+- **Gate 2 — Unit & Contract Tests:** **PASS** — `43/43` Vitest L1/L2 tests (`5/5` files in `192 ms`) and `48/48` C++23 Catch2 tests (`0.37 s`) passed.
+- **Gate 3 — Full-Stack Integration & Live Playwright L3 E2E:** **PASS** — `./scripts/test.sh integration` (`2/2`, `0.04 s`), `scripts/test_wasm_parity.sh` (`3/3`), and live Playwright L3 E2E against real `lift-lab-server` (`12/12` passed in `2.9 s` across Desktop `1440×900` & Mobile `390×844` Light/Dark, zero console/page errors, zero horizontal overflow).
+- **Stage `1.3` / Phase 1 Status:** **Gates 1–3 PASS** — paused at **Stage `1.3` / Phase 1 Gate-4 Token-Check Pause**, ready for Gate-4A live browser + visual screenshot + Phase 1 regression verification (`tests/stage_1_3_user_test.md`) on lead go-ahead.

@@ -8,10 +8,11 @@ import {
   AnalyticsRouteView,
   DashboardRouteView,
   NotFoundView,
-  ProgramsRouteView,
   SyncRouteView,
   TodayWorkoutRouteView,
 } from "@/routes/index";
+import { ProgramsRouteView } from "@/routes/programs";
+import { ProgramDetailRouteView } from "@/routes/programs.$programId";
 import { RegistryRouteView } from "@/routes/registry";
 import {
   getStorageSummary,
@@ -45,6 +46,12 @@ const programsRoute = createRoute({
   component: ProgramsRouteView,
 });
 
+const programDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/programs/$programId",
+  component: ProgramDetailRouteView,
+});
+
 const registryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/registry",
@@ -67,6 +74,7 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   todayWorkoutRoute,
   programsRoute,
+  programDetailRoute,
   registryRoute,
   analyticsRoute,
   syncRoute,
