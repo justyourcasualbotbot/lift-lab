@@ -38,3 +38,211 @@
   - `run.sh` mirrors `stm32/run.sh` with host UID:GID, `/work` + `/ws` mounts, writable `/tmp` caches, `WS_DOCKER_ARGS` passthrough, `--init --shm-size=1g`, and `--security-opt seccomp=unconfined` (required for TSan ASLR disable, gdb/LSan, and Chromium).
 - **Verification:** `docker build` + non-root (`1000:1000`) `run.sh` smoke checks passed with zero warnings across GCC 15.2 / Clang 21.1 (plain, ASan+UBSan, TSan), Emscripten C++23 WASM + CMake/Ninja (default pre-warmed cache & `EM_CACHE=/tmp/emcache`), Protobuf/`buf`, Node/pnpm, and Playwright Chromium/Firefox.
 - **Handoff:** `tmp/handoff/0.1.0.md`
+
+
+---
+
+## Task `0.1.1` — Root C++23/CMake Scaffold, `deps.json` & Canonical C++ Scripts (`2026-12-01`)
+
+- **Scope:** Created `.gitignore`, root C++23/CMake scaffold (`CMakeLists.txt`, `CMakePresets.json`, `cmake/warnings.cmake`), dependency manifest/schema (`deps.json`, `schemas/deps.schema.json`), C++23/Catch2 smoke test (`tests/cpp/smoke_test.cpp`), host `portmap.sh` wrapper, container trampoline (`scripts/_in_workspace.sh`), and canonical C++ wrappers (`scripts/build.sh`, `scripts/test.sh`, `scripts/lint_cpp.sh`).
+- **Key Decisions:**
+  - Exposed 6 Ninja presets (`debug`, `release`, `asan`, `tsan`, `clang-debug`, `wasm` using `/opt/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake`) outputting to `build/<preset>`, with C++23 plain headers (`CMAKE_CXX_SCAN_FOR_MODULES OFF`), `-Wall -Wextra -Werror` isolated via `lift_lab::warnings` / `lift_lab_enable_warnings()`, and `5 s` default CTest timeout.
+  - `CMakeLists.txt` parses `deps.json` natively via `string(JSON ...)` for `$WS_ROOT/ws-libs` search paths and Catch2 v3 (`3.7.1` / min `3.7.0`) version pin; builds `lift_lab_smoke` static library across all presets (including `wasm`) and `lift_lab_smoke_test` (`Catch2::Catch2WithMain`) on host presets only.
+  - `scripts/_in_workspace.sh` delegates host invocations into `${WS_ROOT:-$HOME/ws}/ws-workspaces/cpp23-web/run.sh` with lossless argument quoting and CWD normalization; `scripts/portmap.sh` installed via `~/.ops-toolkit/portmap/install.sh --into-project`; `scripts/lint_cpp.sh` enforces inline Google `clang-format` and `clang-tidy --warnings-as-errors='*'` against `build/clang-debug/compile_commands.json`.
+- **Verification:** Clean builds and `1/1` CTest passes across `debug`, `release`, `asan`, `tsan`, and `clang-debug`; clean Emscripten `wasm` build; `scripts/lint_cpp.sh` pass; `scripts/portmap.sh --version` and isolated `PORTMAP_HOME` `list` pass; zero host absolute paths audited.
+- **Handoff:** `tmp/handoff/0.1.1.md`
+
+
+---
+
+## Task `0.1.3` — UI TypeScript/React/Vite/Tailwind/Biome/Vitest/Playwright Scaffold & UI Scripts (`2026-12-01`)
+
+- **Scope:** Scaffolded `ui/` (`package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `vite.config.ts`, `biome.json`, `vitest.config.ts`, `playwright.config.ts`, `index.html`, `src/main.tsx`, `src/styles/tokens.css`, `tests/smoke.test.ts`) and canonical UI/WASM scripts (`scripts/build_ui.sh`, `scripts/test_ui.sh`, `scripts/lint_ui.sh`, `scripts/dev_ui.sh`, `scripts/test_wasm_parity.sh`).
+- **Key Decisions & Pinned Versions:**
+  - Exact-pinned `react`/`react-dom` `19.3.1`, `typescript` `5.9.3`, `vite` `8.4.0`, `@vitejs/plugin-react` `6.3.0`, `tailwindcss`/`@tailwindcss/vite` `4.3.5`, `@tanstack/react-router` `1.170.46`, `zustand` `5.1.0`, `dexie` `4.4.7`, `uplot` `1.6.32`, `@biomejs/biome` `2.6.9`, `vitest` `5.1.2`, `@playwright/test` `1.65.1` (reusing `/opt/pw-browsers` with zero download), and `@bufbuild/protobuf` + `@bufbuild/protoc-gen-es` `2.17.0` (`ui/node_modules/.bin/protoc-gen-es`).
+  - Configured strict ESM TypeScript (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noUnusedLocals`, `noUnusedParameters`, `noPropertyAccessFromIndexSignature`), Vite content-hashed `ui/dist/` with `build.sourcemap: "hidden"` and `/api`, `/ws`, `/config/ui` proxy to `127.0.0.1:20600`, Biome `2.6.9` (`tailwindDirectives: true`, import boundary blocking direct `generated/proto/**` imports from `src/components/**` and `src/routes/**`), Vitest `5000 ms` timeout, and Playwright `60000 ms` timeout (`desktop-chromium` `1440x900` + `mobile-chromium` `390x844`).
+  - All UI scripts source `scripts/_in_workspace.sh` and set `pnpm_config_store_dir=/tmp/.pnpm-store`; `scripts/build_ui.sh` enforces `<= 500 KiB` gzipped bundle budget; `scripts/dev_ui.sh` manages host `portmap.sh` claim/release (reverting persistent reservation to `reserved` on exit/SIGTERM) and Docker `-p 127.0.0.1:20610:20610`.
+- **Verification:** `./scripts/lint_ui.sh && ./scripts/build_ui.sh && ./scripts/test_ui.sh unit && ./scripts/test_wasm_parity.sh` passed cleanly (`ui/dist/` gzipped initial bundle `70,854` B / `69.19 KiB` <= `500 KiB`, `2/2` Vitest smoke tests, hidden sourcemap & Biome boundary rules verified, `protoc-gen-es v2.17.0` verified, `dev_ui.sh` portmap claim/HTTP 200/release verified under isolated `PORTMAP_HOME`).
+- **Handoff:** `tmp/handoff/0.1.3.md`
+
+
+---
+
+## Task `0.1.2` — Offline Protobuf Schema Pipeline & `scripts/gen_proto.sh` (`2026-12-01`)
+
+- **Scope:** Added `ui/src/generated/` to `.gitignore`, configured `buf` v2 (`buf.yaml`, `buf.gen.yaml`), authored `schemas/proto/common.proto` (`package liftlab.v1;`), implemented executable `scripts/gen_proto.sh`, and generated deterministic `docs/api_projection.md`.
+- **Key Decisions:**
+  - Configured `buf.yaml` (`v2`, module `schemas/proto`, `STANDARD` lint rules excluding `PACKAGE_DIRECTORY_MATCH` for flat `schemas/proto/*.proto`, `FILE` breaking rules) and `buf.gen.yaml` (`v2`, `clean: true`) using 100% offline local plugins: `protoc_builtin: cpp` (`out: generated/cpp`, invoking container `/usr/bin/protoc` `3.21.12`) and `local: ui/node_modules/.bin/protoc-gen-es` (`v2.17.0`, `out: ui/src/generated/proto`, `opt: target=ts`).
+  - Defined shared `liftlab.v1` wire primitives (`Uuid`, `TimestampMs`, `WeightUnit`, `ErrorCode`, `ErrorPayload`, `HealthStatus`, `ServiceHealth`) in `schemas/proto/common.proto`.
+  - Implemented `scripts/gen_proto.sh` (sourcing `scripts/_in_workspace.sh` with `/tmp/.pnpm-store`) to run `buf lint`, wipe and regenerate C++/TS bindings, deterministically generate `docs/api_projection.md` from `buf build --as-file-descriptor-set --exclude-imports` via Python 3 (zero timestamps/host paths), smoke-compile/link/run generated C++ under `g++ -std=c++23` against `libprotobuf`, and typecheck generated TS via `tsc --noEmit`.
+- **Verification:** Passed `WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh` twice with byte-identical SHA-256 hashes across `docs/api_projection.md` (`0873a6eb...`) and all generated C++/TS outputs; verified stale-file cleanup and CWD-independent invocation from `/tmp`; confirmed `./scripts/build.sh debug && ./scripts/test.sh debug && ./scripts/lint_cpp.sh && ./scripts/lint_ui.sh && ./scripts/build_ui.sh && ./scripts/test_ui.sh unit` all remain green with zero host absolute paths.
+- **Handoff:** `tmp/handoff/0.1.2.md`
+
+---
+
+## Task `0.1.4` — CI Workflows, Runtime Container, Caddy LAN TLS & `README.md`
+
+- **Date:** 2026-12-01
+- **Files touched:** `.github/workflows/ci-fast.yml`, `.github/workflows/ci-deep.yml`, `deploy/Dockerfile.runtime`, `deploy/compose.yaml`, `deploy/Caddyfile.local`, `README.md`
+- **Summary:** Added Fast and Deep GitHub Actions CI workflows executing strictly inside `ws-workspaces-cpp23-web:latest` (`WS_WORKSPACE=cpp23-web`) via canonical `scripts/` wrappers, created the multi-stage minimal `ubuntu:26.04` runtime container (`173MB`, non-root `liftlab`, `libsqlite3-0` + `libprotobuf32t64`, zero compilers), configured Docker Compose (`lift-lab-net` `172.29.0.0/24`, `lift-lab-server` `172.29.0.11:8080`, `caddy-proxy` `172.29.0.10` -> `0.0.0.0:20643:8443`) and Caddy v2 local-CA LAN HTTPS reverse proxy, and authored `README.md` with Docker workspace prerequisites, `portmap` claim/release workflow, and the verbatim canonical command set.
+- **Verification:** Validated all YAML files, `docker compose -f deploy/compose.yaml config`, `caddy validate`/`caddy fmt --diff` on `deploy/Caddyfile.local`, built and verified `lift-lab-runtime:dev` (`173MB`, zero compilers, non-root `liftlab`, clean pre-Stage-0.3 entrypoint exit `78`), verified zero host absolute paths, and passed the full local fast-gate script sequence end-to-end.
+- **Handoff:** `tmp/handoff/0.1.4.md`
+
+---
+
+## Stage `0.1` Gate Closure (`2026-12-01`)
+
+- **Tasks Closed:** `0.1.0` (`50adc4b` in `ws-workspaces/cpp23-web`), `0.1.1` (`e8cdd69`), `0.1.3` (`3fff07a`), `0.1.2` (`250d65f`), `0.1.4` (`29ac78c`) on `dev`.
+- **Gate 1 — Build & Static Checks:** **PASS**
+  - `ws-workspaces-cpp23-web:latest` (`ubuntu:26.04`) built and verified as non-root host UID:GID (`1000:1000`).
+  - `./scripts/gen_proto.sh` clean & idempotent (`git status --porcelain` empty on re-run).
+  - `./scripts/build.sh debug` & `./scripts/build.sh wasm` passed with `-Wall -Wextra -Werror` and zero warnings.
+  - `./scripts/lint_cpp.sh` (`clang-format` + `clang-tidy`) and `./scripts/lint_ui.sh` (`biome check` 10 files + strict `tsc --noEmit`) passed.
+  - `./scripts/build_ui.sh` passed (`70,854` B / `69.19 KiB` gzipped `<= 500 KiB` budget; hidden sourcemaps).
+- **Gate 2 — Unit & Contract Tests:** **PASS**
+  - `./scripts/test.sh debug`: `1/1` Catch2 CTest pass.
+  - `./scripts/test_ui.sh unit`: `2/2` Vitest tests pass.
+- **Gate 3 — Integration, Parity, Sanitizers & Runtime Container:** **PASS**
+  - `./scripts/build.sh asan && ./scripts/test.sh asan`: `1/1` pass.
+  - `./scripts/build.sh tsan && ./scripts/test.sh tsan`: `1/1` pass.
+  - `./scripts/build.sh clang-debug && ./scripts/test.sh clang-debug` (Clang 21.1.8): `1/1` pass.
+  - `./scripts/test_wasm_parity.sh`: placeholder harness pass (`build/wasm` + Node `v24.23.0` + Vitest `5.1.2`).
+  - `docker build -f deploy/Dockerfile.runtime -t lift-lab-runtime:gate3 .`: passed (`173 MB`, non-root `liftlab`, zero compilers/Node/Emscripten in runtime).
+- **Stage `0.1` Status:** **CLOSED (Gates 1–3 PASS)**. Ready for **Stage `0.2`** (`ws-base-libs` workshop & promotion).
+
+---
+
+## Policy Update — Per-Stage Gate 4 Testing (`2026-12-03`)
+
+- Updated `docs/testing_spec.md`, `docs/agent_workflow.md`, and `docs/project_plan.md` so **every stage** closes all four gates (Gates 1–3 → Token-Check Pause → Gate 4A Testing Sub-Agent → Gate 4B Lead sign-off) using per-stage checklists (`tests/stage_<phase>_<stage>_user_test.md`), preventing issues from compounding across stages within a phase.
+- Authored `tests/stage_0_1_user_test.md`. Stage `0.1` has passed Gates 1–3 and is now paused at the **Stage `0.1` Gate 4 Token-Check Pause**, ready for Gate 4A agent testing on lead go-ahead.
+
+---
+
+## Stage `0.1` Gate 4 Closure (`2026-12-03`)
+
+- **Gate 4A (Testing Sub-Agent):** **8/8 PASS, 0 FAIL** on `tests/stage_0_1_user_test.md` (functionality, Desktop `1440×900` & Mobile `390×844` Light/Dark Playwright renders, `69.19 KiB` gzipped `ui/dist/`, `173 MB` runtime container, `0.00 s` C++ & `1 ms` Vitest timings, untouched `~/.portmap/registry.json`).
+- **Gate 4B (Lead Verification):** **PASSED** (`2026-12-03`). Checklist self-containment and `docs/user/ssh-port-forwarding.md` (`~/.ssh/config` + `portmap --persistent`) verified and landed (`d3d1bac`, `7e8f3d3`, `eb034ef`, `d234f93`).
+- **Stage `0.1` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `0.2` — Base Libraries Workshop & Promotion (`ws-base-libs`)**.
+
+---
+
+## Task `0.2.1` — `ws-error-cpp23` Base Library Workshop (`2026-12-03`)
+
+- **Handoff:** `tmp/handoff/0.2.1.md`
+- **Deliverables:** Standalone, domain-free C++23 INTERFACE library in `libs/base/ws-error-cpp23/` exporting `<ws/error/error.h>` (`ws::core::error::Error<Code>`, `ws::Error<Code>`, `ws::Result<T, Code>`) and CMake targets `ws-error-cpp23` / `ws::error`.
+- **Self-Verify (Gates 1–2):** **PASS** — `10/10` Catch2 tests passed across GCC 15.2 (`debug`, `release`, `asan`, `tsan`) and Clang 21.1 (`clang-debug`) under `-Wall -Wextra -Werror`; Emscripten 7.0.1 (`wasm`) compile-check passed; `clang-format` + `clang-tidy` passed; external `add_subdirectory` consumer check passed.
+
+---
+
+## Task `0.2.2` — `ws-error-typescript` Base Library Workshop (`2026-12-03`)
+
+- **Handoff:** `tmp/handoff/0.2.2.md`
+- **Deliverables:** Standalone, zero-dependency strict-ESM TypeScript package in `libs/base/ws-error-typescript/` exporting `WsError<Code>`, `Result<T, E>`, `ok`, `err`, `isOk`, `isErr`, `makeError`, `mapResult`, `andThen`, and `createErrorDisplayMap` (mandatory fallback arm).
+- **Self-Verify (Gates 1–2):** **PASS** — `pnpm install --frozen-lockfile`, `biome check` (7 files), strict `tsc --noEmit` (`exactOptionalPropertyTypes`), `tsc` declaration emit + Node 24 ESM import smoke, and `15/15` Vitest tests passed.
+
+---
+
+## Task `0.2.3` — `ws-bus-cpp23` & `ws-config-cpp23` Base Libraries Workshop (`2026-12-03`)
+
+- **Handoffs:** `tmp/handoff/0.2.3_bus.md`, `tmp/handoff/0.2.3_config.md`
+- **Deliverables:**
+  - `libs/base/ws-bus-cpp23/`: domain-free C++23 typed event bus, single-handler directed commands with correlation IDs, bounded `RingBuffer<T>` (`DropOldest | DropNewest | Reject`), serial per-endpoint inbox drain, handler exception firewall; targets `ws-bus-cpp23` / `ws::bus`.
+  - `libs/base/ws-config-cpp23/`: domain-free C++23 three-tier JSON config loader, strict whitelist validator (`UnknownKey`, `NotWhitelisted`, `TypeMismatch`, `ValidationFailed`), field-level hot-reload `ConfigDiff` (`hot_updates` vs `restart_required`); targets `ws-config-cpp23` / `ws::config`.
+- **Self-Verify (Gates 1–2):** **PASS** — `ws-bus-cpp23` (`16/16` Catch2) and `ws-config-cpp23` (`16/16` Catch2) passed with 0 warnings/leaks/races across GCC 15.2 (`debug`, `release`, `asan`, `tsan`) and Clang 21.1 (`clang-debug`), `clang-format`, `clang-tidy`, and external `add_subdirectory` consumer checks.
+- **Next Action:** Task `0.2.4` — promote all 4 workshop libs to `ws-base-libs` (`v0.1.0`), pin in `deps.json`, sync into `$WS_ROOT/ws-libs/`, remove workshop copies, and close Stage `0.2` Gates 1–4.
+
+
+---
+
+## Task `0.2.4` — Pin & Consume Promoted `ws-base-libs` (`v0.1.0`), Retire `libs/base/` & Gate-4 Checklist (`2026-12-03`)
+
+- **Handoff:** `tmp/handoff/0.2.4.md`
+- **Deliverables:**
+  - Updated `schemas/deps.schema.json` (`schema_version: 2`) and `deps.json` (`third_party` layout compatible with `$WS_ROOT/ws-tools/sync.sh`) pinning all four `v0.1.0` `ws-base-libs` repos (`ws-error-cpp23` `9ea5e042...`, `ws-error-typescript` `6125847d...`, `ws-bus-cpp23` `73e7a6f4...`, `ws-config-cpp23` `4f1aa85f...`) plus `Catch2` (`min_version: 3.7.0`) and `nlohmann_json` (`min_version: 3.11.0`); synced `$WS_ROOT/ws-libs/` via `$WS_ROOT/ws-tools/sync.sh deps.json`.
+  - Added `cmake/Dependencies.cmake` (prefers `$ENV{WS_ROOT}/ws-libs/<name>` via `add_subdirectory(... EXCLUDE_FROM_ALL)`, falls back to HTTPS `FetchContent` at the exact 40-char commit SHA when absent; resolves `ws::error` on all presets including `wasm` and `ws::bus` + `ws::config` on native presets) and updated `CMakeLists.txt`, `tests/cpp/smoke_test.cpp`, and `tests/cpp/base_libs_smoke_test.cpp`.
+  - Exact-pinned `ws-error-typescript` in `ui/package.json` (`git+https://...#6125847d...`), added pnpm 12 `allowBuilds` entry in `ui/pnpm-workspace.yaml`, updated `ui/pnpm-lock.yaml`, and added consumer tests in `ui/tests/smoke.test.ts`.
+  - Retired all four workshop directories under `libs/base/*` and authored the Stage `0.2` Gate-4 user-test checklist `tests/stage_0_2_user_test.md`.
+- **Self-Verify (Gates 1–2):** **PASS** — `debug` (`6/6`, `0.01s`), `wasm`, `clang-debug` (`6/6`, `0.02s`), `asan` (`6/6`, `0.08s`), `tsan` (`6/6`), `lint_cpp.sh`, FetchContent fallback (`WS_ROOT=/nonexistent`, `6/6`), clean-room `pnpm --dir ui install --frozen-lockfile`, `lint_ui.sh`, `build_ui.sh` (`69.19 KiB` gzipped `<= 500 KiB`), `test_ui.sh unit` (`3/3`, `3ms`), and `deploy/Dockerfile.runtime` all passed with zero warnings and zero `libs/base` or host-path references.
+
+---
+
+## Stage `0.2` Gates 1–3 Closure (`2026-12-03`)
+
+- **Promoted Repositories (`v0.1.0`):**
+  - `ws-workspaces/cpp23-web` (`main` @ `50adc4b`)
+  - `justyourcasualbotbot/lift-lab` (`main` @ `cd4001c`, `dev` @ `1217600`)
+  - `ws-base-libs/ws-error-cpp23` (`v0.1.0` @ `9ea5e042af7f5c73e7a5a2248b6d01c0c69dac23`)
+  - `ws-base-libs/ws-error-typescript` (`v0.1.0` @ `6125847da2e3b09c8d0ee5c4a945d7641cc53d9d`)
+  - `ws-base-libs/ws-bus-cpp23` (`v0.1.0` @ `73e7a6f429ae3bf0270f628c012ab87e28bf04ad`)
+  - `ws-base-libs/ws-config-cpp23` (`v0.1.0` @ `4f1aa85f091e2e862339d210271bbcd65d778b1f`)
+- **Gate 1 — Build & Lint:** **PASS** — GCC `debug`, Clang `clang-debug`, Emscripten `wasm`, `scripts/lint_cpp.sh` (`clang-format` + `clang-tidy --warnings-as-errors='*'`), `scripts/lint_ui.sh` (Biome + strict `tsc --noEmit`), and `scripts/build_ui.sh` (`69.19 KiB` gzipped `<= 500 KiB`) all green with zero warnings.
+- **Gate 2 — Unit & Consumer Smoke Tests:** **PASS** — `6/6` C++ Catch2 tests (`smoke_test` + promoted `ws::error`, `ws::bus`, `ws::config`) and `3/3` UI Vitest unit tests (incl. promoted `ws-error-typescript`) passed.
+- **Gate 3 — Multi-Toolchain, Sanitizers, Offline Proto, Workshop Hygiene & Clean Runtime Container:** **PASS**
+  - `$WS_ROOT/ws-tools/sync.sh deps.json` + 4/4 exact SHA verification in `$WS_ROOT/ws-libs/`; `libs/base/` empty with zero `libs/base` references.
+  - `WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh`: deterministic offline pass (zero git diff).
+  - `./scripts/build.sh asan && ./scripts/test.sh asan` (`6/6`, `0.08s`, 0 leaks/UB), `./scripts/build.sh tsan && ./scripts/test.sh tsan` (`6/6`, 0 races), `./scripts/build.sh clang-debug && ./scripts/test.sh clang-debug` (`6/6`), `./scripts/build.sh wasm && ./scripts/test_wasm_parity.sh` (pass).
+  - `docker build -f deploy/Dockerfile.runtime` (clean build without `$WS_ROOT/ws-libs/`, exercising CMake `FetchContent` HTTPS + pnpm git-dep fallback): passed in `13.6s` (`173 MB`, non-root `uid=999(liftlab)`, zero compilers/toolchains in runtime).
+- **Stage `0.2` Status:** **Gates 1–3 PASS** — paused at **Stage `0.2` Gate-4 Token-Check Pause**, ready for Gate-4A agent execution of `tests/stage_0_2_user_test.md` on lead go-ahead.
+
+---
+
+## Stage `0.2` Gate 4 Closure & `v0.2.0` Base-Lib Amalgamation (`2026-12-03`)
+
+- **Gate 4A (Testing Sub-Agent):** **8/8 PASS, 0 FAIL** on `tests/stage_0_2_user_test.md` (`tmp/handoff/gate4_stage_0_2.md`: `69.19 KiB` gzipped `ui/dist/`, `173 MB` clean runtime fallback image, `0.01 s` C++ Catch2, `92 ms` Vitest).
+- **Gate 4A Cold-Consumer Sandbox (`tmp/sandbox/stage_0_2/`):** **8/8 PASS, 0 blockers** (`tmp/handoff/gate4_stage_0_2_sandbox.md`): built blind C++23 CLI simulator (`--demo`, `--json-trace`, interactive REPL) + minimal Vite/TS Mock Web UI (`ws-error-typescript` playground + live C++ trace viewer across Desktop `1440×900` & Mobile `390×844` Light/Dark). Codified the Cold-Consumer Sandbox Gate-4 rule in `docs/testing_spec.md` and `docs/agent_workflow.md` (`a6318ea`).
+- **Base-Lib Amalgamation (`v0.2.0`):** Backported missing features from legacy pre-suffix repos (`ws-error`, `ws-eventbus`, `ws-config`) into `ws-error-cpp23` (`v0.2.0`, `80710bca...`, 12/12 Catch2 + WASM), `ws-bus-cpp23` (`v0.2.0`, `d20078dd...`, 26/26 Catch2), and `ws-config-cpp23` (`v0.2.0`, `81d9295b...`, 21/21 Catch2); pushed superseded/archiving README notices to the 3 legacy repos; bumped `deps.json` & `tests/stage_0_2_user_test.md` to `v0.2.0` (`4afd768`), re-synced `$WS_ROOT/ws-libs/`, and verified `6/6` Catch2 across `debug`/`asan`/`tsan`/`clang-debug` + `wasm` + `lint_cpp.sh`.
+- **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-03`).
+- **Stage `0.2` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `0.3` — App Shell, `config` & `transport` Skeleton + Custom Offline PWA** (Tasks `0.3.1` ∥ `0.3.2`).
+
+---
+
+## Task `0.3.1` — C++23 `config` & `transport` Systems + 4-Artifact App Layer (`2026-12-03`)
+
+- **Handoff:** `tmp/handoff/0.3.1.md`
+- **Deliverables:**
+  - Added `Boost` (`1.90.0`, `min_version: 1.83.0`, `host_only: true`) to `deps.json` and `lift_lab::boost_headers` (`SYSTEM INTERFACE`) to `cmake/Dependencies.cmake`.
+  - Implemented CMake-enforced 4-artifact App layer: `include/user/user_api.h`, build-generated `generated/include/user/user_types.h` (`cmake/gen_user_types.cmake`), hidden Pimpl `src/app/app_api.cpp`, and thin entry point `app/main.cpp` producing `build/<preset>/lift-lab-server` (links ONLY `lift_lab::user_api`, verified compile-time & configure-time that `src/` internals are unreachable).
+  - Implemented bus-mediated `ConfigSystem` (`src/systems/config/*`, 3-tier `config/app.json` + strict schema `config/ui.json` via `ws-config-cpp23` `v0.2.0`) and Boost.Beast `TransportSystem` (`src/systems/transport/*`, serving `GET /health`, bus-backed `GET /config/ui`, content-hashed `ui/dist/` + SPA fallback + traversal guard, `local_single_user` auth seam, and `/ws` ping/pong).
+  - Added `app` to `scripts/lint_cpp.sh` and standalone Catch2 test suites `config_system_test.cpp`, `transport_system_test.cpp`, and `app_boundary_test.cpp`.
+- **Self-Verify (Gates 1–2):** **PASS** — `20/20` Catch2 tests passed across GCC `debug` (`0.10s`), `asan` (`0.62s`, 0 leaks/UB), `tsan` (`0.37s`, 0 races), Clang `clang-debug` (`0.09s`); `wasm` clean; `scripts/lint_cpp.sh` (`clang-format` 15 files + `clang-tidy` 9 TUs) clean; live `lift-lab-server` `/health` & `/config/ui` + `SIGTERM` verified.
+
+---
+
+## Task `0.3.2` — Custom Offline PWA Shell, Dexie v1, Strict `/config/ui` Validator & Stage `0.3` Checklist (`2026-12-03`)
+
+- **Handoff:** `tmp/handoff/0.3.2.md`
+- **Deliverables:**
+  - Authored Web App Manifest (`ui/public/manifest.webmanifest`), vector icon (`ui/public/icon.svg`), custom versioned Service Worker (`ui/public/sw.js`, cache key `lift-lab-shell-v1`), and registration wrapper (`ui/src/pwa/registerSw.ts`).
+  - Authored Dexie v1 local store (`ui/src/storage/db.ts`, `lift-lab-db` v1: `appMeta`, `cachedConfigs`, `pendingQueue`), strict fail-loud `/config/ui` validator (`ui/src/config/uiConfig.ts`, using promoted `ws-error-typescript` + `createErrorDisplayMap`), Zustand shell store (`ui/src/stores/shellStore.ts`), responsive Desktop/Phone Light & Dark TanStack Router shell (`ui/src/routes/__root.tsx`, `ui/src/routes/index.tsx`, `ui/src/main.tsx`).
+  - Authored Vitest suite (`ui/tests/pwa_shell.test.ts`), Playwright offline Airplane-Mode & Light/Dark visual E2E suite (`ui/tests/e2e/phase0_offline_boot.spec.ts`), and Stage `0.3` Gate-4 checklist (`tests/stage_0_3_user_test.md`).
+- **Self-Verify (Gates 1–2):** **PASS** — `scripts/lint_ui.sh` (Biome 22 files + strict `tsc --noEmit`) clean; `scripts/build_ui.sh` (`136.69 KiB` gzipped `≤ 500 KiB`, hidden sourcemaps) clean; `scripts/test_ui.sh unit` (`13/13` Vitest in `111ms`); Playwright E2E dry-run (`6/6` across Desktop `1440×900` & Mobile `390×844`, Airplane-Mode reload `< 1500 ms`, `≥ 44×44 px` touch targets, fail-loud `UnknownConfigKey` alert).
+
+---
+
+## Stage `0.3` / Phase 0 Gates 1–3 Closure (`2026-12-03`)
+
+- **Integration Wiring (`77d39d1` on `dev`):** Added `scripts/dev_server.sh` (with `portmap` claim/release lifecycle for `lift-lab-api` on `127.0.0.1:20600`), copied `/work/config` → `/app/config` in `deploy/Dockerfile.runtime`, and aligned `tests/stage_0_3_user_test.md` copy-pasteable commands.
+- **Gate 1 — Build & Lint:** **PASS** — GCC `debug`, Clang `clang-debug`, Emscripten `wasm`, `scripts/lint_cpp.sh` (`clang-format` 15 files + `clang-tidy` 9 TUs `--warnings-as-errors='*'`), `scripts/lint_ui.sh` (Biome 22 files + strict `tsc --noEmit`), and `scripts/build_ui.sh` (`136.69 KiB` / `139,969 B` gzipped `≤ 500 KiB`, hidden `.js.map` verified) all green.
+- **Gate 2 — Unit & Boundary Tests:** **PASS** — `20/20` C++ Catch2 tests (`smoke`, `base_libs_smoke`, `config_system`, `transport_system`, `app_boundary`) and `13/13` UI Vitest unit tests passed.
+- **Gate 3 — Multi-Toolchain, Sanitizers, Offline Proto, Live `lift-lab-server` + Playwright Airplane-Mode E2E & Real Runtime Container:** **PASS**
+  - `WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh`: deterministic offline pass (zero diff).
+  - `debug` (`20/20`, `0.10 s`), `asan` (`20/20`, `0.61 s`, 0 leaks/UB), `tsan` (`20/20`, `0.44 s`, 0 races), `clang-debug` (`20/20`, `0.12 s`), `wasm` + `scripts/test_wasm_parity.sh` (pass).
+  - Live `scripts/dev_server.sh` (isolated `PORTMAP_HOME`) + `WS_DOCKER_ARGS="--network=host -e PLAYWRIGHT_BASE_URL=http://127.0.0.1:20600" ./scripts/test_ui.sh e2e`: **`6/6` passed (`888 ms`)** across `desktop-chromium` (`1440×900`) and `mobile-chromium` (`390×844`), verifying `/health`, `/config/ui`, SW `lift-lab-shell-v1`, Dexie v1 persistence, Airplane-Mode offline boot (`< 1500 ms`, 0 console/page errors), Light/Dark zero horizontal overflow, `≥ 44×44 px` mobile touch targets, fail-loud `UnknownConfigKey` banner, and clean `portmap` release (`no claims`).
+  - `docker build -f deploy/Dockerfile.runtime`: built cleanly in `34.3 s` (`189 MB` `< 250 MB`), non-root `uid=999(liftlab)`, zero compilers, real compiled `/app/bin/lift-lab-server` + `/app/ui/dist/` + `/app/config/` verified live serving HTTP `200` on `/health`, `/config/ui`, and `/`.
+- **Stage `0.3` / Phase 0 Status:** **Gates 1–3 PASS** — paused at **Stage `0.3` / Phase 0 Gate-4 Token-Check Pause**, ready for Gate-4A agent execution of `tests/stage_0_3_user_test.md` on lead go-ahead.
+
+---
+
+## Stage `0.3` & Phase 0 Gate 4 Closure (`2026-12-09`)
+
+- **Gate 4A (Testing Sub-Agent):** **11/11 PASS, 0 FAIL** (`P1–P3` + `Items 1–8` on `tests/stage_0_3_user_test.md`; report `tmp/handoff/gate4_stage_0_3.md`):
+  - Cold offline PWA reload (Airplane Mode): **`34 ms`** Desktop (`1440×900`) / **`35 ms`** Phone (`390×844`) (`< 500 ms` target / `< 1500 ms` CI ceiling).
+  - Frontend static bundle: **`136.69 KiB`** (`139,969 B`) gzipped (`≤ 500 KiB`), hidden sourcemaps (`0` `sourceMappingURL` leaks).
+  - Slim runtime container (`deploy/Dockerfile.runtime`): **`189 MB`** (`< 250 MB`), non-root `uid=999(liftlab)`, zero compilers, serving live `/health`, `/config/ui`, `/`, `/manifest.webmanifest`, `/sw.js`.
+  - C++23 Catch2 (`20/20` across `debug`/`asan`/`tsan`/`clang-debug`), Vitest (`13/13` in `109–147 ms`), Playwright E2E (`6/6` in `897 ms`), 6 visually verified screenshots (`0` overflow, `65×56 px` mobile nav, `44×44 px` toggles, `0` console/page errors, fail-loud `UnknownConfigKey` banner), untouched host `~/.portmap/registry.json`.
+  - Non-blocking UX polish items noted for a later pass: active nav link text accent specificity (`ui/src/routes/__root.tsx`) and brief dark→light paint sweep on cold Light reload.
+- **Phase 0 Library Lifecycle Review (`docs/base_tech_spec.md` §8):**
+  - Pin hygiene: all 4 `ws-base-libs` pinned to exact tags + 40-char commit SHAs in `deps.json` (`ws-error-cpp23 v0.2.0`, `ws-bus-cpp23 v0.2.0`, `ws-config-cpp23 v0.2.0`, `ws-error-typescript v0.1.0`) and `ui/package.json` + `ui/pnpm-workspace.yaml` + `ui/pnpm-lock.yaml`; zero unmerged extension branches; `libs/base/` workshop empty; legacy pre-suffix repos (`ws-error`, `ws-eventbus`, `ws-config`) marked superseded for archival.
+- **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-09`).
+- **Stage `0.3` / Phase 0 Status:** **STAGE 0.3 CLOSED (Gates 1–4 PASS)** — opening Phase 0 PR (`dev → main`) for lead merge & `phase/0` annotated tag prior to starting **Phase 1 / Stage `1.1`**.

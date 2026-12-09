@@ -1,0 +1,9 @@
+version: v2
+clean: true
+plugins:
+  - protoc_builtin: cpp
+    out: generated/cpp
+  - local: ui/node_modules/.bin/protoc-gen-es
+    out: ui/src/generated/proto
+    opt:
+      - target=ts

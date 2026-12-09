@@ -1,0 +1,242 @@
+cmake_minimum_required(VERSION 4.0)
+
+project(lift_lab
+  VERSION 0.1.0
+  LANGUAGES C CXX
+)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
+option(LIFT_LAB_BUILD_TESTS "Build host C++ unit tests" ON)
+set(LIFT_LAB_DEFAULT_TEST_TIMEOUT 5 CACHE STRING "Default CTest timeout in seconds for unit tests")
+
+include(CTest)
+include(cmake/warnings.cmake)
+include(cmake/Dependencies.cmake)
+
+# Tiny C++23 smoke static library built on all presets (including Emscripten/WASM).
+add_library(lift_lab_smoke STATIC
+  tests/cpp/smoke_test.cpp
+)
+add_library(lift_lab::smoke ALIAS lift_lab_smoke)
+target_compile_features(lift_lab_smoke PUBLIC cxx_std_23)
+target_compile_definitions(lift_lab_smoke PRIVATE LIFT_LAB_SMOKE_LIB_ONLY)
+target_link_libraries(lift_lab_smoke PUBLIC ws::error)
+lift_lab_enable_warnings(lift_lab_smoke)
+
+if(EMSCRIPTEN)
+  message(STATUS "lift_lab: Emscripten/WASM preset active; skipping host server, systems, and Catch2 tests")
+else()
+  # Artifact 2 of the 4-artifact App layer: generated user_types.h re-exporting
+  # system *_types.hpp headers without exposing src/ to user targets.
+  set(LIFT_LAB_SYSTEM_TYPE_HEADERS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/config/config_types.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/transport/transport_types.hpp"
+  )
+  string(JOIN "|" LIFT_LAB_SYSTEM_TYPE_HEADERS_JOINED ${LIFT_LAB_SYSTEM_TYPE_HEADERS})
+  set(LIFT_LAB_GENERATED_USER_TYPES_H
+    "${CMAKE_BINARY_DIR}/generated/include/user/user_types.h"
+  )
+
+  add_custom_command(
+    OUTPUT "${LIFT_LAB_GENERATED_USER_TYPES_H}"
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DOUTPUT_FILE=${LIFT_LAB_GENERATED_USER_TYPES_H}"
+      "-DINPUT_FILES=${LIFT_LAB_SYSTEM_TYPE_HEADERS_JOINED}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_user_types.cmake"
+    DEPENDS
+      ${LIFT_LAB_SYSTEM_TYPE_HEADERS}
+      "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_user_types.cmake"
+    COMMENT "Generating user_types.h from system type headers"
+    VERBATIM
+  )
+
+  add_custom_target(lift_lab_generate_user_types
+    DEPENDS "${LIFT_LAB_GENERATED_USER_TYPES_H}"
+  )
+
+  add_library(lift_lab_user_types INTERFACE)
+  add_library(lift_lab::user_types ALIAS lift_lab_user_types)
+  add_dependencies(lift_lab_user_types lift_lab_generate_user_types)
+  target_include_directories(lift_lab_user_types
+    INTERFACE
+      "${CMAKE_BINARY_DIR}/generated/include"
+  )
+
+  # Config system (standalone library; no transport dependency).
+  add_library(lift_lab_config_system STATIC
+    src/systems/config/config_system.cpp
+  )
+  add_library(lift_lab::config_system ALIAS lift_lab_config_system)
+  target_compile_features(lift_lab_config_system PUBLIC cxx_std_23)
+  target_include_directories(lift_lab_config_system
+    PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(lift_lab_config_system
+    PUBLIC
+      ws::error
+      ws::bus
+      ws::config
+      nlohmann_json::nlohmann_json
+  )
+  lift_lab_enable_warnings(lift_lab_config_system)
+
+  # Transport system (standalone Boost.Beast library; communicates with config only via ws::Bus).
+  add_library(lift_lab_transport_system STATIC
+    src/systems/transport/transport_system.cpp
+  )
+  add_library(lift_lab::transport_system ALIAS lift_lab_transport_system)
+  target_compile_features(lift_lab_transport_system PUBLIC cxx_std_23)
+  target_include_directories(lift_lab_transport_system
+    PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(lift_lab_transport_system
+    PUBLIC
+      ws::error
+      ws::bus
+    PRIVATE
+      lift_lab::boost_headers
+      nlohmann_json::nlohmann_json
+  )
+  lift_lab_enable_warnings(lift_lab_transport_system)
+
+  # Artifact 1 + 3: public user_api.h + hidden Pimpl src/app/app_api.cpp.
+  # src/ and system targets are strictly PRIVATE so user code cannot include internal headers.
+  add_library(lift_lab_user_api STATIC
+    src/app/app_api.cpp
+  )
+  add_library(lift_lab::user_api ALIAS lift_lab_user_api)
+  target_compile_features(lift_lab_user_api PUBLIC cxx_std_23)
+  target_include_directories(lift_lab_user_api
+    PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(lift_lab_user_api
+    PUBLIC
+      ws::error
+      lift_lab::user_types
+    PRIVATE
+      lift_lab::config_system
+      lift_lab::transport_system
+      ws::bus
+  )
+  lift_lab_enable_warnings(lift_lab_user_api)
+
+  # Enforce at configure time that lift_lab_user_api does not leak src/ publicly.
+  get_target_property(_user_api_pub_inc lift_lab_user_api INTERFACE_INCLUDE_DIRECTORIES)
+  foreach(_inc_dir IN LISTS _user_api_pub_inc)
+    if("${_inc_dir}" STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src")
+      message(FATAL_ERROR "lift_lab_user_api must not expose src/ in INTERFACE_INCLUDE_DIRECTORIES")
+    endif()
+  endforeach()
+
+  # Artifact 4: user entry point linking ONLY lift_lab::user_api.
+  add_executable(lift-lab-server
+    app/main.cpp
+  )
+  target_compile_features(lift-lab-server PRIVATE cxx_std_23)
+  target_link_libraries(lift-lab-server
+    PRIVATE
+      lift_lab::user_api
+  )
+  lift_lab_enable_warnings(lift-lab-server)
+
+  if(BUILD_TESTING AND LIFT_LAB_BUILD_TESTS)
+    find_package(Catch2 ${LIFT_LAB_CATCH2_MIN_VERSION} CONFIG REQUIRED)
+    include(Catch)
+
+    add_executable(lift_lab_smoke_test
+      tests/cpp/smoke_test.cpp
+    )
+    target_compile_features(lift_lab_smoke_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_smoke_test
+      PRIVATE
+        lift_lab::smoke
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_smoke_test)
+
+    catch_discover_tests(lift_lab_smoke_test
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
+    add_executable(lift_lab_base_libs_smoke_test
+      tests/cpp/base_libs_smoke_test.cpp
+    )
+    target_compile_features(lift_lab_base_libs_smoke_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_base_libs_smoke_test
+      PRIVATE
+        ws::error
+        ws::bus
+        ws::config
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_base_libs_smoke_test)
+
+    catch_discover_tests(lift_lab_base_libs_smoke_test
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
+    add_executable(lift_lab_config_system_test
+      tests/cpp/config_system_test.cpp
+    )
+    target_compile_features(lift_lab_config_system_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_config_system_test
+      PRIVATE
+        lift_lab::config_system
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_config_system_test)
+
+    catch_discover_tests(lift_lab_config_system_test
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
+    add_executable(lift_lab_transport_system_test
+      tests/cpp/transport_system_test.cpp
+    )
+    target_compile_features(lift_lab_transport_system_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_transport_system_test
+      PRIVATE
+        lift_lab::transport_system
+        lift_lab::boost_headers
+        nlohmann_json::nlohmann_json
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_transport_system_test)
+
+    catch_discover_tests(lift_lab_transport_system_test
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
+    add_executable(lift_lab_app_boundary_test
+      tests/cpp/app_boundary_test.cpp
+    )
+    target_compile_features(lift_lab_app_boundary_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_app_boundary_test
+      PRIVATE
+        lift_lab::user_api
+        lift_lab::boost_headers
+        nlohmann_json::nlohmann_json
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_app_boundary_test)
+
+    catch_discover_tests(lift_lab_app_boundary_test
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+  endif()
+endif()

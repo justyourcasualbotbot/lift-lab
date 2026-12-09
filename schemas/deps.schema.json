@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/deps.schema.json",
+  "title": "lift-lab Dependencies Manifest",
+  "description": "Schema for deps.json declaring external reusable base libraries, system packages, and shared library cache paths compatible with $WS_ROOT/ws-tools/sync.sh.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "third_party"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "third_party": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dir",
+        "search_paths",
+        "external_libs",
+        "system_packages"
+      ],
+      "properties": {
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Symbolic or project-relative synced cache root (e.g. $WS_ROOT/ws-libs)."
+        },
+        "search_paths": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Symbolic or project-relative search roots appended to CMAKE_PREFIX_PATH (e.g. $WS_ROOT/ws-libs).",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "external_libs": {
+          "type": "object",
+          "description": "External Git/FetchContent libraries synced into $WS_ROOT/ws-libs by ws-tools/sync.sh.",
+          "additionalProperties": {
+            "$ref": "#/$defs/external_lib_entry"
+          }
+        },
+        "downloaded_libs": {
+          "type": "object",
+          "description": "Optional additional Git/FetchContent libraries synced by ws-tools/sync.sh.",
+          "additionalProperties": {
+            "$ref": "#/$defs/external_lib_entry"
+          }
+        },
+        "system_packages": {
+          "type": "object",
+          "description": "Container/system CMake packages with pinned minimum versions and optional fallback sources.",
+          "additionalProperties": {
+            "$ref": "#/$defs/system_package_entry"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "external_lib_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "url",
+        "ref",
+        "commit",
+        "language",
+        "scope",
+        "host_only"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "git",
+            "fetchcontent"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://.+\\.git$"
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "language": {
+          "type": "string",
+          "enum": [
+            "cpp23",
+            "typescript",
+            "c",
+            "proto"
+          ]
+        },
+        "cmake_targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "runtime",
+            "test",
+            "codegen"
+          ]
+        },
+        "host_only": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "system_package_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "min_version",
+        "cmake_package",
+        "cmake_targets",
+        "scope",
+        "host_only"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?([+-].+)?$"
+        },
+        "min_version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$"
+        },
+        "cmake_package": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cmake_targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "runtime",
+            "test",
+            "codegen"
+          ]
+        },
+        "host_only": {
+          "type": "boolean"
+        },
+        "fallback": {
+          "$ref": "#/$defs/external_lib_entry"
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

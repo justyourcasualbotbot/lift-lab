@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "app_name": "Lift Lab",
+  "default_theme": "dark",
+  "default_weight_unit": "kg",
+  "offline_cache_version": "lift-lab-shell-v1",
+  "api_base_path": "/api",
+  "ws_path": "/ws",
+  "history_window_x": 6,
+  "features": {
+    "offline_pwa": true,
+    "live_ws_sync": false,
+    "adaptive_micro_policy": false
+  }
+}

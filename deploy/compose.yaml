@@ -1,0 +1,57 @@
+services:
+  lift-lab-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.runtime
+    image: lift-lab-runtime:latest
+    container_name: lift-lab-server
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      LIFT_LAB_HOST: "0.0.0.0"
+      LIFT_LAB_PORT: "8080"
+      LIFT_LAB_UI_DIST: /app/ui/dist
+      LIFT_LAB_DATA_DIR: /var/lib/lift-lab
+    expose:
+      - "8080"
+    volumes:
+      - lift_lab_data:/var/lib/lift-lab
+    networks:
+      lift-lab-net:
+        ipv4_address: 172.29.0.11
+
+  caddy-proxy:
+    image: caddy:2-alpine
+    container_name: lift-lab-caddy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - lift-lab-server
+    ports:
+      - "0.0.0.0:20643:8443"
+    volumes:
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
+      - lift_lab_caddy_data:/data
+      - lift_lab_caddy_config:/config
+    networks:
+      lift-lab-net:
+        ipv4_address: 172.29.0.10
+
+networks:
+  lift-lab-net:
+    name: lift-lab-net
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
+
+volumes:
+  lift_lab_data:
+    name: lift_lab_data
+  lift_lab_caddy_data:
+    name: lift_lab_caddy_data
+  lift_lab_caddy_config:
+    name: lift_lab_caddy_config

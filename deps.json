@@ -1,0 +1,100 @@
+{
+  "$schema": "./schemas/deps.schema.json",
+  "schema_version": 2,
+  "third_party": {
+    "dir": "$WS_ROOT/ws-libs",
+    "search_paths": [
+      "$WS_ROOT/ws-libs"
+    ],
+    "external_libs": {
+      "ws-error-cpp23": {
+        "type": "git",
+        "url": "https://github.com/ws-base-libs/ws-error-cpp23.git",
+        "ref": "v0.2.0",
+        "commit": "80710bca9c879d38c4c7cc814a3fe13ab8c89ddb",
+        "language": "cpp23",
+        "cmake_targets": [
+          "ws-error-cpp23",
+          "ws::error"
+        ],
+        "scope": "runtime",
+        "host_only": false,
+        "notes": "Header-only C++23 typed Error/Result primitive (compatible with native and Emscripten WASM presets)."
+      },
+      "ws-error-typescript": {
+        "type": "git",
+        "url": "https://github.com/ws-base-libs/ws-error-typescript.git",
+        "ref": "v0.1.0",
+        "commit": "6125847da2e3b09c8d0ee5c4a945d7641cc53d9d",
+        "language": "typescript",
+        "scope": "runtime",
+        "host_only": false,
+        "notes": "Strict-ESM TypeScript WsError/Result/createErrorDisplayMap primitive; also exact-pinned in ui/package.json."
+      },
+      "ws-bus-cpp23": {
+        "type": "git",
+        "url": "https://github.com/ws-base-libs/ws-bus-cpp23.git",
+        "ref": "v0.2.0",
+        "commit": "d20078dd29899cb536ff529fc3ab8d40f4cc2485",
+        "language": "cpp23",
+        "cmake_targets": [
+          "ws-bus-cpp23",
+          "ws::bus"
+        ],
+        "scope": "runtime",
+        "host_only": true,
+        "notes": "C++23 typed event broadcast, single-handler directed command bus, and bounded RingBuffer."
+      },
+      "ws-config-cpp23": {
+        "type": "git",
+        "url": "https://github.com/ws-base-libs/ws-config-cpp23.git",
+        "ref": "v0.2.0",
+        "commit": "81d9295b96f2eb032d399888bf62cbf2e0b2c2a3",
+        "language": "cpp23",
+        "cmake_targets": [
+          "ws-config-cpp23",
+          "ws::config"
+        ],
+        "scope": "runtime",
+        "host_only": true,
+        "notes": "C++23 three-tier JSON config loader, whitelist validator, and hot-reload ConfigDiff engine."
+      }
+    },
+    "system_packages": {
+      "Catch2": {
+        "version": "3.7.1",
+        "min_version": "3.7.0",
+        "cmake_package": "Catch2",
+        "cmake_targets": [
+          "Catch2::Catch2",
+          "Catch2::Catch2WithMain"
+        ],
+        "scope": "test",
+        "host_only": true,
+        "notes": "Catch2 v3 provided inside ws-workspaces-cpp23-web (libcatch2-dev 3.7.1-0.6)."
+      },
+      "nlohmann_json": {
+        "version": "3.11.3",
+        "min_version": "3.11.0",
+        "cmake_package": "nlohmann_json",
+        "cmake_targets": [
+          "nlohmann_json::nlohmann_json"
+        ],
+        "scope": "runtime",
+        "host_only": true,
+        "notes": "nlohmann_json provided inside ws-workspaces-cpp23-web (nlohmann-json3-dev 3.11.3)."
+      },
+      "Boost": {
+        "version": "1.90.0",
+        "min_version": "1.83.0",
+        "cmake_package": "Boost",
+        "cmake_targets": [
+          "Boost::headers"
+        ],
+        "scope": "runtime",
+        "host_only": true,
+        "notes": "Header-only Boost.Asio and Boost.Beast provided inside ws-workspaces-cpp23-web (Boost 1.90.0)."
+      }
+    }
+  }
+}

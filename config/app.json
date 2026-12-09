@@ -1,0 +1,8 @@
+{
+  "bind_address": "127.0.0.1",
+  "port": 20600,
+  "static_dist_dir": "ui/dist",
+  "auth_mode": "local_single_user",
+  "max_payload_bytes": 1048576,
+  "ui_config_path": "config/ui.json"
+}

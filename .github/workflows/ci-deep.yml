@@ -1,0 +1,166 @@
+name: CI Deep Gate
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    tags:
+      - "phase/*"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WS_WORKSPACE: cpp23-web
+  pnpm_config_store_dir: /tmp/.pnpm-store
+
+jobs:
+  fast-gate:
+    name: Fast Gate
+    uses: ./.github/workflows/ci-fast.yml
+
+  cpp-clang-debug:
+    name: C++23 Build & Test (clang-debug)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Build and test (clang-debug)
+        run: ./scripts/build.sh clang-debug && ./scripts/test.sh clang-debug
+
+  cpp-asan:
+    name: C++23 Build & Test (asan)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Build and test (asan)
+        run: ./scripts/build.sh asan && ./scripts/test.sh asan
+
+  cpp-tsan:
+    name: C++23 Build & Test (tsan)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Build and test (tsan)
+        run: ./scripts/build.sh tsan && ./scripts/test.sh tsan
+
+  wasm-parity:
+    name: C++ / WASM Parity Tests
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Build WASM target and run parity suite
+        run: ./scripts/build.sh wasm && ./scripts/test_wasm_parity.sh
+
+  ui-e2e:
+    name: UI End-to-End Tests (Playwright)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Protobuf bindings
+        run: ./scripts/gen_proto.sh
+
+      - name: Build server and UI
+        run: ./scripts/build.sh debug && ./scripts/build_ui.sh
+
+      - name: Run Playwright E2E suite against live server
+        run: |
+          set -euo pipefail
+          LIFT_LAB_HOST=127.0.0.1 LIFT_LAB_PORT=20600 ./build/debug/lift-lab-server --config config/app.json &
+          SERVER_PID=$!
+          cleanup() {
+            if kill -0 "${SERVER_PID}" 2>/dev/null; then
+              kill -TERM "${SERVER_PID}" 2>/dev/null || true
+              wait "${SERVER_PID}" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:20600/health >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+              echo "ERROR: lift-lab-server exited before becoming healthy" >&2
+              exit 1
+            fi
+            sleep 0.5
+          done
+          if [ "${ready}" -ne 1 ]; then
+            echo "ERROR: lift-lab-server failed to respond on http://127.0.0.1:20600/health" >&2
+            exit 1
+          fi
+
+          PLAYWRIGHT_BASE_URL=http://127.0.0.1:20600 ./scripts/test_ui.sh e2e
+
+  runtime-image:
+    name: Runtime Container Image Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build runtime container image
+        run: docker build --build-arg WORKSPACE_IMAGE=ghcr.io/ws-workspaces/cpp23-web:latest -f deploy/Dockerfile.runtime -t lift-lab-runtime:ci .
+
+      - name: Verify runtime image artifacts and zero build toolchains
+        run: |
+          docker run --rm --entrypoint sh lift-lab-runtime:ci -c '
+            for bin in g++ gcc clang++ clang cmake ninja node pnpm npm emcc em++; do
+              if command -v "$bin" >/dev/null 2>&1; then
+                echo "ERROR: forbidden build tool found in runtime image: $bin" >&2
+                exit 1
+              fi
+            done
+            if [ ! -x /app/bin/lift-lab-server ]; then
+              echo "ERROR: missing executable /app/bin/lift-lab-server" >&2
+              exit 1
+            fi
+            for path in /app/ui/dist/index.html /app/config/app.json; do
+              if [ ! -f "$path" ]; then
+                echo "ERROR: missing required runtime artifact: $path" >&2
+                exit 1
+              fi
+            done
+          '

@@ -1,0 +1,170 @@
+import { createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { DEFAULT_UI_CONFIG, fetchUiRuntimeConfig } from "@/config/uiConfig";
+import { registerServiceWorker } from "@/pwa/registerSw";
+import { RootShellLayout } from "@/routes/__root";
+import {
+  AnalyticsRouteView,
+  DashboardRouteView,
+  NotFoundView,
+  ProgramsRouteView,
+  RegistryRouteView,
+  SyncRouteView,
+  TodayWorkoutRouteView,
+} from "@/routes/index";
+import {
+  getStorageSummary,
+  loadCachedUiConfig,
+  loadShellPreferences,
+  saveCachedUiConfig,
+} from "@/storage/db";
+import { applyThemeToDocument, useShellStore } from "@/stores/shellStore";
+import "./styles/tokens.css";
+
+const rootRoute = createRootRoute({
+  component: RootShellLayout,
+  notFoundComponent: NotFoundView,
+});
+
+const indexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/",
+  component: DashboardRouteView,
+});
+
+const todayWorkoutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/workout/today",
+  component: TodayWorkoutRouteView,
+});
+
+const programsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/programs",
+  component: ProgramsRouteView,
+});
+
+const registryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/registry",
+  component: RegistryRouteView,
+});
+
+const analyticsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/analytics",
+  component: AnalyticsRouteView,
+});
+
+const syncRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sync",
+  component: SyncRouteView,
+});
+
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  todayWorkoutRoute,
+  programsRoute,
+  registryRoute,
+  analyticsRoute,
+  syncRoute,
+]);
+
+export const router = createRouter({
+  routeTree,
+  defaultNotFoundComponent: NotFoundView,
+});
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}
+
+export async function bootstrapShell(): Promise<void> {
+  const store = useShellStore.getState();
+  applyThemeToDocument(store.resolvedTheme);
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", () => {
+      useShellStore.getState().setOnline(true);
+    });
+    window.addEventListener("offline", () => {
+      useShellStore.getState().setOnline(false);
+    });
+  }
+
+  // 1. Hydrate local user preferences and last known validated /config/ui from Dexie v1.
+  const [prefsResult, cachedConfigResult] = await Promise.all([
+    loadShellPreferences(),
+    loadCachedUiConfig(),
+  ]);
+
+  const savedPrefs = prefsResult.ok ? prefsResult.value : null;
+  useShellStore.getState().markHydrated(savedPrefs);
+
+  const cachedConfig = cachedConfigResult.ok ? (cachedConfigResult.value?.config ?? null) : null;
+  if (cachedConfig !== null) {
+    useShellStore.getState().applyFallbackConfig(cachedConfig, "cached");
+  }
+
+  // 2. Fetch live /config/ui when online; fall back cleanly to Dexie/default when offline.
+  const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+  if (isOffline) {
+    if (cachedConfig !== null) {
+      useShellStore.getState().applyFallbackConfig(cachedConfig, "cached");
+    } else {
+      useShellStore.getState().applyFallbackConfig(DEFAULT_UI_CONFIG, "default");
+    }
+  } else {
+    const liveConfigResult = await fetchUiRuntimeConfig("/config/ui");
+    if (liveConfigResult.ok) {
+      const liveConfig = liveConfigResult.value;
+      useShellStore.getState().applyLiveConfig(liveConfig);
+
+      // Apply server defaults only when user has not persisted preferences yet.
+      if (savedPrefs === null) {
+        useShellStore.getState().setTheme(liveConfig.default_theme, { persist: false });
+        useShellStore.getState().setWeightUnit(liveConfig.default_weight_unit, { persist: false });
+      }
+
+      await saveCachedUiConfig(liveConfig);
+    } else if (liveConfigResult.error.code === "ConfigNetworkError") {
+      if (cachedConfig !== null) {
+        useShellStore.getState().applyFallbackConfig(cachedConfig, "cached");
+      } else {
+        useShellStore.getState().applyFallbackConfig(DEFAULT_UI_CONFIG, "default");
+      }
+    } else {
+      // Dev Fail-Loud rule: surface schema/unknown-key/JSON/HTTP errors immediately.
+      useShellStore.getState().setConfigError(liveConfigResult.error);
+    }
+  }
+
+  // 3. Publish Dexie v1 table summary into the shell store.
+  const summaryResult = await getStorageSummary();
+  if (summaryResult.ok) {
+    useShellStore.getState().setStorageSummary(summaryResult.value);
+  }
+
+  // 4. Register custom Service Worker for offline Airplane-Mode shell caching.
+  void registerServiceWorker((swState) => {
+    useShellStore.getState().setSwState({
+      status: swState.status,
+      cacheVersion: swState.cacheVersion,
+      cachedAssetCount: swState.cachedAssetCount,
+    });
+  });
+}
+
+const rootElement = document.getElementById("root");
+if (rootElement !== null) {
+  createRoot(rootElement).render(
+    <StrictMode>
+      <RouterProvider router={router} />
+    </StrictMode>,
+  );
+  void bootstrapShell();
+}
