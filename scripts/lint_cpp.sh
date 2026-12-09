@@ -83,6 +83,9 @@ if [ ! -f "${TIDY_BUILD_DIR}/compile_commands.json" ]; then
   cmake --preset clang-debug >/dev/null
 fi
 
+echo "==> generating user_types.h for clang-tidy"
+cmake --build "${TIDY_BUILD_DIR}" --target lift_lab_generate_user_types >/dev/null
+
 echo "==> clang-tidy (${#TU_FILES[@]} translation units)"
 clang-tidy \
   -p "${TIDY_BUILD_DIR}" \
