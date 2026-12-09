@@ -345,3 +345,14 @@
   - Non-blocking polish items logged for future cleanup: `.dockerignore` build-context exclusions, `ListExercisesResponse.pinned_notes` active-only doc note, `kNone` / `,slot_index=` error-string wording, and case-insensitive `-R` filter in `tests/stage_1_2_user_test.md`.
 - **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-10`).
 - **Stage `1.2` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `1.3` — Desktop Authoring UI (`/registry`, `/programs`)** (Phase 1 Final Stage).
+
+---
+
+### Task `1.3.1` — Shared TS Protobuf HTTP Client, Error Display Map, Dexie v1 Cache & `catalogStore` (`2026-12-10`)
+- **Handoff:** `tmp/handoff/1.3.1.md`
+- **Deliverables:**
+  - Created clean domain projection types (`ui/src/api/types.ts`, zero `generated/proto` imports), typed `ws-error-typescript` display map with mandatory fallback arm (`ui/src/api/errorMap.ts`), and canonical binary Protobuf HTTP client (`ui/src/api/client.ts` — sole module importing `@/generated/proto/*_pb`, covering all 12 `/api/v1/*` routes with `X-Correlation-Id`, `AbortController` timeout, and Protobuf + JSON/text error decoding).
+  - Extended Dexie v1 (`ui/src/storage/db.ts`, schema version `1` preserved) with defensive `appMeta` read-through snapshot cache helpers (`loadCachedCatalogSnapshot`/`saveCachedCatalogSnapshot`, `loadCachedProgramsSnapshot`/`saveCachedProgramsSnapshot`).
+  - Implemented pessimistic Zustand store (`ui/src/stores/catalogStore.ts`) with 4-state UX modeling, live/cache fallback on network/timeout errors, and pure selectors (`selectResolvedExercises`, `selectDefaultEquipmentProfile`, `selectMuscleGroupById`).
+  - Authored Vitest L1 contract suite (`ui/tests/catalog_contract.test.ts`, `9/9` suites testing real `@bufbuild/protobuf` binary wire payloads across all 12 routes, error decoding/fallback arm, pessimistic store mutations, and selectors).
+- **Self-Verify (Gates 1–2):** **PASS** — `gen_proto.sh` (`--network=none`) clean; `lint_ui.sh` (`biome` 27 files + strict `tsc --noEmit`) clean; `build_ui.sh` **`136.70 KiB`** gzipped (`≤ 500 KiB`); `test_ui.sh unit` `22/22` passed in `203 ms`.
