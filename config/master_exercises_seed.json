@@ -1,0 +1,534 @@
+{
+  "schema_version": 1,
+  "muscle_groups": [
+    {
+      "id": "chest",
+      "name": "Chest",
+      "region": "upper_push",
+      "default_recovery_hours": 48,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 4
+    },
+    {
+      "id": "upper_back",
+      "name": "Upper Back",
+      "region": "upper_pull",
+      "default_recovery_hours": 48,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 4
+    },
+    {
+      "id": "lats",
+      "name": "Lats",
+      "region": "upper_pull",
+      "default_recovery_hours": 48,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 4
+    },
+    {
+      "id": "front_delts",
+      "name": "Front Delts",
+      "region": "upper_push",
+      "default_recovery_hours": 36,
+      "default_min_freq_per_week": 1,
+      "default_max_freq_per_week": 4
+    },
+    {
+      "id": "side_delts",
+      "name": "Side Delts",
+      "region": "upper_push",
+      "default_recovery_hours": 24,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 6
+    },
+    {
+      "id": "rear_delts",
+      "name": "Rear Delts",
+      "region": "upper_pull",
+      "default_recovery_hours": 24,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 6
+    },
+    {
+      "id": "biceps",
+      "name": "Biceps",
+      "region": "arms",
+      "default_recovery_hours": 36,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 5
+    },
+    {
+      "id": "triceps",
+      "name": "Triceps",
+      "region": "arms",
+      "default_recovery_hours": 36,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 5
+    },
+    {
+      "id": "quads",
+      "name": "Quadriceps",
+      "region": "lower_quad",
+      "default_recovery_hours": 72,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 3
+    },
+    {
+      "id": "hamstrings",
+      "name": "Hamstrings",
+      "region": "lower_hinge",
+      "default_recovery_hours": 72,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 3
+    },
+    {
+      "id": "glutes",
+      "name": "Glutes",
+      "region": "lower_hinge",
+      "default_recovery_hours": 60,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 4
+    },
+    {
+      "id": "calves",
+      "name": "Calves",
+      "region": "calves_forearms",
+      "default_recovery_hours": 24,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 6
+    },
+    {
+      "id": "forearms",
+      "name": "Forearms",
+      "region": "calves_forearms",
+      "default_recovery_hours": 24,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 5
+    },
+    {
+      "id": "abs",
+      "name": "Abdominals",
+      "region": "core",
+      "default_recovery_hours": 24,
+      "default_min_freq_per_week": 2,
+      "default_max_freq_per_week": 5
+    }
+  ],
+  "master_exercises": [
+    {
+      "id": "ex-barbell-bench-press",
+      "canonical_name": "Barbell Bench Press",
+      "movement_pattern": "horizontal_push",
+      "equipment_category": "barbell",
+      "primary_muscle_group_id": "chest",
+      "secondary_muscles": [
+        { "muscle_group_id": "triceps", "volume_weight": 0.5 },
+        { "muscle_group_id": "front_delts", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "flat_press_mid_range_barbell",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-incline-dumbbell-press",
+      "canonical_name": "Incline Dumbbell Press",
+      "movement_pattern": "horizontal_push",
+      "equipment_category": "dumbbell",
+      "primary_muscle_group_id": "chest",
+      "secondary_muscles": [
+        { "muscle_group_id": "front_delts", "volume_weight": 0.5 },
+        { "muscle_group_id": "triceps", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "incline_30deg_converging_press",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-machine-chest-press",
+      "canonical_name": "Machine Chest Press",
+      "movement_pattern": "horizontal_push",
+      "equipment_category": "machine",
+      "primary_muscle_group_id": "chest",
+      "secondary_muscles": [
+        { "muscle_group_id": "triceps", "volume_weight": 0.5 },
+        { "muscle_group_id": "front_delts", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "stabilized_converging_horizontal_press",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-cable-chest-fly",
+      "canonical_name": "Cable Chest Fly",
+      "movement_pattern": "isolation",
+      "equipment_category": "cable",
+      "primary_muscle_group_id": "chest",
+      "secondary_muscles": [
+        { "muscle_group_id": "front_delts", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "constant_tension_horizontal_adduction",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-weighted-pull-up",
+      "canonical_name": "Weighted Pull-Up",
+      "movement_pattern": "vertical_pull",
+      "equipment_category": "bodyweight",
+      "primary_muscle_group_id": "lats",
+      "secondary_muscles": [
+        { "muscle_group_id": "biceps", "volume_weight": 0.5 },
+        { "muscle_group_id": "upper_back", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "pronated_vertical_pull_long_length",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-cable-lat-pulldown",
+      "canonical_name": "Cable Lat Pulldown",
+      "movement_pattern": "vertical_pull",
+      "equipment_category": "cable",
+      "primary_muscle_group_id": "lats",
+      "secondary_muscles": [
+        { "muscle_group_id": "biceps", "volume_weight": 0.5 },
+        { "muscle_group_id": "upper_back", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "seated_stabilized_vertical_pull",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-barbell-bent-over-row",
+      "canonical_name": "Barbell Bent-Over Row",
+      "movement_pattern": "horizontal_pull",
+      "equipment_category": "barbell",
+      "primary_muscle_group_id": "upper_back",
+      "secondary_muscles": [
+        { "muscle_group_id": "lats", "volume_weight": 0.5 },
+        { "muscle_group_id": "biceps", "volume_weight": 0.5 },
+        { "muscle_group_id": "rear_delts", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "hip_hinged_freeweight_horizontal_row",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-chest-supported-machine-row",
+      "canonical_name": "Chest-Supported Machine Row",
+      "movement_pattern": "horizontal_pull",
+      "equipment_category": "machine",
+      "primary_muscle_group_id": "upper_back",
+      "secondary_muscles": [
+        { "muscle_group_id": "lats", "volume_weight": 0.5 },
+        { "muscle_group_id": "rear_delts", "volume_weight": 0.5 },
+        { "muscle_group_id": "biceps", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "chest_braced_scapular_retraction_row",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-seated-cable-row",
+      "canonical_name": "Seated Cable Row",
+      "movement_pattern": "horizontal_pull",
+      "equipment_category": "cable",
+      "primary_muscle_group_id": "upper_back",
+      "secondary_muscles": [
+        { "muscle_group_id": "lats", "volume_weight": 0.5 },
+        { "muscle_group_id": "biceps", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "neutral_grip_horizontal_cable_pull",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-straight-arm-cable-pulldown",
+      "canonical_name": "Straight-Arm Cable Pulldown",
+      "movement_pattern": "isolation",
+      "equipment_category": "cable",
+      "primary_muscle_group_id": "lats",
+      "secondary_muscles": [],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "shoulder_extension_lat_isolation",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-barbell-overhead-press",
+      "canonical_name": "Barbell Overhead Press",
+      "movement_pattern": "vertical_push",
+      "equipment_category": "barbell",
+      "primary_muscle_group_id": "front_delts",
+      "secondary_muscles": [
+        { "muscle_group_id": "triceps", "volume_weight": 0.5 },
+        { "muscle_group_id": "side_delts", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "standing_strict_vertical_press",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-seated-dumbbell-shoulder-press",
+      "canonical_name": "Seated Dumbbell Shoulder Press",
+      "movement_pattern": "vertical_push",
+      "equipment_category": "dumbbell",
+      "primary_muscle_group_id": "front_delts",
+      "secondary_muscles": [
+        { "muscle_group_id": "triceps", "volume_weight": 0.5 },
+        { "muscle_group_id": "side_delts", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "high_incline_seated_vertical_press",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-cable-lateral-raise",
+      "canonical_name": "Cable Lateral Raise",
+      "movement_pattern": "isolation",
+      "equipment_category": "cable",
+      "primary_muscle_group_id": "side_delts",
+      "secondary_muscles": [],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "lengthened_bias_shoulder_abduction",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-reverse-pec-deck-fly",
+      "canonical_name": "Reverse Pec Deck Fly",
+      "movement_pattern": "isolation",
+      "equipment_category": "machine",
+      "primary_muscle_group_id": "rear_delts",
+      "secondary_muscles": [
+        { "muscle_group_id": "upper_back", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "horizontal_abduction_rear_delt_isolation",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-ez-bar-preacher-curl",
+      "canonical_name": "EZ-Bar Preacher Curl",
+      "movement_pattern": "isolation",
+      "equipment_category": "specialty",
+      "primary_muscle_group_id": "biceps",
+      "secondary_muscles": [
+        { "muscle_group_id": "forearms", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "shortened_to_mid_braced_elbow_flexion",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-incline-dumbbell-curl",
+      "canonical_name": "Incline Dumbbell Curl",
+      "movement_pattern": "isolation",
+      "equipment_category": "dumbbell",
+      "primary_muscle_group_id": "biceps",
+      "secondary_muscles": [
+        { "muscle_group_id": "forearms", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "long_head_lengthened_elbow_flexion",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-dumbbell-hammer-curl",
+      "canonical_name": "Dumbbell Hammer Curl",
+      "movement_pattern": "isolation",
+      "equipment_category": "dumbbell",
+      "primary_muscle_group_id": "forearms",
+      "secondary_muscles": [
+        { "muscle_group_id": "biceps", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "neutral_grip_brachioradialis_flexion",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-cable-triceps-pushdown",
+      "canonical_name": "Cable Triceps Pushdown",
+      "movement_pattern": "isolation",
+      "equipment_category": "cable",
+      "primary_muscle_group_id": "triceps",
+      "secondary_muscles": [],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "neutral_shoulder_elbow_extension",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-overhead-cable-triceps-extension",
+      "canonical_name": "Overhead Cable Triceps Extension",
+      "movement_pattern": "isolation",
+      "equipment_category": "cable",
+      "primary_muscle_group_id": "triceps",
+      "secondary_muscles": [],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "overhead_long_head_triceps_stretch",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-weighted-parallel-bar-dip",
+      "canonical_name": "Weighted Parallel Bar Dip",
+      "movement_pattern": "horizontal_push",
+      "equipment_category": "bodyweight",
+      "primary_muscle_group_id": "triceps",
+      "secondary_muscles": [
+        { "muscle_group_id": "chest", "volume_weight": 0.5 },
+        { "muscle_group_id": "front_delts", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "upright_compound_elbow_extension_press",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-barbell-back-squat",
+      "canonical_name": "Barbell Back Squat",
+      "movement_pattern": "squat",
+      "equipment_category": "barbell",
+      "primary_muscle_group_id": "quads",
+      "secondary_muscles": [
+        { "muscle_group_id": "glutes", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "high_bar_bilateral_knee_dominant_squat",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-hack-squat-machine",
+      "canonical_name": "Hack Squat Machine",
+      "movement_pattern": "squat",
+      "equipment_category": "machine",
+      "primary_muscle_group_id": "quads",
+      "secondary_muscles": [
+        { "muscle_group_id": "glutes", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "back_supported_deep_knee_flexion_squat",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-smith-machine-split-squat",
+      "canonical_name": "Smith Machine Bulgarian Split Squat",
+      "movement_pattern": "lunge",
+      "equipment_category": "smith_machine",
+      "primary_muscle_group_id": "quads",
+      "secondary_muscles": [
+        { "muscle_group_id": "glutes", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "guided_unilateral_knee_hip_flexion",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-machine-leg-extension",
+      "canonical_name": "Machine Leg Extension",
+      "movement_pattern": "isolation",
+      "equipment_category": "machine",
+      "primary_muscle_group_id": "quads",
+      "secondary_muscles": [],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "rectus_femoris_seated_knee_extension",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-barbell-romanian-deadlift",
+      "canonical_name": "Barbell Romanian Deadlift",
+      "movement_pattern": "hinge",
+      "equipment_category": "barbell",
+      "primary_muscle_group_id": "hamstrings",
+      "secondary_muscles": [
+        { "muscle_group_id": "glutes", "volume_weight": 0.5 },
+        { "muscle_group_id": "upper_back", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "lengthened_hip_hinge_posterior_chain",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-seated-leg-curl",
+      "canonical_name": "Seated Leg Curl",
+      "movement_pattern": "isolation",
+      "equipment_category": "machine",
+      "primary_muscle_group_id": "hamstrings",
+      "secondary_muscles": [],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "hip_flexed_long_length_knee_flexion",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-barbell-hip-thrust",
+      "canonical_name": "Barbell Hip Thrust",
+      "movement_pattern": "hinge",
+      "equipment_category": "barbell",
+      "primary_muscle_group_id": "glutes",
+      "secondary_muscles": [
+        { "muscle_group_id": "hamstrings", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": true,
+      "biomechanical_profile": "shortened_peak_hip_extension_bridge",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-kettlebell-reverse-lunge",
+      "canonical_name": "Kettlebell Reverse Lunge",
+      "movement_pattern": "lunge",
+      "equipment_category": "kettlebell",
+      "primary_muscle_group_id": "glutes",
+      "secondary_muscles": [
+        { "muscle_group_id": "quads", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "unilateral_hip_dominant_reverse_lunge",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-standing-calf-raise",
+      "canonical_name": "Standing Machine Calf Raise",
+      "movement_pattern": "isolation",
+      "equipment_category": "machine",
+      "primary_muscle_group_id": "calves",
+      "secondary_muscles": [],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "straight_knee_gastrocnemius_plantarflexion",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-hanging-leg-raise",
+      "canonical_name": "Hanging Leg Raise",
+      "movement_pattern": "core",
+      "equipment_category": "bodyweight",
+      "primary_muscle_group_id": "abs",
+      "secondary_muscles": [
+        { "muscle_group_id": "forearms", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "pelvic_tilt_flexion_lower_ab_bias",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-cable-crunch",
+      "canonical_name": "Kneeling Cable Crunch",
+      "movement_pattern": "core",
+      "equipment_category": "cable",
+      "primary_muscle_group_id": "abs",
+      "secondary_muscles": [],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "loaded_thoracic_spinal_flexion",
+      "created_at_epoch_ms": 1700000000000
+    },
+    {
+      "id": "ex-farmers-carry",
+      "canonical_name": "Dumbbell Farmer's Carry",
+      "movement_pattern": "carry",
+      "equipment_category": "dumbbell",
+      "primary_muscle_group_id": "forearms",
+      "secondary_muscles": [
+        { "muscle_group_id": "upper_back", "volume_weight": 0.5 },
+        { "muscle_group_id": "abs", "volume_weight": 0.5 }
+      ],
+      "is_benchmark_eligible": false,
+      "biomechanical_profile": "loaded_locomotion_grip_and_trunk_brace",
+      "created_at_epoch_ms": 1700000000000
+    }
+  ]
+}

@@ -137,6 +137,26 @@ else()
   )
   lift_lab_enable_warnings(lift_lab_persistence_system)
 
+  # Catalog & Program system (domain validation, seeding, balance preview; communicates with persistence only via ws::Bus).
+  add_library(lift_lab_catalog_program_system STATIC
+    src/systems/catalog_program/catalog_program_system.cpp
+  )
+  add_library(lift_lab::catalog_program_system ALIAS lift_lab_catalog_program_system)
+  target_compile_features(lift_lab_catalog_program_system PUBLIC cxx_std_23)
+  target_include_directories(lift_lab_catalog_program_system
+    PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(lift_lab_catalog_program_system
+    PUBLIC
+      ws::error
+      ws::bus
+      lift_lab::core
+    PRIVATE
+      nlohmann_json::nlohmann_json
+  )
+  lift_lab_enable_warnings(lift_lab_catalog_program_system)
+
   # Artifact 1 + 3: public user_api.h + hidden Pimpl src/app/app_api.cpp.
   # src/ and system targets are strictly PRIVATE so user code cannot include internal headers.
   add_library(lift_lab_user_api STATIC
@@ -300,6 +320,24 @@ else()
     lift_lab_enable_warnings(lift_lab_persistence_system_test)
 
     catch_discover_tests(lift_lab_persistence_system_test
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
+    add_executable(lift_lab_catalog_program_system_test
+      tests/cpp/catalog_program_system_test.cpp
+    )
+    target_compile_features(lift_lab_catalog_program_system_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_catalog_program_system_test
+      PRIVATE
+        lift_lab::catalog_program_system
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_catalog_program_system_test)
+
+    catch_discover_tests(lift_lab_catalog_program_system_test
       DISCOVERY_MODE PRE_TEST
       PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"

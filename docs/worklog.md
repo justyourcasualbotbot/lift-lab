@@ -301,3 +301,13 @@
   - Authored standalone Catch2 suite `tests/cpp/persistence_system_test.cpp` covering migration idempotency, append-only triggers & API enforcement, lossless round-trips, multi-user `user_id` isolation, concurrent TSan safety, and the 1-year volume/latency budget.
 - **Self-Verify (Gates 1–2):** **PASS** — `debug` (`38/38`, `0.26s`), `clang-debug` (`38/38`, `0.26s`), `asan` (`38/38`, `1.12s`, 0 leaks/UB), `tsan` (`38/38`, `1.15s`, 0 races), `wasm` (0 warnings), and `lint_cpp.sh` (`clang-format` 29 files + `clang-tidy` 16 TUs) all clean.
 - **1-Year Budget Measurements (200 sessions / 4,000 sets / 5,000 clusters):** SQLite footprint **1.45 MB** (`<= 30 MB` CI / `< 15 MB` target); analytics window query **2.92 ms** (90d) / **11.46 ms** (365d) in `debug` (`9.67 ms` / `36.36 ms` in `asan`; `20.42 ms` / `82.04 ms` in `tsan` — all `< 150 ms`).
+
+---
+
+### Task `1.2.2` — `catalog_program` C++23 System & Baseline Exercise Seed (`2026-12-09`)
+- **Handoff:** `tmp/handoff/1.2.2.md`
+- **Deliverables:**
+  - Authored deterministic baseline seed `config/master_exercises_seed.json` (`14` canonical muscle groups, `32` append-only master exercises: `15` benchmark-eligible, `17` non-benchmarkable; all validated via `lift_core::validate_master_exercise`).
+  - Implemented `lift_lab::catalog_program` (`src/systems/catalog_program/{catalog_program_types.hpp, catalog_program_system.{hpp,cpp}}`, target `lift_lab::catalog_program_system` — zero link to `persistence_system` or `SQLite3`, bus-only via `persistence_types.hpp`) with all 12 `ws::Bus` request/reply handlers, startup idempotent seeding, default `EquipmentSetupProfile` auto-population on program slots, benchmark eligibility & `default_intensifier == kNone` enforcement, mesocycle progression loop (`Initial → Intense → Deload → Benchmark → Initial`), `planned_balance` computation via `lift_core`, and 8 typed bus events.
+  - Authored standalone Catch2 suite `tests/cpp/catalog_program_system_test.cpp` (8 test suites against an in-process `ws::Bus` with simulated in-memory persistence handlers).
+- **Self-Verify (Gates 1–2):** **PASS** — `debug` (`46/46`, `0.29s`), `clang-debug` (`46/46`, `0.29s`), `asan` (`46/46`, `1.40s`, 0 leaks/UB), `tsan` (`46/46`, `1.44s`, 0 races), `wasm` (0 warnings), and `lint_cpp.sh` (`clang-format` 33 files + `clang-tidy` 18 TUs) all clean.
