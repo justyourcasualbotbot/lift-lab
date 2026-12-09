@@ -332,3 +332,16 @@
 - **Gate 2 — Unit & Budget Tests:** **PASS** — `48/48` Catch2 tests (`persistence` incl. 1-year **1.45 MB** SQLite footprint `≤ 30 MB` and **2.92 ms** 90d / **11.46 ms** 365d window queries `< 150 ms`; `catalog_program` standalone against simulated persistence; `lift_core`; `config`; `transport`; `app_boundary`) and `13/13` UI Vitest unit tests passed.
 - **Gate 3 — Full-App Integration, Multi-Toolchain, Sanitizers & Runtime Image:** **PASS** — `./scripts/test.sh integration` (`2/2`, `0.04s`), `asan` (`48/48`, `1.76s`, 0 leaks/UB), `tsan` (`48/48`, `1.54s`, 0 races), `clang-debug` (`48/48`, `0.34s`), `wasm` + `scripts/test_wasm_parity.sh` (`3/3`), and live `deploy/Dockerfile.runtime` (`193 MB` `< 250 MB`, non-root `liftlab`, serving `/health` + `/api/v1/registry/*`) all green.
 - **Stage `1.2` Status:** **Gates 1–3 PASS** — paused at **Stage `1.2` Gate-4 Token-Check Pause**, ready for Gate-4A execution of `tests/stage_1_2_user_test.md` + Blind Cold-Consumer HTTP/Protobuf CLI Sandbox on lead go-ahead.
+
+---
+
+## Stage `1.2` Gate 4 Closure (`2026-12-10`)
+
+- **Gate 4A (Testing & Blind Cold-Consumer HTTP/Protobuf Sandbox Sub-Agent):** **PASS** across all checklist pillars (`Prereqs`, `P1.1`, `P1.2`, `P2.1`, `P2.2`, `P3.1`) and blind cold-consumer cross-language sandbox tests (`tmp/handoff/gate4_stage_1_2.md`):
+  - `deps.json` valid (`Catch2`, `nlohmann_json`, `Boost`, `SQLite3`, `Protobuf`); offline `gen_proto.sh` clean (`6.11 s`, zero diff).
+  - Native `debug` (`0.34 s`), `clang-debug` (`0.34 s`), `asan` (`1.85 s`, 0 leaks/UB), `tsan` (`1.55 s`, 0 races): `48/48` Catch2 passed each; `wasm` `liblift_core.a` clean; `lint_cpp.sh` clean (`36` fmt + `20` tidy TUs); `./scripts/test.sh integration` `2/2` (`0.04 s`); 1-year persistence budget Test `#37` passed in `0.08 s` (`debug`) / `0.21 s` (`asan`) / `0.45 s` (`tsan`).
+  - Slim runtime container (`deploy/Dockerfile.runtime`): `193 MB` unpacked / `48.21 MiB` compressed (`< 250 MB`), `uid=999(liftlab)`, zero build toolchains, `/app/migrations/0001_initial.sql` present, all 4 live HTTP probes passed (`/health` `healthy_systems: 4`, `/api/v1/registry/muscle-groups` `14` items, `/api/v1/registry/exercises` `4371 B` binary Protobuf, `/api/v1/programs?user_id=other_user` `403`).
+  - Blind Cold-Consumer Sandbox (`tmp/sandbox/stage_1_2/`): Node 24 ESM + `@bufbuild/protobuf` v2 CLI passed `13/13` `--demo` checks (all 12 `/api/v1/*` routes over binary `application/x-protobuf` + ProtoJSON parity + `CatalogApiErrorResponse` on `403`/`404`/`409`/`422` + `SIGTERM` restart SQLite WAL persistence) and scripted interactive REPL; `~/.portmap/registry.json` untouched and working tree clean.
+  - Non-blocking polish items logged for future cleanup: `.dockerignore` build-context exclusions, `ListExercisesResponse.pinned_notes` active-only doc note, `kNone` / `,slot_index=` error-string wording, and case-insensitive `-R` filter in `tests/stage_1_2_user_test.md`.
+- **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-10`).
+- **Stage `1.2` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `1.3` — Desktop Authoring UI (`/registry`, `/programs`)** (Phase 1 Final Stage).
