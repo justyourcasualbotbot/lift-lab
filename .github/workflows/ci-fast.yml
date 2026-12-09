@@ -19,7 +19,7 @@ jobs:
     name: Proto Codegen & API Projection
     runs-on: ubuntu-latest
     container:
-      image: ws-workspaces-cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
       options: --init --shm-size=1g --security-opt seccomp=unconfined
     steps:
       - name: Checkout repository
@@ -35,7 +35,7 @@ jobs:
     name: C++23 Build & Test (debug)
     runs-on: ubuntu-latest
     container:
-      image: ws-workspaces-cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
       options: --init --shm-size=1g --security-opt seccomp=unconfined
     steps:
       - name: Checkout repository
@@ -51,7 +51,7 @@ jobs:
     name: C++23 Emscripten Build (wasm)
     runs-on: ubuntu-latest
     container:
-      image: ws-workspaces-cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
       options: --init --shm-size=1g --security-opt seccomp=unconfined
     steps:
       - name: Checkout repository
@@ -67,7 +67,7 @@ jobs:
     name: C++23 Lint (clang-format & clang-tidy)
     runs-on: ubuntu-latest
     container:
-      image: ws-workspaces-cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
       options: --init --shm-size=1g --security-opt seccomp=unconfined
     steps:
       - name: Checkout repository
@@ -83,7 +83,7 @@ jobs:
     name: UI Lint, Build & Unit Tests
     runs-on: ubuntu-latest
     container:
-      image: ws-workspaces-cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
       options: --init --shm-size=1g --security-opt seccomp=unconfined
     steps:
       - name: Checkout repository

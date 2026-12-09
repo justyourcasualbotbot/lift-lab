@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
+ARG WORKSPACE_IMAGE=ws-workspaces-cpp23-web:latest
 
 # ==============================================================================
 # Stage 1: Builder (isolated ws-workspaces-cpp23-web toolchain image)
 # ==============================================================================
-FROM ws-workspaces-cpp23-web:latest AS builder
+FROM ${WORKSPACE_IMAGE} AS builder
 
 ENV WS_WORKSPACE=cpp23-web \
     HOME=/tmp \
