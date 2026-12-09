@@ -1,0 +1,483 @@
+syntax = "proto3";
+
+package liftlab.v1;
+
+import "common.proto";
+
+// Coarse anatomical grouping for muscle groups and volume balance rollups.
+enum MuscleRegion {
+  MUSCLE_REGION_UNSPECIFIED = 0;
+  MUSCLE_REGION_UPPER_PUSH = 1;
+  MUSCLE_REGION_UPPER_PULL = 2;
+  MUSCLE_REGION_LOWER_QUAD = 3;
+  MUSCLE_REGION_LOWER_HINGE = 4;
+  MUSCLE_REGION_CORE = 5;
+  MUSCLE_REGION_ARMS = 6;
+  MUSCLE_REGION_CALVES_FOREARMS = 7;
+  MUSCLE_REGION_FULL_BODY = 8;
+}
+
+// Primary biomechanical movement classification for an exercise.
+enum MovementPattern {
+  MOVEMENT_PATTERN_UNSPECIFIED = 0;
+  MOVEMENT_PATTERN_HORIZONTAL_PUSH = 1;
+  MOVEMENT_PATTERN_VERTICAL_PUSH = 2;
+  MOVEMENT_PATTERN_HORIZONTAL_PULL = 3;
+  MOVEMENT_PATTERN_VERTICAL_PULL = 4;
+  MOVEMENT_PATTERN_SQUAT = 5;
+  MOVEMENT_PATTERN_HINGE = 6;
+  MOVEMENT_PATTERN_LUNGE = 7;
+  MOVEMENT_PATTERN_ISOLATION = 8;
+  MOVEMENT_PATTERN_CARRY = 9;
+  MOVEMENT_PATTERN_CORE = 10;
+}
+
+// Broad equipment modality used to execute an exercise.
+enum EquipmentCategory {
+  EQUIPMENT_CATEGORY_UNSPECIFIED = 0;
+  EQUIPMENT_CATEGORY_BARBELL = 1;
+  EQUIPMENT_CATEGORY_DUMBBELL = 2;
+  EQUIPMENT_CATEGORY_CABLE = 3;
+  EQUIPMENT_CATEGORY_MACHINE = 4;
+  EQUIPMENT_CATEGORY_BODYWEIGHT = 5;
+  EQUIPMENT_CATEGORY_SMITH_MACHINE = 6;
+  EQUIPMENT_CATEGORY_KETTLEBELL = 7;
+  EQUIPMENT_CATEGORY_BAND = 8;
+  EQUIPMENT_CATEGORY_SPECIALTY = 9;
+}
+
+// Lifecycle status of a user-authored training program.
+enum ProgramStatus {
+  PROGRAM_STATUS_UNSPECIFIED = 0;
+  PROGRAM_STATUS_DRAFT = 1;
+  PROGRAM_STATUS_ACTIVE = 2;
+  PROGRAM_STATUS_COMPLETED = 3;
+  PROGRAM_STATUS_ARCHIVED = 4;
+}
+
+// Periodization phase within a mesocycle.
+enum MesocyclePhase {
+  MESOCYCLE_PHASE_UNSPECIFIED = 0;
+  MESOCYCLE_PHASE_INITIAL = 1;
+  MESOCYCLE_PHASE_INTENSE = 2;
+  MESOCYCLE_PHASE_DELOAD = 3;
+  MESOCYCLE_PHASE_BENCHMARK = 4;
+}
+
+// Execution structure governing how sets of an exercise slot are organized.
+enum ExerciseStructuralType {
+  EXERCISE_STRUCTURAL_TYPE_UNSPECIFIED = 0;
+  EXERCISE_STRUCTURAL_TYPE_STANDARD = 1;
+  EXERCISE_STRUCTURAL_TYPE_GIANT_SET = 2;
+  EXERCISE_STRUCTURAL_TYPE_MYOREP_MATCH = 3;
+  EXERCISE_STRUCTURAL_TYPE_SUPERSET = 4;
+}
+
+// Default set-level intensification technique applied to working sets.
+enum IntensifierType {
+  INTENSIFIER_TYPE_UNSPECIFIED = 0;
+  INTENSIFIER_TYPE_NONE = 1;
+  INTENSIFIER_TYPE_DROPSET = 2;
+  INTENSIFIER_TYPE_MYOREP = 3;
+  INTENSIFIER_TYPE_LONG_LENGTH_PARTIALS = 4;
+}
+
+// Distinguishes preparatory warmup sets from counted working sets.
+enum SetKind {
+  SET_KIND_UNSPECIFIED = 0;
+  SET_KIND_WARMUP = 1;
+  SET_KIND_WORKING = 2;
+}
+
+// Role of an individual cluster entry within a unified PerformedSet.
+enum SetClusterType {
+  SET_CLUSTER_TYPE_UNSPECIFIED = 0;
+  SET_CLUSTER_TYPE_PRIMARY = 1;
+  SET_CLUSTER_TYPE_DROPSET = 2;
+  SET_CLUSTER_TYPE_MYOREP_MINI = 3;
+  SET_CLUSTER_TYPE_MYOREP_MATCH_MINI = 4;
+  SET_CLUSTER_TYPE_LONG_LENGTH_PARTIAL = 5;
+}
+
+// Category of schedule deviation recorded against a planned split day.
+enum ScheduleAdjustmentKind {
+  SCHEDULE_ADJUSTMENT_KIND_UNSPECIFIED = 0;
+  SCHEDULE_ADJUSTMENT_KIND_SKIPPED_DAY = 1;
+  SCHEDULE_ADJUSTMENT_KIND_MUSCLE_GROUP_OVERRIDE = 2;
+}
+
+// Strategy applied to resolve a skipped day or muscle group override.
+enum ScheduleResolutionMode {
+  SCHEDULE_RESOLUTION_MODE_UNSPECIFIED = 0;
+  SCHEDULE_RESOLUTION_MODE_SHIFT_SCHEDULE = 1;
+  SCHEDULE_RESOLUTION_MODE_SKIP_AND_CONTINUE = 2;
+  SCHEDULE_RESOLUTION_MODE_REDISTRIBUTE_UNDERTRAINED = 3;
+  SCHEDULE_RESOLUTION_MODE_REPLACE_MUSCLE_GROUP = 4;
+}
+
+// Volume and recovery guardrail classification for a muscle group.
+enum MuscleGuardrailStatus {
+  MUSCLE_GUARDRAIL_STATUS_UNSPECIFIED = 0;
+  MUSCLE_GUARDRAIL_STATUS_UNDER_TRAINED = 1;
+  MUSCLE_GUARDRAIL_STATUS_OPTIMAL = 2;
+  MUSCLE_GUARDRAIL_STATUS_APPROACHING_LIMIT = 3;
+  MUSCLE_GUARDRAIL_STATUS_OVER_TRAINED = 4;
+}
+
+// Synchronization state of a locally captured workout session.
+enum SessionSyncStatus {
+  SESSION_SYNC_STATUS_UNSPECIFIED = 0;
+  SESSION_SYNC_STATUS_LOCAL_DRAFT = 1;
+  SESSION_SYNC_STATUS_PENDING_SYNC = 2;
+  SESSION_SYNC_STATUS_SYNCED = 3;
+}
+
+// Pre-session subjective readiness classification.
+enum ReadinessTag {
+  READINESS_TAG_UNSPECIFIED = 0;
+  READINESS_TAG_LOW = 1;
+  READINESS_TAG_NORMAL = 2;
+  READINESS_TAG_HIGH = 3;
+}
+
+// Post-exercise joint comfort feedback.
+enum JointFlag {
+  JOINT_FLAG_UNSPECIFIED = 0;
+  JOINT_FLAG_OK = 1;
+  JOINT_FLAG_TIGHT = 2;
+  JOINT_FLAG_PAIN = 3;
+}
+
+// Post-exercise subjective target-muscle stimulus rating.
+enum StimulusRating {
+  STIMULUS_RATING_UNSPECIFIED = 0;
+  STIMULUS_RATING_LOW = 1;
+  STIMULUS_RATING_MED = 2;
+  STIMULUS_RATING_HIGH = 3;
+}
+
+// Visibility lifecycle state of a pinned exercise note.
+enum PinnedNoteStatus {
+  PINNED_NOTE_STATUS_UNSPECIFIED = 0;
+  PINNED_NOTE_STATUS_ACTIVE = 1;
+  PINNED_NOTE_STATUS_DISMISSED = 2;
+}
+
+// Type of human-in-the-loop adaptive training recommendation.
+enum RecommendationKind {
+  RECOMMENDATION_KIND_UNSPECIFIED = 0;
+  RECOMMENDATION_KIND_SWAP_EXERCISE = 1;
+  RECOMMENDATION_KIND_ADD_VOLUME = 2;
+  RECOMMENDATION_KIND_REDUCE_VOLUME = 3;
+  RECOMMENDATION_KIND_TRIGGER_DELOAD = 4;
+  RECOMMENDATION_KIND_REDISTRIBUTE_AFTER_SKIP = 5;
+}
+
+// Resolution state of an adaptive recommendation.
+enum RecommendationStatus {
+  RECOMMENDATION_STATUS_UNSPECIFIED = 0;
+  RECOMMENDATION_STATUS_PENDING = 1;
+  RECOMMENDATION_STATUS_ACCEPTED = 2;
+  RECOMMENDATION_STATUS_REJECTED = 3;
+  RECOMMENDATION_STATUS_DEFERRED = 4;
+}
+
+// Global shared anatomical muscle group definition with recovery and frequency defaults.
+message MuscleGroup {
+  string id = 1;
+  string name = 2;
+  MuscleRegion region = 3;
+  int32 default_recovery_hours = 4;
+  int32 default_min_freq_per_week = 5;
+  int32 default_max_freq_per_week = 6;
+}
+
+// Fractional effective-set contribution attributed to a secondary muscle group.
+message SecondaryMuscleWeight {
+  string muscle_group_id = 1;
+  double volume_weight = 2;
+}
+
+// Global, append-only canonical exercise definition shared across all users.
+message MasterExercise {
+  string id = 1;
+  string canonical_name = 2;
+  MovementPattern movement_pattern = 3;
+  EquipmentCategory equipment_category = 4;
+  string primary_muscle_group_id = 5;
+  repeated SecondaryMuscleWeight secondary_muscles = 6;
+  bool is_benchmark_eligible = 7;
+  string biomechanical_profile = 8;
+  TimestampMs created_at = 9;
+}
+
+// User-owned mutable LWW customization or custom exercise overlay on the registry.
+message UserExerciseOverlay {
+  string exercise_ref_id = 1;
+  string user_id = 2;
+  optional string master_exercise_id = 3;
+  bool is_custom = 4;
+  optional string custom_name = 5;
+  optional string custom_primary_muscle_id = 6;
+  repeated SecondaryMuscleWeight custom_secondary_muscles = 7;
+  optional bool is_benchmark_eligible_override = 8;
+  bool is_archived = 9;
+  TimestampMs updated_at = 10;
+  int64 version = 11;
+}
+
+// Physical machine, rack, bench, and attachment coordinates for repeatable setup.
+message EquipmentSetupAttributes {
+  optional double bench_angle_deg = 1;
+  optional string j_hook_height = 2;
+  optional string safety_pin_slot = 3;
+  optional string cable_pulley_height = 4;
+  optional string seat_slot = 5;
+  optional string attachment = 6;
+  optional string grip_width = 7;
+  map<string, string> custom_kv = 8;
+}
+
+// User-owned mutable LWW saved equipment configuration and load step for an exercise.
+message EquipmentSetupProfile {
+  string id = 1;
+  string user_id = 2;
+  string exercise_ref_id = 3;
+  string profile_name = 4;
+  bool is_default = 5;
+  EquipmentSetupAttributes attributes = 6;
+  double load_increment_kg = 7;
+  TimestampMs updated_at = 8;
+  int64 version = 9;
+}
+
+// User-owned mutable LWW persistent cue or constraint pinned to an exercise.
+message PinnedNote {
+  string id = 1;
+  string user_id = 2;
+  string exercise_ref_id = 3;
+  optional string program_id = 4;
+  string content = 5;
+  PinnedNoteStatus status = 6;
+  TimestampMs updated_at = 7;
+  int64 version = 8;
+}
+
+// User-owned append-only journal entry captured during a specific workout session.
+message SessionLogNote {
+  string id = 1;
+  string user_id = 2;
+  string session_id = 3;
+  optional string performed_exercise_id = 4;
+  string content = 5;
+  TimestampMs created_at = 6;
+}
+
+// Planned week counts per periodization phase within a mesocycle.
+message PhaseWeekPlan {
+  int32 initial_weeks = 1;
+  int32 intense_weeks = 2;
+  int32 deload_weeks = 3;
+  int32 benchmark_weeks = 4;
+}
+
+// Planned warmup ramp prescription attached to a program exercise slot.
+message PlannedWarmupSet {
+  int32 sets = 1;
+  int32 reps = 2;
+  optional double weight_kg = 3;
+  WeightUnit weight_unit = 4;
+}
+
+// Inclusive lower and upper repetition bounds for standard working sets.
+message RepRange {
+  int32 min_reps = 1;
+  int32 max_reps = 2;
+}
+
+// Repetition prescription using either a per-set rep range or a total rep pool.
+message TargetRepSpec {
+  oneof spec {
+    RepRange rep_range = 1;
+    int32 total_rep_pool = 2;
+  }
+}
+
+// Ordered exercise prescription within a workout split day.
+message ProgramExerciseSlot {
+  string id = 1;
+  string split_day_id = 2;
+  int32 order_index = 3;
+  string exercise_ref_id = 4;
+  optional string equipment_profile_id = 5;
+  ExerciseStructuralType structural_type = 6;
+  optional string superset_group_id = 7;
+  bool is_benchmark = 8;
+  repeated PlannedWarmupSet planned_warmups = 9;
+  int32 target_sets = 10;
+  TargetRepSpec target_rep_spec = 11;
+  optional double starting_weight_kg = 12;
+  WeightUnit weight_unit = 13;
+  IntensifierType default_intensifier = 14;
+  string program_comments = 15;
+}
+
+// Single training day within a program split containing ordered exercise slots.
+message WorkoutSplitDay {
+  string id = 1;
+  string program_id = 2;
+  int32 day_index = 3;
+  string name = 4;
+  repeated string target_muscle_group_ids = 5;
+  repeated ProgramExerciseSlot slots = 6;
+}
+
+// User-owned training mesocycle instance tracking phase progression over a program.
+message Mesocycle {
+  string id = 1;
+  string program_id = 2;
+  string user_id = 3;
+  int32 cycle_number = 4;
+  MesocyclePhase current_phase = 5;
+  PhaseWeekPlan phase_week_plan = 6;
+  TimestampMs start_date = 7;
+  optional int64 end_date_epoch_ms = 8;
+  bool benchmark_discontinuous = 9;
+}
+
+// User-owned training program definition, split days, and optional active mesocycle.
+message Program {
+  string id = 1;
+  string user_id = 2;
+  string name = 3;
+  string goal = 4;
+  ProgramStatus status = 5;
+  int32 history_window_x = 6;
+  TimestampMs created_at = 7;
+  TimestampMs updated_at = 8;
+  repeated WorkoutSplitDay split_days = 9;
+  optional Mesocycle active_mesocycle = 10;
+}
+
+// User-owned append-only record of a skipped day or muscle group override.
+message ScheduleAdjustment {
+  string id = 1;
+  string user_id = 2;
+  string mesocycle_id = 3;
+  string planned_split_day_id = 4;
+  // Calendar date in YYYY-MM-DD format.
+  string occurred_date = 5;
+  ScheduleAdjustmentKind kind = 6;
+  ScheduleResolutionMode resolution_mode = 7;
+  optional string replaced_muscle_group_id = 8;
+  optional string substitute_muscle_group_id = 9;
+  optional string reason = 10;
+  bool apply_to_future_proposal_flag = 11;
+  TimestampMs created_at = 12;
+}
+
+// Rolling 7-day frequency, effective-set, and guardrail state for one muscle group.
+message MuscleGroupBalanceState {
+  string user_id = 1;
+  string muscle_group_id = 2;
+  int32 rolling_7d_sessions = 3;
+  int32 days_since_last_hit = 4;
+  double rolling_7d_effective_sets = 5;
+  optional double rolling_7d_effective_load = 6;
+  MuscleGuardrailStatus guardrail_status = 7;
+  string guardrail_reason = 8;
+}
+
+// Live intra-set target guiding a subsequent dropset or myorep mini-cluster.
+message FollowupClusterTarget {
+  SetClusterType next_cluster_type = 1;
+  double target_weight_kg = 2;
+  int32 target_reps = 3;
+}
+
+// Single ordered effort cluster inside a unified PerformedSet.
+message SetClusterEntry {
+  int32 cluster_index = 1;
+  SetClusterType cluster_type = 2;
+  double weight_kg = 3;
+  WeightUnit weight_unit = 4;
+  int32 reps_completed = 5;
+  optional double rir = 6;
+  optional int32 failure_rep_marker = 7;
+  optional int32 predicted_failure_rep = 8;
+  FollowupClusterTarget followup_target = 9;
+  optional int32 intra_cluster_rest_sec = 10;
+}
+
+// Snapshot of the adaptive target prescribed for a set before execution.
+message PrescribedSetTarget {
+  double target_weight_kg = 1;
+  int32 target_reps = 2;
+  optional double target_rir = 3;
+  string policy_version = 4;
+}
+
+// Unified performed set containing timing telemetry, target snapshot, and ordered clusters.
+message PerformedSet {
+  string id = 1;
+  string performed_exercise_id = 2;
+  int32 set_index = 3;
+  SetKind set_kind = 4;
+  optional int32 rest_before_sec = 5;
+  optional int32 set_duration_sec = 6;
+  optional double avg_rep_time_sec = 7;
+  PrescribedSetTarget prescribed_target_snapshot = 8;
+  repeated SetClusterEntry clusters = 9;
+}
+
+// Executed exercise record within a workout session including equipment snapshot and sets.
+message PerformedExercise {
+  string id = 1;
+  string session_id = 2;
+  optional string program_slot_id = 3;
+  string planned_exercise_ref_id = 4;
+  string actual_exercise_ref_id = 5;
+  optional string swap_reason = 6;
+  optional string superset_group_id = 7;
+  int32 execution_order = 8;
+  ExerciseStructuralType structural_type = 9;
+  EquipmentSetupProfile equipment_profile_snapshot = 10;
+  optional int32 rep_target_established = 11;
+  optional int32 total_rep_pool_target = 12;
+  bool timer_enabled = 13;
+  optional JointFlag joint_flag = 14;
+  optional StimulusRating stimulus_rating = 15;
+  repeated PerformedSet sets = 16;
+}
+
+// User-owned append-only workout session ledger entry.
+message WorkoutSession {
+  string id = 1;
+  string user_id = 2;
+  string mesocycle_id = 3;
+  string split_day_id = 4;
+  MesocyclePhase phase_tag = 5;
+  TimestampMs started_at = 6;
+  optional int64 completed_at_epoch_ms = 7;
+  string device_id = 8;
+  SessionSyncStatus sync_status = 9;
+  optional ReadinessTag readiness_tag = 10;
+  repeated string context_tags = 11;
+  repeated PerformedExercise exercises = 12;
+  repeated SessionLogNote notes = 13;
+}
+
+// User-owned human-in-the-loop adaptive recommendation with supporting evidence.
+message Recommendation {
+  string id = 1;
+  string user_id = 2;
+  string program_id = 3;
+  optional string program_slot_id = 4;
+  RecommendationKind kind = 5;
+  RecommendationStatus status = 6;
+  string title = 7;
+  string rationale = 8;
+  map<string, string> evidence = 9;
+  TimestampMs created_at = 10;
+  optional int64 resolved_at_epoch_ms = 11;
+}

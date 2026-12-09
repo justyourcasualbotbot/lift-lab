@@ -246,3 +246,17 @@
   - Pin hygiene: all 4 `ws-base-libs` pinned to exact tags + 40-char commit SHAs in `deps.json` (`ws-error-cpp23 v0.2.0`, `ws-bus-cpp23 v0.2.0`, `ws-config-cpp23 v0.2.0`, `ws-error-typescript v0.1.0`) and `ui/package.json` + `ui/pnpm-workspace.yaml` + `ui/pnpm-lock.yaml`; zero unmerged extension branches; `libs/base/` workshop empty; legacy pre-suffix repos (`ws-error`, `ws-eventbus`, `ws-config`) marked superseded for archival.
 - **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-09`).
 - **Stage `0.3` / Phase 0 Status:** **STAGE 0.3 CLOSED (Gates 1–4 PASS)** — opening Phase 0 PR (`dev → main`) for lead merge & `phase/0` annotated tag prior to starting **Phase 1 / Stage `1.1`**.
+
+---
+
+### Task `1.1.1` — Canonical Protobuf Domain & Catalog API Schemas
+- **Outcome:** Complete (Gates 1–2 passed).
+- **Changes:**
+  - Created `schemas/proto/domain.proto` (`liftlab.v1`) defining 19 domain enums and 25 messages covering the two-tier exercise registry, equipment setup profiles, two-tier notes, program/mesocycle/schedule models, muscle-group balance state, unified `PerformedSet` clusters, workout sessions, and HITL recommendations, with explicit proto3 `optional` presence on all nullable scalars.
+  - Created `schemas/proto/catalog_api.proto` (`liftlab.v1`) defining 26 request/response and validation error envelopes for registry and program/mesocycle CRUD.
+  - Deterministically regenerated C++/TS bindings and `docs/api_projection.md` offline via `WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh`.
+- **Verification:**
+  - `WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh` (x2 determinism check): PASS (3 C++ units, 3 TS modules, byte-identical outputs).
+  - `./scripts/build.sh debug && ./scripts/test.sh debug`: PASS (20/20 tests).
+  - `./scripts/lint_ui.sh && ./scripts/test_ui.sh unit`: PASS (Biome 22 files, `tsc --noEmit`, 13/13 Vitest unit tests).
+- **Handoff:** `tmp/handoff/1.1.1.md`

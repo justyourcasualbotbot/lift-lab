@@ -1,0 +1,151 @@
+syntax = "proto3";
+
+package liftlab.v1;
+
+import "common.proto";
+import "domain.proto";
+
+// Request to list all global muscle group definitions.
+message ListMuscleGroupsRequest {}
+
+// Response containing all global muscle group definitions.
+message ListMuscleGroupsResponse {
+  repeated MuscleGroup muscle_groups = 1;
+}
+
+// Request to list the exercise catalog and user-scoped overlays, equipment profiles, and pinned notes.
+message ListExercisesRequest {
+  string user_id = 1;
+  optional string muscle_group_id = 2;
+  bool include_archived = 3;
+  optional string search_query = 4;
+}
+
+// Response containing the global master exercises merged with user-scoped catalog state.
+message ListExercisesResponse {
+  repeated MasterExercise master_exercises = 1;
+  repeated UserExerciseOverlay overlays = 2;
+  repeated EquipmentSetupProfile equipment_profiles = 3;
+  repeated PinnedNote pinned_notes = 4;
+}
+
+// Request to append a new immutable exercise to the global master registry.
+message AppendMasterExerciseRequest {
+  MasterExercise exercise = 1;
+}
+
+// Response returning the newly appended global master exercise.
+message AppendMasterExerciseResponse {
+  MasterExercise exercise = 1;
+}
+
+// Request to create or update a user-scoped exercise overlay.
+message UpsertUserExerciseOverlayRequest {
+  UserExerciseOverlay overlay = 1;
+}
+
+// Response returning the persisted user-scoped exercise overlay.
+message UpsertUserExerciseOverlayResponse {
+  UserExerciseOverlay overlay = 1;
+}
+
+// Request to create or update a user-scoped equipment setup profile.
+message SaveEquipmentSetupProfileRequest {
+  EquipmentSetupProfile profile = 1;
+}
+
+// Response returning the persisted equipment setup profile.
+message SaveEquipmentSetupProfileResponse {
+  EquipmentSetupProfile profile = 1;
+}
+
+// Request to create or update a user-scoped pinned exercise note.
+message UpsertPinnedNoteRequest {
+  PinnedNote note = 1;
+}
+
+// Response returning the persisted pinned exercise note.
+message UpsertPinnedNoteResponse {
+  PinnedNote note = 1;
+}
+
+// Request to dismiss an active user-scoped pinned exercise note.
+message DismissPinnedNoteRequest {
+  string user_id = 1;
+  string note_id = 2;
+}
+
+// Response returning the dismissed pinned exercise note.
+message DismissPinnedNoteResponse {
+  PinnedNote note = 1;
+}
+
+// Request to list training programs owned by a user.
+message ListProgramsRequest {
+  string user_id = 1;
+  bool include_archived = 2;
+}
+
+// Response containing the matching user-owned training programs.
+message ListProgramsResponse {
+  repeated Program programs = 1;
+}
+
+// Request to fetch a single training program with its computed planned muscle balance.
+message GetProgramRequest {
+  string user_id = 1;
+  string program_id = 2;
+}
+
+// Response returning a training program and its planned rolling muscle group balance.
+message GetProgramResponse {
+  Program program = 1;
+  repeated MuscleGroupBalanceState planned_balance = 2;
+}
+
+// Request to create or update a user-owned training program.
+message CreateOrUpdateProgramRequest {
+  Program program = 1;
+}
+
+// Response returning the persisted training program and its planned rolling muscle group balance.
+message CreateOrUpdateProgramResponse {
+  Program program = 1;
+  repeated MuscleGroupBalanceState planned_balance = 2;
+}
+
+// Request to transition an active mesocycle to the next periodization phase.
+message AdvanceMesocyclePhaseRequest {
+  string user_id = 1;
+  string program_id = 2;
+  string mesocycle_id = 3;
+  MesocyclePhase next_phase = 4;
+}
+
+// Response returning the updated mesocycle after phase transition.
+message AdvanceMesocyclePhaseResponse {
+  Mesocycle mesocycle = 1;
+}
+
+// Request to compute planned muscle group balance without persisting a program.
+message PreviewProgramBalanceRequest {
+  Program program = 1;
+}
+
+// Response returning computed planned rolling muscle group balance for a draft program.
+message PreviewProgramBalanceResponse {
+  repeated MuscleGroupBalanceState planned_balance = 1;
+}
+
+// Field-level domain validation error identifying an offending path and reason.
+message FieldValidationError {
+  string field_path = 1;
+  string code = 2;
+  string message = 3;
+}
+
+// Structured catalog API error envelope combining a top-level error with field-level violations.
+message CatalogApiErrorResponse {
+  ErrorPayload error = 1;
+  repeated FieldValidationError field_errors = 2;
+}
