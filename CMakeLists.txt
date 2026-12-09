@@ -27,6 +27,9 @@ target_compile_definitions(lift_lab_smoke PRIVATE LIFT_LAB_SMOKE_LIB_ONLY)
 target_link_libraries(lift_lab_smoke PUBLIC ws::error)
 lift_lab_enable_warnings(lift_lab_smoke)
 
+# Pure C++23 domain core (zero I/O, zero SQLite/Boost/Protobuf); builds on native and WASM.
+add_subdirectory(src/core/lift_core)
+
 if(EMSCRIPTEN)
   message(STATUS "lift_lab: Emscripten/WASM preset active; skipping host server, systems, and Catch2 tests")
 else()
@@ -235,6 +238,22 @@ else()
     lift_lab_enable_warnings(lift_lab_app_boundary_test)
 
     catch_discover_tests(lift_lab_app_boundary_test
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
+    add_executable(lift_lab_lift_core_domain_test
+      tests/cpp/lift_core_domain_test.cpp
+    )
+    target_compile_features(lift_lab_lift_core_domain_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_lift_core_domain_test
+      PRIVATE
+        lift_lab::core
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_lift_core_domain_test)
+
+    catch_discover_tests(lift_lab_lift_core_domain_test
       DISCOVERY_MODE PRE_TEST
       PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
     )

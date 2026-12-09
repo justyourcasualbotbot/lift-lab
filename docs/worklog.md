@@ -260,3 +260,10 @@
   - `./scripts/build.sh debug && ./scripts/test.sh debug`: PASS (20/20 tests).
   - `./scripts/lint_ui.sh && ./scripts/test_ui.sh unit`: PASS (Biome 22 files, `tsc --noEmit`, 13/13 Vitest unit tests).
 - **Handoff:** `tmp/handoff/1.1.1.md`
+
+---
+
+### Task `1.1.2` — Pure Zero-I/O `lift_core` Domain Library & Stage `1.1` User Test Checklist (2026-12-09)
+- **Implemented:** Created `src/core/lift_core/` (`lift_core` / `lift_lab::core`, C++23 static library linking `PUBLIC ws::error` only) with `core_types.hpp`, `validators.hpp`/`.cpp`, `metrics.hpp`/`.cpp`, and `balance.hpp`/`.cpp`, wired into `CMakeLists.txt` for both native and Emscripten WASM presets.
+- **Coverage:** Added `tests/cpp/lift_core_domain_test.cpp` (12 new Catch2 test cases covering append-only `MasterExercise`, all structural types, benchmark eligibility & optional starting weight, unified `PerformedSet` / `SetClusterEntry` intensifier rules, `ScheduleAdjustment` kinds/modes/calendar dates, e1RM, untimed `nullopt` vs timed `avg_rep_time_sec`, `kg`/`lb` load quantization, and rolling 7-day + planned program muscle-group balance guardrails) and `tests/stage_1_1_user_test.md`.
+- **Verification:** `debug` (32/32), `wasm` (`liblift_core.a` clean), `asan` (32/32), `tsan` (32/32), `clang-debug` (32/32), and `lint_cpp.sh` (`clang-format` + `clang-tidy --warnings-as-errors='*'`) all passed with 0 warnings, 0 leaks, and 0 races. Handoff: `tmp/handoff/1.1.2.md`.
