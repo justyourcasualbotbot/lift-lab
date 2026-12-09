@@ -231,3 +231,18 @@
   - Live `scripts/dev_server.sh` (isolated `PORTMAP_HOME`) + `WS_DOCKER_ARGS="--network=host -e PLAYWRIGHT_BASE_URL=http://127.0.0.1:20600" ./scripts/test_ui.sh e2e`: **`6/6` passed (`888 ms`)** across `desktop-chromium` (`1440×900`) and `mobile-chromium` (`390×844`), verifying `/health`, `/config/ui`, SW `lift-lab-shell-v1`, Dexie v1 persistence, Airplane-Mode offline boot (`< 1500 ms`, 0 console/page errors), Light/Dark zero horizontal overflow, `≥ 44×44 px` mobile touch targets, fail-loud `UnknownConfigKey` banner, and clean `portmap` release (`no claims`).
   - `docker build -f deploy/Dockerfile.runtime`: built cleanly in `34.3 s` (`189 MB` `< 250 MB`), non-root `uid=999(liftlab)`, zero compilers, real compiled `/app/bin/lift-lab-server` + `/app/ui/dist/` + `/app/config/` verified live serving HTTP `200` on `/health`, `/config/ui`, and `/`.
 - **Stage `0.3` / Phase 0 Status:** **Gates 1–3 PASS** — paused at **Stage `0.3` / Phase 0 Gate-4 Token-Check Pause**, ready for Gate-4A agent execution of `tests/stage_0_3_user_test.md` on lead go-ahead.
+
+---
+
+## Stage `0.3` & Phase 0 Gate 4 Closure (`2026-12-09`)
+
+- **Gate 4A (Testing Sub-Agent):** **11/11 PASS, 0 FAIL** (`P1–P3` + `Items 1–8` on `tests/stage_0_3_user_test.md`; report `tmp/handoff/gate4_stage_0_3.md`):
+  - Cold offline PWA reload (Airplane Mode): **`34 ms`** Desktop (`1440×900`) / **`35 ms`** Phone (`390×844`) (`< 500 ms` target / `< 1500 ms` CI ceiling).
+  - Frontend static bundle: **`136.69 KiB`** (`139,969 B`) gzipped (`≤ 500 KiB`), hidden sourcemaps (`0` `sourceMappingURL` leaks).
+  - Slim runtime container (`deploy/Dockerfile.runtime`): **`189 MB`** (`< 250 MB`), non-root `uid=999(liftlab)`, zero compilers, serving live `/health`, `/config/ui`, `/`, `/manifest.webmanifest`, `/sw.js`.
+  - C++23 Catch2 (`20/20` across `debug`/`asan`/`tsan`/`clang-debug`), Vitest (`13/13` in `109–147 ms`), Playwright E2E (`6/6` in `897 ms`), 6 visually verified screenshots (`0` overflow, `65×56 px` mobile nav, `44×44 px` toggles, `0` console/page errors, fail-loud `UnknownConfigKey` banner), untouched host `~/.portmap/registry.json`.
+  - Non-blocking UX polish items noted for a later pass: active nav link text accent specificity (`ui/src/routes/__root.tsx`) and brief dark→light paint sweep on cold Light reload.
+- **Phase 0 Library Lifecycle Review (`docs/base_tech_spec.md` §8):**
+  - Pin hygiene: all 4 `ws-base-libs` pinned to exact tags + 40-char commit SHAs in `deps.json` (`ws-error-cpp23 v0.2.0`, `ws-bus-cpp23 v0.2.0`, `ws-config-cpp23 v0.2.0`, `ws-error-typescript v0.1.0`) and `ui/package.json` + `ui/pnpm-workspace.yaml` + `ui/pnpm-lock.yaml`; zero unmerged extension branches; `libs/base/` workshop empty; legacy pre-suffix repos (`ws-error`, `ws-eventbus`, `ws-config`) marked superseded for archival.
+- **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-09`).
+- **Stage `0.3` / Phase 0 Status:** **STAGE 0.3 CLOSED (Gates 1–4 PASS)** — opening Phase 0 PR (`dev → main`) for lead merge & `phase/0` annotated tag prior to starting **Phase 1 / Stage `1.1`**.
