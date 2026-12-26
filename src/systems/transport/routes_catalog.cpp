@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <iostream>
 #include <lift_core/core_types.hpp>
 #include <optional>
 #include <string>
@@ -197,24 +198,6 @@ using QueryParams = std::unordered_map<std::string, std::string>;
   return it->second;
 }
 
-[[nodiscard]] std::vector<std::string_view> split_path_segments(std::string_view path) {
-  std::vector<std::string_view> segments;
-  if (!path.empty() && path.front() == '/') {
-    path.remove_prefix(1);
-  }
-  std::size_t pos = 0;
-  while (pos < path.size()) {
-    const std::size_t slash = path.find('/', pos);
-    if (slash == std::string_view::npos) {
-      segments.push_back(path.substr(pos));
-      break;
-    }
-    segments.push_back(path.substr(pos, slash - pos));
-    pos = slash + 1;
-  }
-  return segments;
-}
-
 // =============================================================================
 // Protobuf Serialization & Error Envelope Helpers
 // =============================================================================
@@ -277,20 +260,41 @@ struct ResponseMeta {
   return res;
 }
 
+[[nodiscard]] std::string_view server_fault_message(http::status status) noexcept {
+  if (status == http::status::service_unavailable) {
+    return "service temporarily unavailable";
+  }
+  if (status == http::status::gateway_timeout) {
+    return "request timed out";
+  }
+  return "internal server error";
+}
+
 [[nodiscard]] http::response<http::string_body> make_api_error(
     http::status http_status, pb::ErrorCode proto_code, std::string_view message,
     const ResponseMeta& meta, const std::vector<cat::FieldValidationIssue>& field_errors = {},
     const std::vector<std::pair<std::string, std::string>>& details = {},
     std::optional<std::string_view> allow_header = std::nullopt) {
+  // A server fault may carry SQLite text, paths or bus endpoint names: those go to
+  // stderr under the request ID, and the client gets a generic message.
+  const bool server_fault = http::to_status_class(http_status) == http::status_class::server_error;
+  std::string_view public_message = message;
+  if (server_fault) {
+    std::cerr << "transport: request " + meta.correlation_id + " failed with " +
+                     std::to_string(static_cast<unsigned>(http_status)) + ": " +
+                     std::string(message) + '\n';
+    public_message = server_fault_message(http_status);
+  }
+
   pb::CatalogApiErrorResponse env;
   auto* err = env.mutable_error();
   err->set_code(proto_code);
-  err->set_message(std::string(message));
+  err->set_message(std::string(public_message));
   err->set_request_id(meta.correlation_id);
   for (const auto& [key, val] : details) {
     (*err->mutable_details())[key] = val;
   }
-  for (const auto& issue : field_errors) {
+  for (const auto& issue : server_fault ? std::vector<cat::FieldValidationIssue>{} : field_errors) {
     auto* fe = env.add_field_errors();
     fe->set_field_path(issue.field_path);
     fe->set_code(issue.code);
@@ -1753,7 +1757,7 @@ void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceSt
 }
 
 [[nodiscard]] http::response<http::string_body> dispatch_registry_route(
-    const http::request<http::string_body>& req, const std::vector<std::string_view>& segs,
+    const http::request<http::string_body>& req, const std::vector<std::string>& segs,
     std::string_view raw_query, const CatalogRouteContext& ctx, const ResponseMeta& meta) {
   const auto method = req.method();
   if (segs.size() == 4 && segs[3] == "muscle-groups") {
@@ -1785,7 +1789,7 @@ void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceSt
 }
 
 [[nodiscard]] http::response<http::string_body> dispatch_programs_route(
-    const http::request<http::string_body>& req, const std::vector<std::string_view>& segs,
+    const http::request<http::string_body>& req, const std::vector<std::string>& segs,
     std::string_view raw_query, const CatalogRouteContext& ctx, const ResponseMeta& meta) {
   const auto method = req.method();
   if (segs.size() == 3) {
@@ -1822,41 +1826,67 @@ void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceSt
 
 }  // namespace
 
+http::response<http::string_body> make_catalog_rejection(
+    const http::request<http::string_body>& req, std::string_view correlation_id,
+    http::status status, std::string_view message) {
+  ResponseMeta meta{
+      .version = req.version(),
+      .keep_alive = req.keep_alive(),
+      .head_only = (req.method() == http::verb::head),
+      .format = select_response_format(req),
+      .correlation_id = std::string(correlation_id),
+  };
+  pb::ErrorCode code = pb::ERROR_CODE_INTERNAL;
+  if (status == http::status::forbidden || status == http::status::misdirected_request) {
+    code = pb::ERROR_CODE_PERMISSION_DENIED;
+  } else if (status == http::status::service_unavailable) {
+    code = pb::ERROR_CODE_UNAVAILABLE;
+  } else if (http::to_status_class(status) == http::status_class::client_error) {
+    code = pb::ERROR_CODE_INVALID_ARGUMENT;
+  }
+  return make_api_error(status, code, message, meta);
+}
+
+bool is_supported_request_content_type(std::string_view content_type) {
+  const std::string ct = to_lower_ascii(media_type_only(content_type));
+  return ct == "application/json" || ct == "application/x-protobuf" ||
+         ct == "application/protobuf" || ct == "application/octet-stream";
+}
+
 http::response<http::string_body> handle_catalog_v1_request(
-    const http::request<http::string_body>& req, std::string_view sanitized_path,
+    const http::request<http::string_body>& req, const std::vector<std::string>& segments,
     std::string_view raw_query, const CatalogRouteContext& ctx) {
   const ResponseMeta meta = make_response_meta(req, ctx);
-  const std::vector<std::string_view> segs = split_path_segments(sanitized_path);
-  if (segs.size() < 3 || segs[0] != "api" || segs[1] != "v1") {
+  if (segments.size() < 3 || segments[0] != "api" || segments[1] != "v1") {
     return make_api_error(http::status::not_found, pb::ERROR_CODE_NOT_FOUND, "API route not found",
                           meta);
   }
 
   const auto method = req.method();
-  if (segs[2] == "registry") {
-    return dispatch_registry_route(req, segs, raw_query, ctx, meta);
+  if (segments[2] == "registry") {
+    return dispatch_registry_route(req, segments, raw_query, ctx, meta);
   }
-  if (segs[2] == "profiles" && segs.size() == 4 && segs[3] == "equipment") {
+  if (segments[2] == "profiles" && segments.size() == 4 && segments[3] == "equipment") {
     if (method == http::verb::post || method == http::verb::put) {
       return handle_save_equipment_profile(req, ctx, meta);
     }
     return method_not_allowed("POST, PUT", meta);
   }
-  if (segs[2] == "notes" && segs.size() == 4 && segs[3] == "pinned") {
+  if (segments[2] == "notes" && segments.size() == 4 && segments[3] == "pinned") {
     if (method == http::verb::post || method == http::verb::put) {
       return handle_upsert_pinned_note(req, ctx, meta);
     }
     return method_not_allowed("POST, PUT", meta);
   }
-  if (segs[2] == "notes" && segs.size() == 6 && segs[3] == "pinned" && !segs[4].empty() &&
-      segs[5] == "dismiss") {
+  if (segments[2] == "notes" && segments.size() == 6 && segments[3] == "pinned" &&
+      !segments[4].empty() && segments[5] == "dismiss") {
     if (method == http::verb::post) {
-      return handle_dismiss_pinned_note(req, segs[4], raw_query, ctx, meta);
+      return handle_dismiss_pinned_note(req, segments[4], raw_query, ctx, meta);
     }
     return method_not_allowed("POST", meta);
   }
-  if (segs[2] == "programs") {
-    return dispatch_programs_route(req, segs, raw_query, ctx, meta);
+  if (segments[2] == "programs") {
+    return dispatch_programs_route(req, segments, raw_query, ctx, meta);
   }
 
   return make_api_error(http::status::not_found, pb::ERROR_CODE_NOT_FOUND, "API route not found",

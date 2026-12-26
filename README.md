@@ -89,6 +89,9 @@ Run the two dev scripts in separate terminals, then open `http://127.0.0.1:20610
 | `VITE_API_ORIGIN` | Proxy `dev_ui.sh` to another server. The address is resolved inside the dev container, so `127.0.0.1` means the container itself. |
 | `LIFT_LAB_DATA_DIR` | Database directory for `dev_server.sh`. An absolute path is created and mounted into the container; a relative path is resolved against the project root. No spaces or `:`. |
 | `LIFT_LAB_DEV_NETWORK` | Docker network the two scripts share (default `lift-lab-dev`). |
+| `LIFT_LAB_ALLOWED_HOSTS` | Extra host names `dev_server.sh` accepts, for example when you reach it through a named tunnel. |
+
+The API rejects requests that another web site could send: a write needs `Content-Type: application/x-protobuf` or `application/json`, and an `Origin` header must match `Host`.
 
 ### Local Fast-Gate Check
 
@@ -143,7 +146,7 @@ EOF
 | :--- | :--- | :--- |
 | `LIFT_LAB_LAN_HOST` | yes | LAN IP address or host name of this machine, without scheme or port. Use the IP address if any device connects by IP: it is also the certificate served to clients that send no server name. |
 | `LIFT_LAB_EXTRA_SITES` | no | More names or addresses, separated by spaces, without scheme or port. |
-| `LIFT_LAB_ALLOWED_HOSTS` | no | Comma-separated list, passed unchanged to the server container. |
+| `LIFT_LAB_ALLOWED_HOSTS` | no | Extra host names the server accepts, separated by commas or spaces. IP addresses, `localhost`, and the names in the two variables above are always accepted; any other name gets `421`. Wildcards are not supported. |
 
 Compose refuses every command, including `down`, while `LIFT_LAB_LAN_HOST` is unset. Requests for a name that is not listed fail: the TLS handshake is rejected, or the reply is `421`.
 

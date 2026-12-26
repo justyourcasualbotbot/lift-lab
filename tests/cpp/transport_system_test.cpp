@@ -3,6 +3,7 @@
 #include <ws/bus/bus.h>
 
 #include <atomic>
+#include <boost/asio/buffer.hpp>
 #include <boost/asio/connect.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -15,12 +16,18 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
 #include <vector>
 
+#include "systems/catalog_program/catalog_program_types.hpp"
 #include "systems/config/config_types.hpp"
 
 namespace {
@@ -372,6 +379,317 @@ class TempDistDir {
   return "";
 }
 
+namespace cat = lift_lab::catalog_program;
+using lift_lab::transport::TransportConfig;
+using lift_lab::transport::TransportSystem;
+using namespace std::chrono_literals;
+
+struct RequestSpec {
+  http::verb method = http::verb::get;
+  std::string target = "/";
+  // An empty host sends no Host header.
+  std::string host = "127.0.0.1";
+  // GCC wants these defaults for designated initializers; clang-tidy calls them
+  // redundant.
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  std::vector<std::pair<std::string, std::string>> headers{};
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  std::string body{};
+};
+
+// One client connection, so that a test can send now and read later.
+class Client {
+ public:
+  explicit Client(std::uint16_t port) : stream_(ioc_) {
+    stream_.socket().connect({asio::ip::make_address("127.0.0.1"), port});
+  }
+
+  void send(const RequestSpec& spec) {
+    http::request<http::string_body> req{spec.method, spec.target, 11};
+    if (!spec.host.empty()) {
+      req.set(http::field::host, spec.host);
+    }
+    for (const auto& [name, value] : spec.headers) {
+      req.set(name, value);
+    }
+    if (!spec.body.empty()) {
+      req.body() = spec.body;
+      req.prepare_payload();
+    }
+    http::write(stream_, req);
+  }
+
+  // Status 0 (unknown) with the error text as body when no response arrives.
+  [[nodiscard]] http::response<http::string_body> receive() {
+    http::response<http::string_body> res;
+    beast::error_code ec;
+    http::read(stream_, buffer_, res, ec);
+    if (!ec) {
+      return res;
+    }
+    http::response<http::string_body> failed;
+    failed.result(http::status::unknown);
+    failed.body() = ec.message();
+    return failed;
+  }
+
+  void close() {
+    beast::error_code ec;
+    [[maybe_unused]] const auto shutdown_ec =
+        stream_.socket().shutdown(tcp::socket::shutdown_both, ec);
+    [[maybe_unused]] const auto close_ec = stream_.socket().close(ec);
+  }
+
+ private:
+  asio::io_context ioc_;
+  beast::tcp_stream stream_;
+  beast::flat_buffer buffer_;
+};
+
+[[nodiscard]] http::response<http::string_body> fetch(std::uint16_t port, const RequestSpec& spec) {
+  Client client(port);
+  client.send(spec);
+  return client.receive();
+}
+
+[[nodiscard]] unsigned status_of(std::uint16_t port, const RequestSpec& spec) {
+  return fetch(port, spec).result_int();
+}
+
+// Holds a bus handler until the test lets it go.
+class Gate {
+ public:
+  void block() {
+    std::unique_lock lock(mutex_);
+    ++entered_;
+    cv_.notify_all();
+    cv_.wait_for(lock, 8s, [this]() { return open_; });
+  }
+  [[nodiscard]] bool wait_entered() {
+    std::unique_lock lock(mutex_);
+    return cv_.wait_for(lock, 3s, [this]() { return entered_ > 0; });
+  }
+  void release() {
+    std::scoped_lock lock(mutex_);
+    open_ = true;
+    cv_.notify_all();
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  int entered_ = 0;
+  bool open_ = false;
+};
+
+// A bus with a GetProgramRequest handler standing in for the catalog system.
+struct FakeCatalog {
+  using Handler = std::function<cat::GetProgramReply(const cat::GetProgramRequest&)>;
+
+  explicit FakeCatalog(Handler handler) {
+    auto created = bus->create_endpoint(ws::EndpointConfig{.name = "fake-catalog-endpoint"});
+    REQUIRE(created.has_value());
+    endpoint = std::move(*created);
+    auto registration =
+        bus->register_request_handler<cat::GetProgramRequest>(endpoint, std::move(handler));
+    REQUIRE(registration.has_value());
+    reg = std::move(*registration);
+    REQUIRE(endpoint->start_worker().has_value());
+  }
+  ~FakeCatalog() { [[maybe_unused]] const auto drained = bus->stop_and_drain(); }
+
+  std::shared_ptr<ws::Bus> bus = std::make_shared<ws::Bus>();
+  std::shared_ptr<ws::Endpoint> endpoint;
+  ws::RegistrationHandle reg;
+};
+
+[[nodiscard]] cat::GetProgramReply missing_program() {
+  return cat::GetProgramReply{.ok = false,
+                              .error_code = cat::CatalogErrorCode::kNotFound,
+                              .error_message = "program not found"};
+}
+
+[[nodiscard]] TransportConfig loopback_config(const TempDistDir& dist) {
+  return TransportConfig{.bind_address = "127.0.0.1",
+                         .port = 0,
+                         .static_dist_dir = dist.path().string(),
+                         .bus_request_timeout_ms = 8000};
+}
+
+[[nodiscard]] std::uint16_t started_port(TransportSystem& transport) {
+  REQUIRE(transport.start().has_value());
+  return transport.bound_port();
+}
+
+[[nodiscard]] unsigned websocket_status(
+    std::uint16_t port, const std::string& host,
+    const std::vector<std::pair<std::string, std::string>>& headers) {
+  asio::io_context ioc;
+  websocket::stream<tcp::socket> ws(ioc);
+  ws.next_layer().connect({asio::ip::make_address("127.0.0.1"), port});
+  ws.set_option(websocket::stream_base::decorator([&](websocket::request_type& req) {
+    for (const auto& [name, value] : headers) {
+      req.set(name, value);
+    }
+  }));
+  websocket::response_type response;
+  beast::error_code ec;
+  ws.handshake(response, host, "/ws", ec);
+  return response.result_int();
+}
+
+using Headers = std::vector<std::pair<std::string, std::string>>;
+using Expectations = std::vector<std::pair<RequestSpec, unsigned>>;
+
+// One line per request whose status differs from the expected one.
+[[nodiscard]] std::string mismatches(std::uint16_t port, const Expectations& cases) {
+  std::string out;
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    const auto& [spec, expected] = cases[i];
+    const unsigned actual = status_of(port, spec);
+    if (actual != expected) {
+      out += "#" + std::to_string(i) + " " + spec.host + " " + spec.target + ": " +
+             std::to_string(actual) + " instead of " + std::to_string(expected) + "\n";
+    }
+  }
+  return out;
+}
+
+// A POST whose empty JSON object passes the guard and fails in the route with 400.
+[[nodiscard]] RequestSpec preview_post(Headers headers, const std::string& host = "127.0.0.1") {
+  headers.emplace_back("Accept", "application/json");
+  return {.method = http::verb::post,
+          .target = "/api/v1/programs/preview-balance",
+          .host = host,
+          .headers = std::move(headers),
+          .body = "{}"};
+}
+
+// A started server that needs no bus handlers.
+struct PlainServer {
+  explicit PlainServer(std::vector<std::string> allowed_hosts) {
+    dist.write_file("index.html", "app");
+    TransportConfig cfg = loopback_config(dist);
+    cfg.allowed_hosts = std::move(allowed_hosts);
+    transport = std::make_unique<TransportSystem>(std::make_shared<ws::Bus>(), cfg);
+    port = started_port(*transport);
+  }
+
+  TempDistDir dist;
+  std::unique_ptr<TransportSystem> transport;
+  std::uint16_t port = 0;
+};
+
+// What is wrong with a host that should be served, or refused; empty when nothing.
+[[nodiscard]] std::string check_served_hosts(std::uint16_t port,
+                                             const std::vector<std::string>& hosts) {
+  Expectations cases;
+  for (const auto& host : hosts) {
+    cases.push_back({{.host = host}, 200});
+    cases.push_back({{.target = "/health", .host = host}, 200});
+  }
+  return mismatches(port, cases);
+}
+
+[[nodiscard]] std::string check_refused_host(std::uint16_t port, const std::string& host) {
+  std::string out;
+  for (const char* target : {"/", "/health", "/assets/x.js", "/api/v1/programs"}) {
+    const auto res =
+        fetch(port, {.target = target, .host = host, .headers = {{"Accept", "application/json"}}});
+    if (res.result_int() != 421 || res.body().find("LIFT_LAB_ALLOWED_HOSTS") == std::string::npos) {
+      out += host + " " + target + ": " + std::to_string(res.result_int()) + "\n";
+    }
+  }
+  return out;
+}
+
+// A server fault must name the request and nothing internal; empty when it does.
+[[nodiscard]] std::string check_generic_fault(std::uint16_t port, const std::string& target,
+                                              unsigned status) {
+  const auto res =
+      fetch(port, {.target = target,
+                   .headers = {{"Accept", "application/json"}, {"X-Correlation-Id", "req-42"}}});
+  const std::string& body = res.body();
+  bool ok = res.result_int() == status && body.find("req-42") != std::string::npos;
+  for (const char* leak : {"sqlite", "/var", "endpoint", "handler", "boom"}) {
+    ok = ok && body.find(leak) == std::string::npos;
+  }
+  return ok ? std::string{} : target + ": " + std::to_string(res.result_int()) + " " + body + "\n";
+}
+
+[[nodiscard]] std::vector<std::unique_ptr<Client>> send_each(std::uint16_t port, int count,
+                                                             const std::string& target) {
+  std::vector<std::unique_ptr<Client>> clients;
+  for (int i = 0; i < count; ++i) {
+    clients.push_back(std::make_unique<Client>(port));
+    clients.back()->send({.target = target});
+    std::this_thread::sleep_for(50ms);
+  }
+  return clients;
+}
+
+[[nodiscard]] std::vector<unsigned> statuses_of(std::vector<std::unique_ptr<Client>>& clients) {
+  std::vector<unsigned> statuses;
+  statuses.reserve(clients.size());
+  for (auto& client : clients) {
+    statuses.push_back(client->receive().result_int());
+  }
+  return statuses;
+}
+
+// Counts the WebSocket connect and disconnect events on a bus.
+class WsObserver {
+ public:
+  explicit WsObserver(const std::shared_ptr<ws::Bus>& bus) {
+    auto created = bus->create_endpoint(ws::EndpointConfig{.name = "ws-observer"});
+    REQUIRE(created.has_value());
+    endpoint_ = std::move(*created);
+    auto connected = bus->subscribe<lift_lab::transport::ClientConnected>(
+        endpoint_, [this](const lift_lab::transport::ClientConnected&) { note(connected_); });
+    auto gone = bus->subscribe<lift_lab::transport::ClientDisconnected>(
+        endpoint_, [this](const lift_lab::transport::ClientDisconnected&) { note(gone_); });
+    REQUIRE(connected.has_value());
+    REQUIRE(gone.has_value());
+    connected_sub_ = std::move(*connected);
+    gone_sub_ = std::move(*gone);
+    REQUIRE(endpoint_->start_worker().has_value());
+  }
+
+  [[nodiscard]] bool wait_connected() { return wait(connected_); }
+  [[nodiscard]] bool wait_disconnected() { return wait(gone_); }
+
+ private:
+  void note(bool& flag) {
+    std::scoped_lock lock(mutex_);
+    flag = true;
+    cv_.notify_all();
+  }
+  [[nodiscard]] bool wait(const bool& flag) {
+    std::unique_lock lock(mutex_);
+    return cv_.wait_for(lock, 3s, [&flag]() { return flag; });
+  }
+
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  bool connected_ = false;
+  bool gone_ = false;
+  std::shared_ptr<ws::Endpoint> endpoint_;
+  ws::SubscriptionHandle connected_sub_;
+  ws::SubscriptionHandle gone_sub_;
+};
+
+[[nodiscard]] bool push_messages(ws::Bus& bus, int count, std::size_t size) {
+  const std::string payload(size, 'x');
+  bool sent = true;
+  for (int i = 0; i < count; ++i) {
+    sent = bus.send_command(
+                  lift_lab::transport::PushWsEvent{.event_type = "flood", .payload_json = payload})
+               .has_value() &&
+           sent;
+  }
+  return sent;
+}
+
 }  // namespace
 
 TEST_CASE("TransportSystem serves /health and /config/ui over ws::Bus on ephemeral port",
@@ -414,4 +732,256 @@ TEST_CASE("TransportSystem auth middleware seam resolves local_single_user and r
 TEST_CASE("TransportSystem handles WebSocket /ws ping/pong, bus push, and clean shutdown",
           "[transport]") {
   CHECK(run_websocket_scenario().empty());
+}
+
+TEST_CASE("Mutating requests need an explicit API Content-Type", "[transport][security]") {
+  const PlainServer server({});
+  const Expectations cases{
+      {preview_post({}), 415},
+      {preview_post({{"Content-Type", "text/plain"}}), 415},
+      {preview_post({{"Content-Type", "application/x-www-form-urlencoded"}}), 415},
+      // Also without a body.
+      {{.method = http::verb::post, .target = "/api/v1/notes/pinned/n1/dismiss"}, 415},
+      {preview_post({{"Content-Type", "application/json"}}), 400},
+  };
+  CHECK(mismatches(server.port, cases).empty());
+}
+
+TEST_CASE("Mutating requests need a matching Origin and a same-site fetch",
+          "[transport][security]") {
+  const PlainServer server({"lift-lab.local"});
+  const std::pair<std::string, std::string> json{"Content-Type", "application/json"};
+  const Expectations cases{
+      {preview_post({json, {"Origin", "https://evil.example"}}), 403},
+      {preview_post({json, {"Origin", "null"}}), 403},
+      {preview_post({json, {"Origin", "http://127.0.0.1:81"}}), 403},
+      {preview_post({json, {"Sec-Fetch-Site", "cross-site"}}), 403},
+      // Default ports, the Vite proxy, and TLS ending at Caddy.
+      {preview_post({json, {"Origin", "http://127.0.0.1:80"}}), 400},
+      {preview_post({json, {"Origin", "https://127.0.0.1"}}), 400},
+      {preview_post({json, {"Origin", "http://127.0.0.1:20610"}, {"Sec-Fetch-Site", "same-origin"}},
+                    "127.0.0.1:20610"),
+       400},
+      {preview_post({json, {"Origin", "https://Lift-Lab.local:20643"}}, "lift-lab.local:20643"),
+       400},
+      // Following a link from another site is a safe request and stays possible.
+      {{.headers = {{"Sec-Fetch-Site", "cross-site"}}}, 200},
+  };
+  CHECK(mismatches(server.port, cases).empty());
+  const auto denied = fetch(server.port, preview_post({json, {"Origin", "https://evil.example"}}));
+  CHECK(nlohmann::json::parse(denied.body()).at("error").at("code") ==
+        "ERROR_CODE_PERMISSION_DENIED");
+}
+
+TEST_CASE("WebSocket upgrades from another origin or an unknown host are refused",
+          "[transport][security]") {
+  const PlainServer server({});
+  CHECK(websocket_status(server.port, "127.0.0.1", {{"Origin", "https://evil.example"}}) == 403);
+  CHECK(websocket_status(server.port, "127.0.0.1", {{"Sec-Fetch-Site", "cross-site"}}) == 403);
+  CHECK(websocket_status(server.port, "evil.example", {}) == 421);
+  CHECK(websocket_status(server.port, "127.0.0.1", {{"Origin", "http://127.0.0.1"}}) == 101);
+}
+
+TEST_CASE("Host must be an IP literal, localhost or an allowed name", "[transport][security]") {
+  const PlainServer server({"Lift-Lab.local:443", "https://box.lan", "not a host"});
+  CHECK(check_served_hosts(server.port, {"127.0.0.1", "192.168.1.5:20643", "[::1]:20600",
+                                         "[fd00::2]", "localhost:20600", "app.localhost",
+                                         "lift-lab.local", "LIFT-LAB.LOCAL:20643", "box.lan"})
+            .empty());
+  CHECK(check_refused_host(server.port, "evil.example").empty());
+  CHECK(check_refused_host(server.port, "lift-lab.local.evil.example").empty());
+  CHECK(check_refused_host(server.port, "127.0.0.1.nip.io").empty());
+  CHECK(check_refused_host(server.port, "localhost.evil.example:20600").empty());
+  CHECK(mismatches(server.port, {{{.host = ""}, 400}, {{.host = "a@b"}, 400}}).empty());
+}
+
+TEST_CASE("IDs containing '/' are routed by raw segments and source maps are not served",
+          "[transport][routing]") {
+  const TempDistDir dist;
+  dist.write_file("index.html", "app");
+  dist.write_file("assets/app.js.map", "{}");
+  dist.write_file("assets/APP.MAP", "{}");
+  std::mutex ids_mutex;
+  std::vector<std::string> ids;
+  FakeCatalog catalog([&](const cat::GetProgramRequest& req) {
+    std::scoped_lock lock(ids_mutex);
+    ids.push_back(req.program_id);
+    return missing_program();
+  });
+  TransportSystem transport(catalog.bus, loopback_config(dist));
+  const std::uint16_t port = started_port(transport);
+
+  const Expectations cases{
+      {{.target = "/api/v1/programs/push%2Fpull%20a"}, 404},
+      {{.target = "/api/v1/programs/%2E%2E"}, 400},
+      {{.target = "/api/v1/programs/a%00b"}, 400},
+      {{.target = "/api%2Fv1%2Fprograms%2Fx"}, 404},
+      {{.target = "/assets/app.js.map"}, 404},
+      {{.target = "/assets/app.js%2Emap"}, 404},
+      {{.target = "/assets/APP.MAP"}, 404},
+  };
+  CHECK(mismatches(port, cases).empty());
+  std::scoped_lock lock(ids_mutex);
+  CHECK(ids == std::vector<std::string>{"push/pull a"});
+}
+
+TEST_CASE("5xx responses carry a generic message and the request ID", "[transport][errors]") {
+  const TempDistDir dist;
+  FakeCatalog catalog([](const cat::GetProgramRequest&) {
+    return cat::GetProgramReply{
+        .ok = false,
+        .error_code = cat::CatalogErrorCode::kPersistenceError,
+        .error_message = "sqlite: disk I/O error at /var/lib/lift-lab/lift_lab.db",
+        .field_errors = {{.field_path = "/var/x", .code = "io", .message = "/var/x"}}};
+  });
+  TransportSystem transport(catalog.bus, loopback_config(dist),
+                            []() -> lift_lab::transport::HealthSummary {
+                              throw std::runtime_error("boom at /var/lib/secret");
+                            });
+  const std::uint16_t port = started_port(transport);
+
+  // A store error, a missing bus handler on each envelope, and a handler that throws.
+  CHECK(check_generic_fault(port, "/api/v1/programs/p1", 500).empty());
+  CHECK(check_generic_fault(port, "/api/v1/programs", 503).empty());
+  CHECK(check_generic_fault(port, "/config/ui", 503).empty());
+  CHECK(check_generic_fault(port, "/health", 500).empty());
+  CHECK(check_generic_fault(port, "/api/v1/programs/p1", 500).empty());
+}
+
+TEST_CASE("/health answers while slow requests outnumber the I/O threads", "[transport][workers]") {
+  const TempDistDir dist;
+  Gate gate;
+  FakeCatalog catalog([&](const cat::GetProgramRequest&) {
+    gate.block();
+    return missing_program();
+  });
+  TransportConfig cfg = loopback_config(dist);
+  cfg.io_threads = 2;
+  cfg.worker_threads = 3;
+  cfg.max_queued_requests = 1;
+  TransportSystem transport(catalog.bus, cfg);
+  const std::uint16_t port = started_port(transport);
+
+  auto slow = send_each(port, 4, "/api/v1/programs/slow");
+  REQUIRE(gate.wait_entered());
+
+  // Three are being handled, one is queued: the next one is refused at once.
+  CHECK(
+      mismatches(port, {{{.target = "/api/v1/programs/extra"}, 503}, {{.target = "/health"}, 200}})
+          .empty());
+
+  gate.release();
+  CHECK(statuses_of(slow) == std::vector<unsigned>{404, 404, 404, 404});
+}
+
+TEST_CASE("Pipelined requests on one connection are answered in order", "[transport][workers]") {
+  const TempDistDir dist;
+  dist.write_file("index.html", "app");
+  FakeCatalog catalog([](const cat::GetProgramRequest&) {
+    std::this_thread::sleep_for(200ms);
+    return missing_program();
+  });
+  TransportSystem transport(catalog.bus, loopback_config(dist));
+  const std::uint16_t port = started_port(transport);
+
+  Client client(port);
+  client.send({.target = "/api/v1/programs/p1"});
+  client.send({.target = "/"});
+  CHECK(client.receive().result_int() == 404);
+  CHECK(client.receive().body() == "app");
+}
+
+TEST_CASE("stop() lets requests in flight finish, even after their client left",
+          "[transport][workers][shutdown]") {
+  const TempDistDir dist;
+  dist.write_file("index.html", "app");
+  Gate gate;
+  FakeCatalog catalog([&](const cat::GetProgramRequest&) {
+    gate.block();
+    return missing_program();
+  });
+  TransportSystem transport(catalog.bus, loopback_config(dist));
+  const std::uint16_t port = started_port(transport);
+
+  Client idle(port);
+  idle.send({});
+  CHECK(idle.receive().result_int() == 200);
+  Client leaving(port);
+  leaving.send({.target = "/api/v1/programs/a"});
+  REQUIRE(gate.wait_entered());
+  leaving.close();
+  auto waiting = send_each(port, 1, "/api/v1/programs/b");
+
+  bool stopped = false;
+  std::thread stopper([&]() { stopped = transport.stop().has_value(); });
+  std::this_thread::sleep_for(200ms);
+  gate.release();
+
+  const auto res = waiting.front()->receive();
+  stopper.join();
+  CHECK((res.result_int() == 404 && !res.keep_alive()));
+  CHECK(stopped);
+  CHECK(idle.receive().result() == http::status::unknown);
+}
+
+TEST_CASE("stop() does not wait for a stuck request beyond its bounds",
+          "[transport][workers][shutdown]") {
+  const TempDistDir dist;
+  Gate gate;
+  FakeCatalog catalog([&](const cat::GetProgramRequest&) {
+    gate.block();
+    return missing_program();
+  });
+  TransportConfig cfg = loopback_config(dist);
+  cfg.bus_request_timeout_ms = 700;
+  cfg.shutdown_drain_timeout_ms = 100;
+  TransportSystem transport(catalog.bus, cfg);
+  const std::uint16_t port = started_port(transport);
+
+  auto stuck = send_each(port, 1, "/api/v1/programs/a");
+  REQUIRE(gate.wait_entered());
+
+  const auto began = std::chrono::steady_clock::now();
+  REQUIRE(transport.stop().has_value());
+  CHECK(std::chrono::steady_clock::now() - began < 3s);
+  CHECK(stuck.front()->receive().result() == http::status::unknown);
+  gate.release();
+}
+
+TEST_CASE("A request that arrives just before the read deadline keeps its response",
+          "[transport][deadline]") {
+  const TempDistDir dist;
+  FakeCatalog catalog([](const cat::GetProgramRequest&) {
+    std::this_thread::sleep_for(600ms);
+    return missing_program();
+  });
+  TransportConfig cfg = loopback_config(dist);
+  cfg.read_timeout_ms = 900;
+  TransportSystem transport(catalog.bus, cfg);
+  const std::uint16_t port = started_port(transport);
+
+  Client client(port);
+  std::this_thread::sleep_for(500ms);
+  client.send({.target = "/api/v1/programs/a"});
+  CHECK(client.receive().result_int() == 404);
+}
+
+TEST_CASE("A WebSocket client that does not read is disconnected", "[transport][websocket]") {
+  const TempDistDir dist;
+  auto bus = std::make_shared<ws::Bus>();
+  WsObserver observer(bus);
+  TransportConfig cfg = loopback_config(dist);
+  cfg.max_ws_queued_messages = 4;
+  TransportSystem transport(bus, cfg);
+  const std::uint16_t port = started_port(transport);
+
+  asio::io_context ioc;
+  websocket::stream<tcp::socket> ws(ioc);
+  ws.next_layer().connect({asio::ip::make_address("127.0.0.1"), port});
+  ws.handshake("127.0.0.1", "/ws");
+  REQUIRE(observer.wait_connected());
+
+  REQUIRE(push_messages(*bus, 32, 1U << 20U));
+  CHECK(observer.wait_disconnected());
+  [[maybe_unused]] const auto drained = bus->stop_and_drain();
 }

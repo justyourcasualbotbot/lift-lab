@@ -436,6 +436,7 @@ TEST_CASE("Phase 1 full-app health, seeded registry, master append, overlays, pr
     const auto dismiss_res =
         send_http(port, {.method = http::verb::post,
                          .target = "/api/v1/notes/pinned/note-bench-arch/dismiss",
+                         .content_type = std::string(kProtoMime),
                          .accept = std::string(kProtoMime)});
     REQUIRE(dismiss_res.result() == http::status::ok);
     const auto dismissed = decode_proto<pb::DismissPinnedNoteResponse>(dismiss_res);

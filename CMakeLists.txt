@@ -288,6 +288,7 @@ else()
     target_link_libraries(lift_lab_transport_system_test
       PRIVATE
         lift_lab::transport_system
+        lift_lab::core
         lift_lab::boost_headers
         nlohmann_json::nlohmann_json
         Catch2::Catch2WithMain
@@ -388,6 +389,29 @@ else()
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
       DISCOVERY_MODE PRE_TEST
       PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
+    add_executable(lift_lab_app_hardening_test
+      tests/cpp/app_hardening_test.cpp
+    )
+    target_compile_features(lift_lab_app_hardening_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_app_hardening_test
+      PRIVATE
+        lift_lab::user_api
+        lift_lab::proto
+        lift_lab::boost_headers
+        ${LIFT_LAB_SQLITE3_TARGET}
+        nlohmann_json::nlohmann_json
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_app_hardening_test)
+
+    catch_discover_tests(lift_lab_app_hardening_test
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES
+        LABELS "integration"
+        TIMEOUT ${LIFT_LAB_INTEGRATION_TEST_TIMEOUT}
     )
 
     add_executable(lift_lab_phase1_integration_test

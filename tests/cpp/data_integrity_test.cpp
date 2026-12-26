@@ -167,6 +167,12 @@ struct Fixture {
   return require_present(reply.program);
 }
 
+// "field_path code" of a rejected save, else empty.
+[[nodiscard]] std::string rejection_of(SqliteStore& store, const core::Program& program) {
+  const auto reply = store.save_program({.program = program});
+  return reply.ok ? std::string{} : reply.error_field_path + " " + reply.error_field_code;
+}
+
 [[nodiscard]] core::Program must_load(SqliteStore& store, const std::string& program_id) {
   const auto reply = store.get_program({.user_id = "u1", .program_id = program_id});
   REQUIRE(reply.ok);
@@ -346,11 +352,6 @@ TEST_CASE("Program saves cannot take, duplicate, or rewrite mesocycles",
   CHECK(must_load(f.store, "p1").active_mesocycle.has_value());
   CHECK(!f.store.get_program({.user_id = "u1", .program_id = "p2"}).ok);
 
-  core::Program duplicate = first;
-  mesocycle_of(duplicate).id = "m-other";
-  CHECK(f.store.save_program({.program = duplicate}).error_field_path ==
-        "program.active_mesocycle.cycle_number");
-
   core::Program phase = first;
   mesocycle_of(phase).current_phase = core::MesocyclePhase::kDeload;
   CHECK(f.store.save_program({.program = phase}).error_field_path ==
@@ -367,6 +368,54 @@ TEST_CASE("Program saves cannot take, duplicate, or rewrite mesocycles",
         "program.active_mesocycle.end_date_epoch_ms");
 
   CHECK(must_load(f.store, "p1") == first);
+}
+
+TEST_CASE("A save cannot drop or replace the active mesocycle",
+          "[persistence][integrity][mesocycle]") {
+  Fixture f;
+  const core::Program first = must_save(f.store, make_program("p1", "m1"));
+
+  core::Program omitted = first;
+  omitted.active_mesocycle.reset();
+  core::Program replaced = first;
+  mesocycle_of(replaced).id = "m-other";
+  mesocycle_of(replaced).cycle_number = 2;
+  CHECK(rejection_of(f.store, omitted) == "program.active_mesocycle.id immutable_field");
+  CHECK(rejection_of(f.store, replaced) == "program.active_mesocycle.id immutable_field");
+  CHECK(must_load(f.store, "p1") == first);
+}
+
+TEST_CASE("A program without an active mesocycle receives its first as cycle 1",
+          "[persistence][integrity][mesocycle]") {
+  Fixture f;
+  core::Program draft = make_program("p1", "m1");
+  draft.active_mesocycle.reset();
+  core::Program first = must_save(f.store, draft);
+  first.active_mesocycle = make_program("p1", "m1").active_mesocycle;
+
+  mesocycle_of(first).cycle_number = 2;
+  CHECK(rejection_of(f.store, first) ==
+        "program.active_mesocycle.cycle_number invalid_cycle_number");
+  mesocycle_of(first).cycle_number = 1;
+  CHECK(must_save(f.store, first).active_mesocycle == first.active_mesocycle);
+}
+
+TEST_CASE("A program with a detached cycle continues the numbering",
+          "[persistence][integrity][mesocycle]") {
+  Fixture f;
+  core::Program next = must_save(f.store, make_program("p1", "m1"));
+  // A database written before the active mesocycle became fixed may hold this.
+  REQUIRE(
+      exec_sql(f.dir.path() / "integrity.db", "UPDATE programs SET active_mesocycle_id = NULL;"));
+  mesocycle_of(next).id = "m2";
+
+  CHECK(rejection_of(f.store, next) ==
+        "program.active_mesocycle.cycle_number duplicate_cycle_number");
+  mesocycle_of(next).cycle_number = 3;
+  CHECK(rejection_of(f.store, next) ==
+        "program.active_mesocycle.cycle_number invalid_cycle_number");
+  mesocycle_of(next).cycle_number = 2;
+  CHECK(require_present(must_save(f.store, next).active_mesocycle).id == "m2");
 }
 
 TEST_CASE("Advancing past benchmark opens a new mesocycle and keeps the old one",

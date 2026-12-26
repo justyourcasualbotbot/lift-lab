@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "system/isystem.hpp"
 #include "systems/config/config_types.hpp"
@@ -25,7 +26,17 @@ struct ConfigSystemOptions {
   std::optional<std::uint16_t> port_override = std::nullopt;
   std::optional<std::string> static_dist_dir_override = std::nullopt;
   std::optional<std::string> ui_config_path_override = std::nullopt;
+  std::optional<std::vector<std::string>> allowed_hosts_override = std::nullopt;
 };
+
+// The parent of the config file's directory when that directory is named
+// "config"; otherwise empty, which means the working directory.
+[[nodiscard]] std::filesystem::path app_root_for(
+    const std::optional<std::filesystem::path>& config_path);
+
+// Relative paths are taken from the app root.
+[[nodiscard]] std::filesystem::path resolve_app_path(const std::filesystem::path& app_root,
+                                                     const std::filesystem::path& path);
 
 struct AppConfigSnapshot {
   std::string bind_address = "127.0.0.1";
@@ -34,6 +45,7 @@ struct AppConfigSnapshot {
   std::string auth_mode = "local_single_user";
   std::uint64_t max_payload_bytes = 1048576;
   std::string ui_config_path = "config/ui.json";
+  std::vector<std::string> allowed_hosts{};
 
   [[nodiscard]] bool operator==(const AppConfigSnapshot&) const = default;
 };
@@ -54,6 +66,7 @@ class ConfigSystem final : public ISystem {
   [[nodiscard]] Health health() const override;
 
   [[nodiscard]] AppConfigSnapshot snapshot() const;
+  [[nodiscard]] const std::filesystem::path& app_root() const noexcept { return app_root_; }
   [[nodiscard]] std::string ui_config_json() const;
   [[nodiscard]] std::uint64_t ui_config_version() const;
 
@@ -80,6 +93,7 @@ class ConfigSystem final : public ISystem {
 
   std::shared_ptr<ws::Bus> bus_;
   ConfigSystemOptions options_;
+  std::filesystem::path app_root_;
   ws::ConfigSchema schema_;
 
   std::shared_ptr<ws::Endpoint> endpoint_;

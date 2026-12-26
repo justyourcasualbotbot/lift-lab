@@ -13,6 +13,8 @@ lift-lab-server, and releases the portmap claim on exit.
 The container joins the Docker network lift-lab-dev (LIFT_LAB_DEV_NETWORK) with
 the alias lift-lab-api, which scripts/dev_ui.sh proxies to. LIFT_LAB_DATA_DIR is
 forwarded; an absolute path is created and mounted at the same path.
+LIFT_LAB_ALLOWED_HOSTS (extra host names, separated by commas or spaces) is
+forwarded too.
 EOF
 }
 
@@ -85,6 +87,13 @@ if [ "${WS_WORKSPACE:-}" != "cpp23-web" ]; then
   WS_DOCKER_ARGS="${WS_DOCKER_ARGS:+${WS_DOCKER_ARGS} }--name ${CONTAINER_NAME} --network ${DEV_NETWORK} --network-alias lift-lab-api -p ${DEV_BIND}:${DEV_PORT}:${DEV_PORT} -e LIFT_LAB_HOST=0.0.0.0 -e LIFT_LAB_PORT=${DEV_PORT}"
   if [ -n "${LIFT_LAB_UI_DIST:-}" ]; then
     WS_DOCKER_ARGS="${WS_DOCKER_ARGS} -e LIFT_LAB_UI_DIST=${LIFT_LAB_UI_DIST}"
+  fi
+  # WS_DOCKER_ARGS is split on whitespace, so the list is joined with commas.
+  allowed_hosts="$(printf '%s' "${LIFT_LAB_ALLOWED_HOSTS:-}" | tr -s ' \t\r\n,' ',')"
+  allowed_hosts="${allowed_hosts#,}"
+  allowed_hosts="${allowed_hosts%,}"
+  if [ -n "${allowed_hosts}" ]; then
+    WS_DOCKER_ARGS="${WS_DOCKER_ARGS} -e LIFT_LAB_ALLOWED_HOSTS=${allowed_hosts}"
   fi
   if [ -n "${LIFT_LAB_DATA_DIR:-}" ]; then
     if [[ "${LIFT_LAB_DATA_DIR}" == /* ]]; then

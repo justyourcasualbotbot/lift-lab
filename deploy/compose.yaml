@@ -26,8 +26,9 @@ services:
       LIFT_LAB_PORT: "8080"
       LIFT_LAB_UI_DIST: /app/ui/dist
       LIFT_LAB_DATA_DIR: /var/lib/lift-lab
-      # Comma-separated. No value here: passed through only when set.
-      LIFT_LAB_ALLOWED_HOSTS:
+      # Host names the server accepts besides IP addresses and localhost: the names
+      # Caddy serves, plus your own LIFT_LAB_ALLOWED_HOSTS. Commas or spaces.
+      LIFT_LAB_ALLOWED_HOSTS: "${LIFT_LAB_LAN_HOST:-} ${LIFT_LAB_EXTRA_SITES:-} ${LIFT_LAB_ALLOWED_HOSTS:-}"
     expose:
       - "8080"
     volumes:

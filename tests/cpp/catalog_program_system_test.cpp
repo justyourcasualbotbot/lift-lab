@@ -492,6 +492,12 @@ class FakePersistenceBus {
             .error_message = "program was changed since it was loaded",
         };
       }
+      const auto& active = it->second.active_mesocycle;
+      if (active.has_value() &&
+          (!next.active_mesocycle.has_value() || next.active_mesocycle->id != active->id)) {
+        return store_rejection<persistence::ProgramReply>(
+            "program.active_mesocycle.id", "the active mesocycle changes only through Advance");
+      }
       next.created_at_epoch_ms = it->second.created_at_epoch_ms;
       next.version = it->second.version + 1;
     } else if (next.version != 0) {
@@ -502,6 +508,18 @@ class FakePersistenceBus {
       };
     } else {
       next.version = 1;
+    }
+    if (next.active_mesocycle.has_value() && !cycles_[key].contains(next.active_mesocycle->id)) {
+      std::int32_t highest = 0;
+      for (const auto& [id, cycle] : cycles_[key]) {
+        highest = std::max(highest, cycle.cycle_number);
+      }
+      if (next.active_mesocycle->cycle_number != highest + 1) {
+        auto rejected = store_rejection<persistence::ProgramReply>(
+            "program.active_mesocycle.cycle_number", "unexpected cycle_number");
+        rejected.error_field_code = "invalid_cycle_number";
+        return rejected;
+      }
     }
     programs_[key] = next;
     if (next.active_mesocycle.has_value()) {
@@ -1651,6 +1669,17 @@ void must_upsert_overlay(TestHarness& h, const core::UserExerciseOverlay& overla
   return std::ranges::any_of(reply.master_exercises, [id](const auto& ex) { return ex.id == id; });
 }
 
+// "field_path code" of a save rejected by validation, else empty.
+[[nodiscard]] std::string save_rejection(ws::Bus& bus, const core::Program& program) {
+  const auto reply = must_request<CreateOrUpdateProgramReply>(
+      bus, CreateOrUpdateProgramRequest{.program = program});
+  if (reply.ok || reply.error_code != CatalogErrorCode::kValidationFailed ||
+      reply.field_errors.size() != 1) {
+    return {};
+  }
+  return reply.field_errors[0].field_path + " " + reply.field_errors[0].code;
+}
+
 }  // namespace
 
 TEST_CASE("CatalogProgramSystem ListExercises filters effective entries and hides archived ones",
@@ -1753,6 +1782,25 @@ TEST_CASE("CatalogProgramSystem keeps an empty equipment profile and reports ver
                                            .next_phase = core::MesocyclePhase::kIntense,
                                            .updated_at_epoch_ms = 1700004000000LL});
   CHECK(advanced.program_version == 2);
+}
+
+TEST_CASE("CatalogProgramSystem rejects a save that drops or replaces the active mesocycle",
+          "[catalog_program][program][integrity]") {
+  TestHarness h;
+  core::Program prog = make_sample_program("user-a", "prog-meso");
+  const auto created = must_request<CreateOrUpdateProgramReply>(
+      *h.bus, CreateOrUpdateProgramRequest{.program = prog});
+  REQUIRE(created.ok);
+
+  core::Program omitted = require_present(created.program);
+  omitted.name = "Renamed";
+  omitted.active_mesocycle.reset();
+  core::Program replaced = require_present(created.program);
+  if (replaced.active_mesocycle.has_value()) {
+    replaced.active_mesocycle->id = "meso-other";
+  }
+  CHECK(save_rejection(*h.bus, omitted) == "program.active_mesocycle.id immutable_field");
+  CHECK(save_rejection(*h.bus, replaced) == "program.active_mesocycle.id immutable_field");
 }
 
 TEST_CASE("CatalogProgramSystem starts when a seeded master exercise was edited",

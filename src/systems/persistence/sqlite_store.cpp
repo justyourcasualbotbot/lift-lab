@@ -1515,18 +1515,79 @@ parse_secondary_muscles_json(std::string_view raw) {
   return false;
 }
 
-// A save may not take another program's mesocycle, reuse a cycle number, revive a
-// closed cycle, or change what only Advance changes. Returns the rejection, if any.
+// A new mesocycle takes the cycle after the program's last one (1 for the first).
+[[nodiscard]] std::optional<ProgramReply> check_new_mesocycle(sqlite3* db,
+                                                              const core::Program& prog,
+                                                              const core::Mesocycle& meso) {
+  const auto reject = [](std::string code, std::string message) {
+    return make_field_error_reply<ProgramReply>("program.active_mesocycle.cycle_number",
+                                                std::move(code), std::move(message));
+  };
+
+  auto same_cycle = prepare_stmt(db,
+                                 "SELECT 1 FROM mesocycles "
+                                 "WHERE user_id = ? AND program_id = ? AND cycle_number = ?;");
+  if (!same_cycle.has_value()) {
+    return make_error_reply<ProgramReply>(same_cycle.error());
+  }
+  if (auto r = StmtBinder(db, same_cycle->get())
+                   .text(prog.user_id)
+                   .text(prog.id)
+                   .i32(meso.cycle_number)
+                   .status();
+      !r.has_value()) {
+    return make_error_reply<ProgramReply>(r.error());
+  }
+  const int cycle_rc = sqlite3_step(same_cycle->get());
+  if (cycle_rc == SQLITE_ROW) {
+    return reject("duplicate_cycle_number",
+                  "cycle_number " + std::to_string(meso.cycle_number) +
+                      " is already used by another mesocycle of this program");
+  }
+  if (cycle_rc != SQLITE_DONE) {
+    return make_error_reply<ProgramReply>(
+        make_sqlite_error(db, cycle_rc, "checking cycle_number failed"));
+  }
+
+  auto next_cycle = prepare_stmt(db,
+                                 "SELECT COALESCE(MAX(cycle_number), 0) + 1 FROM mesocycles "
+                                 "WHERE user_id = ? AND program_id = ?;");
+  if (!next_cycle.has_value()) {
+    return make_error_reply<ProgramReply>(next_cycle.error());
+  }
+  if (auto r = StmtBinder(db, next_cycle->get()).text(prog.user_id).text(prog.id).status();
+      !r.has_value()) {
+    return make_error_reply<ProgramReply>(r.error());
+  }
+  if (const int next_rc = sqlite3_step(next_cycle->get()); next_rc != SQLITE_ROW) {
+    return make_error_reply<ProgramReply>(
+        make_sqlite_error(db, next_rc, "reading the next cycle_number failed"));
+  }
+  if (const auto expected = col_int(next_cycle->get(), 0); meso.cycle_number != expected) {
+    return reject("invalid_cycle_number",
+                  "cycle_number of the new mesocycle must be " + std::to_string(expected));
+  }
+  return std::nullopt;
+}
+
+// A save may not drop or replace the active mesocycle, take another program's
+// mesocycle, reuse a cycle number, revive a closed cycle, or change what only
+// Advance changes. Returns the rejection, if any.
 [[nodiscard]] std::optional<ProgramReply> check_mesocycle_change(
     sqlite3* db, const core::Program& prog, const std::optional<core::Program>& stored) {
-  if (!prog.active_mesocycle.has_value()) {
-    return std::nullopt;
-  }
-  const core::Mesocycle& meso = *prog.active_mesocycle;
   const auto reject = [](std::string_view field, std::string code, std::string message) {
     return make_field_error_reply<ProgramReply>("program.active_mesocycle." + std::string(field),
                                                 std::move(code), std::move(message));
   };
+  if (stored.has_value() && stored->active_mesocycle.has_value() &&
+      (!prog.active_mesocycle.has_value() ||
+       prog.active_mesocycle->id != stored->active_mesocycle->id)) {
+    return reject("id", "immutable_field", "the active mesocycle changes only through Advance");
+  }
+  if (!prog.active_mesocycle.has_value()) {
+    return std::nullopt;
+  }
+  const core::Mesocycle& meso = *prog.active_mesocycle;
 
   auto row = prepare_stmt(db,
                           "SELECT program_id, cycle_number, current_phase, end_date_epoch_ms "
@@ -1568,31 +1629,7 @@ parse_secondary_muscles_json(std::string_view raw) {
     return make_error_reply<ProgramReply>(make_sqlite_error(db, rc, "reading mesocycle failed"));
   }
 
-  auto same_cycle = prepare_stmt(db,
-                                 "SELECT 1 FROM mesocycles "
-                                 "WHERE user_id = ? AND program_id = ? AND cycle_number = ?;");
-  if (!same_cycle.has_value()) {
-    return make_error_reply<ProgramReply>(same_cycle.error());
-  }
-  if (auto r = StmtBinder(db, same_cycle->get())
-                   .text(prog.user_id)
-                   .text(prog.id)
-                   .i32(meso.cycle_number)
-                   .status();
-      !r.has_value()) {
-    return make_error_reply<ProgramReply>(r.error());
-  }
-  const int cycle_rc = sqlite3_step(same_cycle->get());
-  if (cycle_rc == SQLITE_ROW) {
-    return reject("cycle_number", "duplicate_cycle_number",
-                  "cycle_number " + std::to_string(meso.cycle_number) +
-                      " is already used by another mesocycle of this program");
-  }
-  if (cycle_rc != SQLITE_DONE) {
-    return make_error_reply<ProgramReply>(
-        make_sqlite_error(db, cycle_rc, "checking cycle_number failed"));
-  }
-  return std::nullopt;
+  return check_new_mesocycle(db, prog, meso);
 }
 
 // Closes the given mesocycle and inserts the next cycle of the same program,

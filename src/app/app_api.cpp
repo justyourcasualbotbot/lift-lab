@@ -13,6 +13,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "system/isystem.hpp"
 #include "systems/catalog_program/catalog_program_system.hpp"
@@ -83,6 +84,18 @@ void apply_string_env_override(std::optional<std::string>& target, const char* e
   }
 }
 
+// Entries of LIFT_LAB_ALLOWED_HOSTS are separated by commas and/or whitespace.
+[[nodiscard]] std::vector<std::string> split_host_list(std::string_view raw) {
+  constexpr std::string_view kSeparators = ", \t\r\n";
+  std::vector<std::string> hosts;
+  for (std::size_t begin = raw.find_first_not_of(kSeparators); begin != std::string_view::npos;) {
+    const std::size_t end = raw.find_first_of(kSeparators, begin);
+    hosts.emplace_back(raw.substr(begin, end - begin));
+    begin = raw.find_first_not_of(kSeparators, end);
+  }
+  return hosts;
+}
+
 [[nodiscard]] AppResult<std::filesystem::path> resolve_data_dir(const AppConfig& config) {
   if (config.data_dir_override.has_value()) {
     if (config.data_dir_override->empty()) {
@@ -106,6 +119,13 @@ void apply_string_env_override(std::optional<std::string>& target, const char* e
 [[nodiscard]] AppResult<void> apply_env_overrides(config::ConfigSystemOptions& options) {
   apply_string_env_override(options.bind_address_override, "LIFT_LAB_HOST");
   apply_string_env_override(options.static_dist_dir_override, "LIFT_LAB_UI_DIST");
+
+  // An empty list leaves the config file's allowed_hosts in place.
+  if (auto env_hosts = read_env_var("LIFT_LAB_ALLOWED_HOSTS"); env_hosts.has_value()) {
+    if (auto hosts = split_host_list(*env_hosts); !hosts.empty()) {
+      options.allowed_hosts_override = std::move(hosts);
+    }
+  }
 
   if (!options.port_override.has_value()) {
     if (auto env_port = read_env_var("LIFT_LAB_PORT"); env_port.has_value()) {
@@ -196,11 +216,12 @@ struct App::Impl {
       std::shared_ptr<catalog_program::CatalogProgramSystem>& active_catalog,
       std::shared_ptr<persistence::PersistenceSystem>& active_persistence,
       std::shared_ptr<config::ConfigSystem>& active_config) {
-    if (active_bus != nullptr && !active_bus->is_stopped()) {
-      [[maybe_unused]] const auto drained = active_bus->stop_and_drain();
-    }
+    // Transport first, so that requests in flight can still be answered.
     if (active_transport != nullptr) {
       [[maybe_unused]] const auto transport_stopped = active_transport->stop();
+    }
+    if (active_bus != nullptr && !active_bus->is_stopped()) {
+      [[maybe_unused]] const auto drained = active_bus->stop_and_drain();
     }
     if (active_catalog != nullptr) {
       [[maybe_unused]] const auto catalog_stopped = active_catalog->stop();
@@ -270,7 +291,7 @@ AppResult<void> App::start() {
     persistence_sys = std::make_shared<persistence::PersistenceSystem>(
         bus, persistence::PersistenceOptions{
                  .db_path = *data_dir_res / "lift_lab.db",
-                 .migrations_dir = "migrations",
+                 .migrations_dir = config::resolve_app_path(config_sys->app_root(), "migrations"),
                  .create_parent_dirs = true,
              });
     if (auto persistence_start = persistence_sys->start(); !persistence_start.has_value()) {
@@ -279,7 +300,8 @@ AppResult<void> App::start() {
 
     catalog_sys = std::make_shared<catalog_program::CatalogProgramSystem>(
         bus, catalog_program::CatalogProgramOptions{
-                 .seed_file_path = "config/master_exercises_seed.json",
+                 .seed_file_path = config::resolve_app_path(config_sys->app_root(),
+                                                            "config/master_exercises_seed.json"),
                  .seed_on_start = true,
                  .bus_request_timeout_ms = kDefaultBusRequestTimeoutMs,
              });
@@ -291,13 +313,15 @@ AppResult<void> App::start() {
     transport::TransportConfig transport_cfg{
         .bind_address = snap.bind_address,
         .port = snap.port,
-        .static_dist_dir = snap.static_dist_dir,
+        .static_dist_dir =
+            config::resolve_app_path(config_sys->app_root(), snap.static_dist_dir).string(),
         .auth_mode = snap.auth_mode,
         .max_payload_bytes = snap.max_payload_bytes,
         .service_name = "lift-lab",
         .service_version = "0.1.0",
         .bus_request_timeout_ms = kDefaultBusRequestTimeoutMs,
         .io_threads = 2,
+        .allowed_hosts = snap.allowed_hosts,
     };
 
     std::weak_ptr<config::ConfigSystem> weak_config = config_sys;

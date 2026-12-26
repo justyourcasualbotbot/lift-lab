@@ -50,7 +50,7 @@ All host/local TCP ports below are **statically reserved** in `portmap` (`persis
 | Docker bridge network | `lift-lab-net` (`172.29.0.0/24`) | `caddy-proxy`, `lift-lab-server` | Docker Compose | Server has no published host port |
 | Docker bridge network | `lift-lab-dev` (subnet assigned by Docker) | `scripts/dev_server.sh`, `scripts/dev_ui.sh` | Dev only | Created on first use and kept; override with `LIFT_LAB_DEV_NETWORK` |
 | `tmpfs` | `/tmp` (64 MiB) in each Compose service | `caddy-proxy`, `lift-lab-server` | Container lifetime | Both root filesystems are read-only |
-| Local env file | `deploy/.env` | Docker Compose | Untracked | `LIFT_LAB_LAN_HOST` (required), `LIFT_LAB_EXTRA_SITES`, `LIFT_LAB_ALLOWED_HOSTS` |
+| Local env file | `deploy/.env` | Docker Compose | Untracked | `LIFT_LAB_LAN_HOST` (required), `LIFT_LAB_EXTRA_SITES`, `LIFT_LAB_ALLOWED_HOSTS`; all three reach the server as its allowed host names |
 | Docker named volume | `lift_lab_data` → `/var/lib/lift-lab` | `lift-lab-server` (`sqlite-wal`) | Persistent host volume | Holds `lift_lab.db` (WAL) |
 | Docker named volume | `lift_lab_caddy_data` → `/data` | `caddy-proxy` | Persistent host volume | Holds the local CA, its private key, and issued certificates (never committed or copied off the host; only `root.crt` is distributed) |
 | Docker named volume | `lift_lab_caddy_config` → `/config` | `caddy-proxy` | Persistent host volume | Caddy runtime state |
