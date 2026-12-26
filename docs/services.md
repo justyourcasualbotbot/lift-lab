@@ -26,7 +26,7 @@ All host/local TCP ports below are **statically reserved** in `portmap` (`persis
 
 | Service / Container | Portmap `--app` | Host / IP / Subnet | Host Port | Container / Bind Port | Protocol | Exposure | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `caddy-proxy` | `lift-lab-https` | `0.0.0.0` (LAN) / `172.29.0.10` (`lift-lab-net`) | `20643` | `8443` | TCP (HTTPS/WSS; HTTP/3 off) | LAN *(later Tailscale/WAN)* | Docker bind `0.0.0.0:20643:8443`; reserved via `portmap claim --persistent`; optional SSH tunnel `ssh -L 20643:127.0.0.1:20643 <host>` |
+| `caddy-proxy` | `lift-lab-https` | `0.0.0.0` (LAN) / `172.29.0.10` (`lift-lab-net`) | `20643` | `8443` | TCP (HTTPS/WSS; HTTP/3 off) | LAN *(later Tailscale/WAN)* | Docker bind `0.0.0.0:20643:8443`; reserved via `portmap claim --persistent`; optional SSH tunnel `ssh -L 20643:127.0.0.1:20643 <host>`, opened as `https://localhost:20643` with `localhost` in `LIFT_LAB_EXTRA_SITES` |
 | `lift-lab-server` *(Docker runtime)* | `— (internal)` | `172.29.0.11` (`lift-lab-net`) | `—` | `8080` | TCP (HTTP/WS) | internal | Never published directly to host when fronted by `caddy-proxy` |
 | `lift-lab-server` *(local dev / E2E)* | `lift-lab-api` | `127.0.0.1` (alias `lift-lab-api` on `lift-lab-dev`) | `20600` | `20600` | TCP (HTTP/WS) | localhost and `lift-lab-dev` containers | `scripts/dev_server.sh` binds `0.0.0.0` inside its container and publishes on host loopback only |
 | `vite-dev` (`scripts/dev_ui.sh`) | `lift-lab-dev-ui` | `127.0.0.1` | `20610` | `20610` | TCP (HTTP) | localhost | Dev-only HMR server proxying `/api`, `/ws`, `/config/ui` → `lift-lab-api:20600`; reserved via `portmap claim --persistent` |

@@ -466,4 +466,18 @@
 - **Runtime image behind Caddy:** **PASS** — image built from the finished checkout; TLS verified against the exported root by IPv4 and hostname; unknown host `421`, cross-site write `403`; both containers read-only without capabilities; program saved over HTTPS with zero console errors; with the server stopped the saved list is shown as cached.
 - **Gate 3.5:** covered by the two cross-model reviews above.
 - **CI Deep Gate on PR #2 (`dbe536b`):** 10 of 11 jobs passed, including all five Fast Gate jobs, which had never started inside it before. `tsan` failed only on the 1-year query ceiling (`185 ms` vs `150 ms` on the GitHub runner; `87 ms` locally), with no data race. Sanitizer builds now get `3×` (`docs/testing_spec.md` §4.2), other builds keep `150 ms`, and the test prints its reason. Local rerun: `debug`, `asan`, `tsan` `91/91` each; lint clean on the changed file.
-- **Status:** the lead started the hand test (`tests/stage_1_4_user_test.md`) and approved opening the Phase 1 PR, which runs the CI Deep Gate. Merge waits for lead sign-off.
+- **CI on `1109437`:** Fast Gate and Deep Gate green (11 of 11 jobs).
+- **Lead hand test (`tests/stage_1_4_user_test.md`):** went well, with nine notes, all addressed:
+  1. Enter leaves a field and never saves (builder, setup profile, custom exercise, pinned note).
+  2. A wrong field being edited has one blue border; the message stays; the border is red again after leaving.
+  3. Saving an open program returns to the programs page, with "Saved: …" in view and focused.
+  4. A setup profile changed in another tab is no longer replaced silently: the UI reads the stored one first and asks. The old message only appeared when the other tab had saved more often.
+  5. Splitting a superset asks first, and then marks its group fields red at once.
+  6. Giant Set selects Total Rep Pool; leaving Giant Set restores the rep range.
+  7. Everything clickable shows the hand cursor.
+  8. Save, Try again and similar actions sit on the right on phones.
+  9. Disabled buttons are darker, not faded.
+- **Setup docs:** `README.md` and the hand test now find the LAN address, and explain copying the certificate to phones (including `ufw`) and to other computers over SSH, and SSH tunnels.
+- **Cross-model review (Neon `high`, read-only):** no blockers, 4 major, 6 minor; all fixed. Mainly: a setup profile that cannot be checked is not saved; one save per double click; Back closes an open question instead of leaving it over the next page; a save that ends after the user left does not pull them back.
+- **Checks after these changes:** `lint_ui`; UI unit `152/152`; Playwright E2E `40/40`; bundle `205.34 KiB`. No server code changed.
+- **Status:** merge waits for lead sign-off.

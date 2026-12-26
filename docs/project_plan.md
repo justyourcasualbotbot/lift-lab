@@ -423,7 +423,7 @@
 - **Depends on:** `1.3`.
 - **Lead decisions (`2026-12-26`):**
   - **D-A New cycle per loop:** Advancing `benchmark → initial` closes the current `Mesocycle` and opens a **new** `Mesocycle` row in the same program (`cycle_number` = highest existing + 1). `program_id` + `cycle_number` is the link used to track and trend progress across cycles; old cycles are never overwritten or deleted.
-  - **D-B Stale saves:** `Program` saves use optimistic locking and a stale save is **rejected**. `PinnedNote`, `EquipmentSetupProfile`, and `UserExerciseOverlay` keep the **newest** version (LWW, as §4 of `project_understanding.md`).
+  - **D-B Stale saves:** `Program` saves use optimistic locking and a stale save is **rejected**. `PinnedNote`, `EquipmentSetupProfile`, and `UserExerciseOverlay` keep the **newest** version (LWW, as §4 of `project_understanding.md`). Before the UI replaces a setup profile that was changed elsewhere since it was opened, it asks (added after the hand test).
   - **D-C Supersets:** A superset is **2 or more** exercises performed one after the other. One exercise alone is a regular set and is rejected as a superset.
 - **Shared contract (binding on every task):**
   - `Program` gains `int64 version = 11`. A create sends `0`; the server stores `1`. An update must send the stored version; the server stores version + 1. A mismatch returns HTTP `409`, `ERROR_CODE_CONFLICT`, detail `catalog_error_code = "version_conflict"`. Exception: when the incoming program equals the stored one ignoring `version`, `created_at`, and `updated_at`, the server returns `200` with the stored program (safe retry after a lost response).

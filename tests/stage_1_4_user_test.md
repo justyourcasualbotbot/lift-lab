@@ -4,7 +4,7 @@
 - **Who:** the lead, by hand, on one computer and one real phone on the same network.
 - **Precondition:** Stage `1.4` Gates 1–3 passed on `dev`. This list does not repeat the automated suites.
 
-Run every command from the `lift-lab` project root (the folder with `CMakeLists.txt`). The **computer** is the machine that runs the app. Replace `192.168.1.50` with its LAN IP address everywhere.
+Run every command from the `lift-lab` project root (the folder with `CMakeLists.txt`). The **computer** is the machine that runs the app. **`192.168.1.50` is only an example:** use the address that Setup step 2 prints instead, everywhere in this list.
 
 ---
 
@@ -16,8 +16,10 @@ Run every command from the `lift-lab` project root (the folder with `CMakeLists.
    ```
 2. Set the address. Skip this if `deploy/.env` already holds it.
    ```bash
-   echo 'LIFT_LAB_LAN_HOST=192.168.1.50' > deploy/.env
+   echo "LIFT_LAB_LAN_HOST=$(ip route get 1.1.1.1 | grep -oP 'src \K\S+')" > deploy/.env
+   cat deploy/.env
    ```
+   **Expected:** this computer's own LAN address, for example `LIFT_LAB_LAN_HOST=192.168.1.50`.
 3. Start:
    ```bash
    ./scripts/portmap.sh claim --app lift-lab-https --port 20643
@@ -26,7 +28,8 @@ Run every command from the `lift-lab` project root (the folder with `CMakeLists.
 4. Export the certificate authority and check it:
    ```bash
    docker cp lift-lab-caddy:/data/caddy/pki/authorities/local/root.crt ./lift-lab-root.crt
-   curl --cacert lift-lab-root.crt https://192.168.1.50:20643/health
+   LAN_HOST=$(sed -n 's/^LIFT_LAB_LAN_HOST=//p' deploy/.env)
+   curl --cacert lift-lab-root.crt "https://$LAN_HOST:20643/health"
    ```
    **Expected:** JSON with `"status":"ok"` and `"healthy_systems":4`. No certificate error.
 
@@ -36,9 +39,8 @@ Run every command from the `lift-lab` project root (the folder with `CMakeLists.
 
 1. [ ] Open `https://192.168.1.50:20643` on the phone **before** trusting anything.
    **Expected:** the browser warns that the certificate is not trusted. Do not continue past the warning.
-2. [ ] Copy `lift-lab-root.crt` to the phone by a channel you trust, then install it:
-   - **Android:** Settings → Security → Encryption & credentials → Install a certificate → CA certificate → Install anyway → pick the file. (Menu names differ by maker.)
-   - **iPhone / iPad:** open the file → Settings → General → VPN & Device Management → install the profile. Then Settings → General → About → Certificate Trust Settings → switch on the Caddy root.
+2. [ ] Put `lift-lab-root.crt` on the phone and install it: follow [Set Up a Phone](../README.md#set-up-a-phone) in `README.md`. It has every step for iPhone and Android. The file comes from your computer, not from GitHub.
+   **Expected:** the certificate is installed and its fingerprint matches the one shown on the computer.
 3. [ ] Close the tab and open `https://192.168.1.50:20643` again.
    **Expected:** no warning. Within a few seconds the header shows **Online • Offline Ready**.
 4. [ ] Optional: add the app to the Home Screen and open it from there.
@@ -107,8 +109,8 @@ Do these on the computer, at `https://192.168.1.50:20643` (or `./scripts/dev_ser
    **Expected:** it shows `9`. It does not jump back to `4`.
 2. [ ] Name the program `Fixes`, click **+ Add Split Day**, choose **Quadriceps** and **Barbell Back Squat**. In **Min Reps** (shows `6`), press Backspace, then type `8`.
    **Expected:** Min Reps shows `8` (not `18`). Max Reps stays `10`.
-3. [ ] Type `25` in **Working Sets** and press Tab.
-   **Expected:** red border and "Enter a whole number from 1 to 20."
+3. [ ] Type `25` in **Working Sets** and press Enter.
+   **Expected:** nothing is saved; you leave the field; red border and "Enter a whole number from 1 to 20." Click in the field again: one blue border, and the message stays.
 4. [ ] Set Min Reps to `12` and click **Save Program**.
    **Expected:** nothing is saved. A "There is a problem" box lists both errors. The cursor is in the first wrong field. Clicking a line in the box jumps to its field.
 5. [ ] Set Working Sets `3`, Min Reps `8`. Click **Save Program**.
@@ -135,9 +137,9 @@ Do these on the computer, at `https://192.168.1.50:20643` (or `./scripts/dev_ser
 ### No setup profile
 
 13. [ ] **Registry**, search `Barbell Back Squat`, open **Setup & Notes**. Enter **Profile Name** `Home rack`, tick **Set as default setup profile**, click **Save Setup Profile**.
-14. [ ] **Programs** → `Fixes` → **Open Builder**. Click **Setup profile ▾**, choose **Home rack**, click **Save Changes**, then reload.
+14. [ ] **Programs** → `Fixes` → **Open Builder**. Click **Setup profile ▾**, choose **Home rack**, click **Save Changes**, then **Open Saved Program →**.
     **Expected:** the slot says **Setup: Home rack**.
-15. [ ] Click **Setup profile ▾**, choose **No setup profile**, click **Save Changes**, then reload.
+15. [ ] Click **Setup profile ▾**, choose **No setup profile**, click **Save Changes**, then **Open Saved Program →**.
     **Expected:** the slot says **Setup: No setup profile**. The default does not come back.
 
 ### Archive and restore
@@ -149,14 +151,15 @@ Do these on the computer, at `https://192.168.1.50:20643` (or `./scripts/dev_ser
 
 1. [ ] Open `Fixes` in **two tabs** (or on the computer and the phone).
 2. [ ] Tab 1: add ` one` to the name and click **Save Changes**.
+   **Expected:** you are back on the programs page, with "Saved: Fixes one".
 3. [ ] Tab 2: add ` two` to the name and click **Save Changes**.
    **Expected:** "Program changed elsewhere … your save was not applied. Your changes are still on this screen." The name still ends in `two`.
 4. [ ] Tab 2: click **Load latest** → **Keep my changes**.
    **Expected:** nothing changes.
 5. [ ] Tab 2: click **Load latest** → **Load latest**.
    **Expected:** the name ends in `one`. Saving works again.
-6. [ ] **Newest registry entry wins.** Open **Registry** → `Barbell Back Squat` → **Setup & Notes** in both tabs. Tab 1: click **Edit** on `Home rack`, change the name, **Update Setup Profile**; then do that a second time. Tab 2: click **Edit** on `Home rack`, change the name, **Update Setup Profile**.
-   **Expected:** tab 2 says "A newer version was kept. Your change was not saved." and shows tab 1's name.
+6. [ ] **Setup profile in two tabs.** Open **Registry** → `Barbell Back Squat` → **Setup & Notes** in both tabs and click **Edit** on `Home rack` in both. Tab 1: change the name to `Home rack 1`, **Update Setup Profile**. Tab 2: change the name to `Home rack 2`, **Update Setup Profile**.
+   **Expected:** tab 2 asks "This profile was changed somewhere else" and names `Home rack 1`. **Do not save** keeps `Home rack 1`. Saving again with **Replace it** stores `Home rack 2`.
 
 ## 6. Full mesocycle into cycle 2
 
@@ -176,22 +179,24 @@ Do these on the computer, at `https://192.168.1.50:20643` (or `./scripts/dev_ser
 3. [ ] Click **+ Add Exercise Slot**, pick an exercise, set it to **Superset**.
    **Expected:** it also gets `A`; both show **Superset A · Paired (2)**; the error is gone.
 4. [ ] Add a third exercise, pick it, leave it **Standard**, and click its **↑** arrow once so it sits between the two.
-   **Expected:** both superset exercises say "Exercises in one superset group must be next to each other."
-5. [ ] Move it back to the end, click **Save Changes**, reload.
+   **Expected:** a box "Split superset A?". **Keep together** changes nothing. Do it again with **Split it**: both superset exercises turn red with "Exercises in one superset group must be next to each other."
+5. [ ] Move it back to the end, click **Save Changes**, then **Open Saved Program →**.
    **Expected:** saved; the pair is still shown.
+6. [ ] Set the third exercise's **Structure** to **Giant Set**.
+   **Expected:** **Rep Target Mode** changes to **Total Rep Pool**. Changing back to **Standard** brings the rep range back.
 
 ## 8. kg and lb
 
-1. [ ] Unit **KG**: set the first exercise's **Starting Weight** to `100`, **Save Changes**.
+1. [ ] Unit **KG**: set the first exercise's **Starting Weight** to `100`, **Save Changes**, then open the program again.
 2. [ ] Click the unit button to **LB**.
    **Expected:** the field reads `220.46`, the label says `(lb)`, and **Advance** stays available (switching units is not a change).
 3. [ ] Click back to **KG**.
    **Expected:** exactly `100`.
-4. [ ] Switch to **LB**, type `225`, **Save Changes**, reload, then switch to **KG**.
+4. [ ] Switch to **LB**, type `225`, **Save Changes**, open the program again, then switch to **KG**.
    **Expected:** `225` in LB and `102.058` in KG.
 5. [ ] In **LB**, type `4410`.
    **Expected:** after Tab, "Enter a weight from 0 to 4409.24 lb, or leave it empty." Then click **Discard changes** and confirm with **Discard changes**.
-6. [ ] In **LB**, add a warm-up with weight `45`, save, switch to **KG**.
+6. [ ] In **LB**, add a warm-up with weight `45`, save, open the program again, switch to **KG**.
    **Expected:** `20.412`.
 
 ## 9. Seed file edits do not stop the server
@@ -231,7 +236,7 @@ docker rm -f ll-seed && docker volume rm ll_seed_data && rm -r ~/lift-lab-seed-t
 ## 10. Phone layout
 
 1. [ ] On the phone, open **Plans**, a program, and **Lifts** with one **Setup & Notes** open, in both the light and dark theme.
-   **Expected:** no sideways scrolling; buttons are easy to tap; tapping a field does not zoom the page.
+   **Expected:** no sideways scrolling; buttons are easy to tap, with **Save** and **Try again** on the right; greyed-out buttons are clearly darker than the others; tapping a field does not zoom the page.
 
 ---
 
