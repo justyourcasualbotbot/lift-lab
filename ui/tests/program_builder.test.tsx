@@ -202,6 +202,7 @@ const SAMPLE_SPLIT_DAY: WorkoutSplitDay = {
 };
 
 const SAMPLE_PROGRAM: Program = {
+  version: 1,
   id: "prog-strength-1",
   userId: "local_primary",
   name: "Powerbuilding Mesocycle A",
@@ -408,6 +409,7 @@ describe("ProgramDetailView states & mesocycle progression order", () => {
       activeProgramDetail: {
         program: SAMPLE_PROGRAM,
         plannedBalance: SAMPLE_BALANCE_ALL_STATUSES,
+        mesocycles: [],
       },
     });
     const detailHtml = renderToStaticMarkup(<ProgramDetailView programId="prog-strength-1" />);

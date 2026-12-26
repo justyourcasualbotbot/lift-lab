@@ -212,6 +212,11 @@ export interface Program {
   readonly updatedAtEpochMs: number;
   readonly splitDays: readonly WorkoutSplitDay[];
   readonly activeMesocycle?: Mesocycle | undefined;
+  /**
+   * Optimistic-locking version. 0 = not saved yet (create). undefined = unknown
+   * (old cached copy, or missed changes): view-only until loaded from the server.
+   */
+  readonly version: number | undefined;
 }
 
 export interface MuscleGroupBalanceState {
@@ -268,6 +273,19 @@ export interface CatalogSnapshot extends ExerciseCatalogPayload {
 export interface ProgramWithBalance {
   readonly program: Program;
   readonly plannedBalance: readonly MuscleGroupBalanceState[];
+  /** All cycles of the program, ascending cycleNumber. */
+  readonly mesocycles: readonly Mesocycle[];
+}
+
+export interface CachedProgramDetail {
+  readonly program: Program;
+  readonly mesocycles: readonly Mesocycle[];
+}
+
+export interface MesocycleAdvance {
+  readonly mesocycle: Mesocycle;
+  /** undefined: the local copy missed other changes and must be reloaded before saving. */
+  readonly programVersion: number | undefined;
 }
 
 export interface FieldValidationIssue {

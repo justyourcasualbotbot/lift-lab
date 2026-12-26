@@ -7,6 +7,8 @@ export type CatalogApiErrorCode =
   | "NOT_FOUND"
   | "ALREADY_EXISTS"
   | "CONFLICT"
+  | "VERSION_CONFLICT"
+  | "VERSION_UNKNOWN"
   | "IMMUTABLE_VIOLATION"
   | "PERMISSION_DENIED"
   | "PAYLOAD_TOO_LARGE"
@@ -16,6 +18,7 @@ export type CatalogApiErrorCode =
   | "NETWORK_ERROR"
   | "TIMEOUT"
   | "DECODE_ERROR"
+  | "ENCODE_ERROR"
   | "UNKNOWN_ERROR";
 
 export interface CatalogApiError extends WsError<CatalogApiErrorCode> {
@@ -66,6 +69,14 @@ export function makeCatalogApiError(params: MakeCatalogApiErrorParams): CatalogA
   };
 }
 
+/** Refusal to write a program whose server version is not known. */
+export function makeVersionUnknownError(): CatalogApiError {
+  return makeCatalogApiError({
+    code: "VERSION_UNKNOWN",
+    message: "This copy of the program is view-only. Reload it from the server before changing it.",
+  });
+}
+
 export function isCatalogApiError(error: WsError): error is CatalogApiError {
   return (
     "fieldErrors" in error &&
@@ -99,6 +110,15 @@ export const catalogErrorDisplayMap = createErrorDisplayMap<CatalogApiErrorCode>
     CONFLICT: (error) => ({
       title: "Update Conflict",
       message: error.message ?? "The requested change conflicts with current server state.",
+    }),
+    VERSION_CONFLICT: (error) => ({
+      title: "Program Changed Elsewhere",
+      message:
+        error.message ?? "The program was changed since it was loaded. Reload it, then retry.",
+    }),
+    VERSION_UNKNOWN: (error) => ({
+      title: "Program Is View-Only",
+      message: error.message ?? "Reload the program from the server before changing it.",
     }),
     IMMUTABLE_VIOLATION: (error) => ({
       title: "Immutable Record",
@@ -139,6 +159,10 @@ export const catalogErrorDisplayMap = createErrorDisplayMap<CatalogApiErrorCode>
     DECODE_ERROR: (error) => ({
       title: "Response Decode Error",
       message: error.message ?? "Could not decode the Protobuf payload returned by the backend.",
+    }),
+    ENCODE_ERROR: (error) => ({
+      title: "Value Out of Range",
+      message: error.message ?? "A value could not be encoded. Review the form and retry.",
     }),
     UNKNOWN_ERROR: (error) => ({
       title: "Unexpected Catalog Error",

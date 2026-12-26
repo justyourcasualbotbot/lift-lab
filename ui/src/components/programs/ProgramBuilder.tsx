@@ -83,6 +83,7 @@ export function createDraftProgram(historyWindowX = 6): Program {
     updatedAtEpochMs: now,
     splitDays: [],
     activeMesocycle: mesocycle,
+    version: 0,
   };
 }
 
@@ -549,9 +550,12 @@ export function ProgramBuilder({
       }
       setDraft((prev) => ({
         ...prev,
-        activeMesocycle: res.value,
+        activeMesocycle: res.value.mesocycle,
+        version: res.value.programVersion,
       }));
-      setSavedNotice(`Mesocycle advanced to ${formatEnumLabel(res.value.currentPhase)} phase.`);
+      setSavedNotice(
+        `Mesocycle advanced to ${formatEnumLabel(res.value.mesocycle.currentPhase)} phase.`,
+      );
     } finally {
       setAdvancingPhase(false);
     }

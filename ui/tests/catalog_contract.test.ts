@@ -127,6 +127,7 @@ function protoResponse(bytes: Uint8Array, status = 200, correlationId = "corr-1"
 
 function createSampleProgram(): Program {
   return {
+    version: 1,
     id: "prog-1",
     userId: "local_primary",
     name: "Upper / Lower Hypertrophy",
@@ -497,6 +498,7 @@ describe("CatalogApiClient binary Protobuf wire contract (all 12 /api/v1/* endpo
             startDate: create(TimestampMsSchema, { epochMs: 1_730_000_000_000n }),
             benchmarkDiscontinuous: false,
           }),
+          programVersion: 2n,
         });
         return protoResponse(toBinary(AdvanceMesocyclePhaseResponseSchema, msg), 200, corrId);
       }
@@ -672,8 +674,9 @@ describe("CatalogApiClient binary Protobuf wire contract (all 12 /api/v1/* endpo
     const advanceRes = await client.advanceMesocyclePhase("prog-1", "meso-1", "intense");
     expect(isOk(advanceRes)).toBe(true);
     if (isOk(advanceRes)) {
-      expect(advanceRes.value.currentPhase).toBe("intense");
-      expect(advanceRes.value.endDateEpochMs).toBeUndefined();
+      expect(advanceRes.value.mesocycle.currentPhase).toBe("intense");
+      expect(advanceRes.value.mesocycle.endDateEpochMs).toBeUndefined();
+      expect(advanceRes.value.programVersion).toBe(2);
     }
 
     // 12. previewProgramBalance
@@ -981,6 +984,7 @@ describe("useCatalogStore pessimistic writes, selectors, and offline cache fallb
         }
         return ok({
           program,
+          mesocycles: [],
           plannedBalance: [
             {
               userId: "local_primary",
@@ -997,19 +1001,22 @@ describe("useCatalogStore pessimistic writes, selectors, and offline cache fallb
       saveEquipmentSetupProfile: async (profile) => ok(profile),
       advanceMesocyclePhase: async (programId, mesocycleId, nextPhase) =>
         ok({
-          id: mesocycleId,
-          programId,
-          userId: "local_primary",
-          cycleNumber: 1,
-          currentPhase: nextPhase,
-          phaseWeekPlan: {
-            initialWeeks: 2,
-            intenseWeeks: 4,
-            deloadWeeks: 1,
-            benchmarkWeeks: 1,
+          programVersion: 2,
+          mesocycle: {
+            id: mesocycleId,
+            programId,
+            userId: "local_primary",
+            cycleNumber: 1,
+            currentPhase: nextPhase,
+            phaseWeekPlan: {
+              initialWeeks: 2,
+              intenseWeeks: 4,
+              deloadWeeks: 1,
+              benchmarkWeeks: 1,
+            },
+            startDateEpochMs: 1_730_000_000_000,
+            benchmarkDiscontinuous: false,
           },
-          startDateEpochMs: 1_730_000_000_000,
-          benchmarkDiscontinuous: false,
         }),
     };
 
@@ -1261,6 +1268,8 @@ describe("useCatalogStore pessimistic writes, selectors, and offline cache fallb
         cacheBox.programs = programs;
         return ok(programs);
       },
+      loadProgramDetail: async () => ok(null),
+      saveProgramDetail: async (detail) => ok(detail),
     };
     useCatalogStore.getState().setCacheAdapter(memoryCache);
 
@@ -1348,6 +1357,8 @@ describe("useCatalogStore pessimistic writes, selectors, and offline cache fallb
         cacheBox.programs = programs;
         return ok(programs);
       },
+      loadProgramDetail: async () => ok(null),
+      saveProgramDetail: async (detail) => ok(detail),
     });
 
     let offline = false;
@@ -1385,6 +1396,7 @@ describe("useCatalogStore pessimistic writes, selectors, and offline cache fallb
       getProgram: async () =>
         ok({
           program: sampleProgram,
+          mesocycles: [],
           plannedBalance: [
             {
               userId: "local_primary",

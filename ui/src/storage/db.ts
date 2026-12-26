@@ -1,6 +1,6 @@
 import Dexie, { type EntityTable } from "dexie";
 import { err, makeError, ok, type Result, type WsError } from "ws-error-typescript";
-import type { CatalogSnapshot, Program } from "@/api/types";
+import type { CachedProgramDetail, CatalogSnapshot, Program } from "@/api/types";
 import {
   type ThemePreference,
   type UiRuntimeConfig,
@@ -61,6 +61,7 @@ const PREFS_META_KEY = "shell_preferences";
 const UI_CONFIG_CACHE_ID = "ui_runtime_config";
 export const CATALOG_SNAPSHOT_META_KEY = "catalog_snapshot_v1";
 export const PROGRAMS_SNAPSHOT_META_KEY = "programs_snapshot_v1";
+export const PROGRAM_DETAIL_META_KEY_PREFIX = "program_detail_v1:";
 
 export class LiftLabDb extends Dexie {
   appMeta!: EntityTable<AppMetaRecord, "key">;
@@ -406,6 +407,47 @@ function isValidProgramEntry(value: unknown): boolean {
   );
 }
 
+function isValidMesocycleEntry(value: unknown): boolean {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  return (
+    isStringField(value, "id") &&
+    isStringField(value, "programId") &&
+    isStringField(value, "currentPhase") &&
+    isPlainRecord(value["phaseWeekPlan"]) &&
+    isFiniteNumber(value["cycleNumber"]) &&
+    isFiniteNumber(value["startDateEpochMs"])
+  );
+}
+
+/** Snapshots written before versions existed read as "unknown", never as 0 (create). */
+function withCachedVersion(program: Program): Program {
+  const version: unknown = program.version;
+  const known = typeof version === "number" && Number.isSafeInteger(version) && version > 0;
+  return { ...program, version: known ? version : undefined };
+}
+
+export function parseCachedProgramDetail(rawJson: string): CachedProgramDetail | null {
+  try {
+    const parsed = JSON.parse(rawJson) as unknown;
+    if (
+      !isPlainRecord(parsed) ||
+      !isValidProgramEntry(parsed["program"]) ||
+      !Array.isArray(parsed["mesocycles"]) ||
+      !parsed["mesocycles"].every(isValidMesocycleEntry)
+    ) {
+      return null;
+    }
+    return {
+      program: withCachedVersion(parsed["program"] as Program),
+      mesocycles: parsed["mesocycles"] as CachedProgramDetail["mesocycles"],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function parseCachedCatalogSnapshot(
   rawJson: string,
   fallbackCachedAt: number,
@@ -465,7 +507,7 @@ export function parseCachedProgramsSnapshot(rawJson: string): readonly Program[]
     if (programsCandidate === null || !programsCandidate.every(isValidProgramEntry)) {
       return null;
     }
-    return programsCandidate as readonly Program[];
+    return (programsCandidate as readonly Program[]).map(withCachedVersion);
   } catch {
     return null;
   }
@@ -585,6 +627,60 @@ export async function saveCachedProgramsSnapshot(
       makeError(
         "STORAGE_WRITE_FAILED",
         `Failed to save cached programs snapshot: ${detail}`,
+        STORAGE_SOURCE,
+      ),
+    );
+  }
+}
+
+export async function loadCachedProgramDetail(
+  programId: string,
+  db?: LiftLabDb,
+): Promise<Result<CachedProgramDetail | null, StorageError>> {
+  const targetResult = resolveDb(db);
+  if (!targetResult.ok) {
+    return targetResult;
+  }
+
+  try {
+    const record = await targetResult.value.appMeta.get(
+      `${PROGRAM_DETAIL_META_KEY_PREFIX}${programId}`,
+    );
+    return ok(record ? parseCachedProgramDetail(record.value) : null);
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "Unknown IndexedDB read failure";
+    return err(
+      makeError(
+        "STORAGE_READ_FAILED",
+        `Failed to load cached program detail: ${detail}`,
+        STORAGE_SOURCE,
+      ),
+    );
+  }
+}
+
+export async function saveCachedProgramDetail(
+  programDetail: CachedProgramDetail,
+  db?: LiftLabDb,
+): Promise<Result<CachedProgramDetail, StorageError>> {
+  const targetResult = resolveDb(db);
+  if (!targetResult.ok) {
+    return targetResult;
+  }
+
+  try {
+    await targetResult.value.appMeta.put({
+      key: `${PROGRAM_DETAIL_META_KEY_PREFIX}${programDetail.program.id}`,
+      value: JSON.stringify(programDetail),
+      updatedAt: Date.now(),
+    });
+    return ok(programDetail);
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "Unknown IndexedDB write failure";
+    return err(
+      makeError(
+        "STORAGE_WRITE_FAILED",
+        `Failed to save cached program detail: ${detail}`,
         STORAGE_SOURCE,
       ),
     );

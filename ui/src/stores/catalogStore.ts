@@ -1,14 +1,16 @@
 import { err, ok, type Result } from "ws-error-typescript";
 import { create } from "zustand";
-import { type CatalogApiClient, defaultCatalogApiClient } from "@/api/client";
-import type { CatalogApiError } from "@/api/errorMap";
+import { type CatalogApiClient, createCatalogApiClient, type NewestWinsResult } from "@/api/client";
+import { type CatalogApiError, makeCatalogApiError, makeVersionUnknownError } from "@/api/errorMap";
 import type {
+  CachedProgramDetail,
   CatalogSnapshot,
   EquipmentSetupProfile,
   ListExercisesParams,
   ListProgramsParams,
   MasterExercise,
   Mesocycle,
+  MesocycleAdvance,
   MesocyclePhase,
   MuscleGroup,
   MuscleGroupBalanceState,
@@ -20,11 +22,14 @@ import type {
 } from "@/api/types";
 import {
   loadCachedCatalogSnapshot,
+  loadCachedProgramDetail,
   loadCachedProgramsSnapshot,
   type StorageError,
   saveCachedCatalogSnapshot,
+  saveCachedProgramDetail,
   saveCachedProgramsSnapshot,
 } from "@/storage/db";
+import { useShellStore } from "@/stores/shellStore";
 
 export type CatalogLoadStatus = "idle" | "loading" | "ready" | "error";
 export type CatalogDataSource = "live" | "cache" | null;
@@ -34,6 +39,10 @@ export interface CatalogCacheAdapter {
   saveCatalog(snapshot: CatalogSnapshot): Promise<Result<CatalogSnapshot, StorageError>>;
   loadPrograms(): Promise<Result<readonly Program[] | null, StorageError>>;
   savePrograms(programs: readonly Program[]): Promise<Result<readonly Program[], StorageError>>;
+  loadProgramDetail(programId: string): Promise<Result<CachedProgramDetail | null, StorageError>>;
+  saveProgramDetail(
+    detail: CachedProgramDetail,
+  ): Promise<Result<CachedProgramDetail, StorageError>>;
 }
 
 export interface ResolvedExercisesFilterOptions {
@@ -58,6 +67,7 @@ export interface CatalogState {
   readonly activeProgramDetail: ProgramWithBalance | null;
   readonly programDetailStatus: CatalogLoadStatus;
   readonly programDetailError: CatalogApiError | null;
+  readonly programDetailSource: CatalogDataSource;
   readonly previewBalance: readonly MuscleGroupBalanceState[];
   readonly previewLoading: boolean;
   readonly previewError: CatalogApiError | null;
@@ -80,18 +90,18 @@ export interface CatalogActions {
   ) => Promise<Result<MasterExercise, CatalogApiError>>;
   upsertUserExerciseOverlay: (
     overlay: UserExerciseOverlay,
-  ) => Promise<Result<UserExerciseOverlay, CatalogApiError>>;
+  ) => Promise<NewestWinsResult<UserExerciseOverlay>>;
   saveEquipmentSetupProfile: (
     profile: EquipmentSetupProfile,
-  ) => Promise<Result<EquipmentSetupProfile, CatalogApiError>>;
-  upsertPinnedNote: (note: PinnedNote) => Promise<Result<PinnedNote, CatalogApiError>>;
+  ) => Promise<NewestWinsResult<EquipmentSetupProfile>>;
+  upsertPinnedNote: (note: PinnedNote) => Promise<NewestWinsResult<PinnedNote>>;
   dismissPinnedNote: (noteId: string) => Promise<Result<PinnedNote, CatalogApiError>>;
   createOrUpdateProgram: (program: Program) => Promise<Result<ProgramWithBalance, CatalogApiError>>;
   advanceMesocyclePhase: (
     programId: string,
     mesocycleId: string,
     nextPhase: MesocyclePhase,
-  ) => Promise<Result<Mesocycle, CatalogApiError>>;
+  ) => Promise<Result<MesocycleAdvance, CatalogApiError>>;
   previewProgramBalance: (
     program: Program,
   ) => Promise<Result<readonly MuscleGroupBalanceState[], CatalogApiError>>;
@@ -104,9 +114,15 @@ const DEFAULT_CACHE_ADAPTER: CatalogCacheAdapter = {
   saveCatalog: (snapshot) => saveCachedCatalogSnapshot(snapshot),
   loadPrograms: () => loadCachedProgramsSnapshot(),
   savePrograms: (programs) => saveCachedProgramsSnapshot(programs),
+  loadProgramDetail: (programId) => loadCachedProgramDetail(programId),
+  saveProgramDetail: (detail) => saveCachedProgramDetail(detail),
 };
 
-let activeApiClient: CatalogApiClient = defaultCatalogApiClient;
+const DEFAULT_API_CLIENT: CatalogApiClient = createCatalogApiClient({
+  apiBasePath: () => useShellStore.getState().uiConfig.api_base_path,
+});
+
+let activeApiClient: CatalogApiClient = DEFAULT_API_CLIENT;
 let activeCacheAdapter: CatalogCacheAdapter = DEFAULT_CACHE_ADAPTER;
 
 function createInitialState(): CatalogState {
@@ -126,6 +142,7 @@ function createInitialState(): CatalogState {
     activeProgramDetail: null,
     programDetailStatus: "idle",
     programDetailError: null,
+    programDetailSource: null,
     previewBalance: [],
     previewLoading: false,
     previewError: null,
@@ -134,65 +151,385 @@ function createInitialState(): CatalogState {
   };
 }
 
-function isCacheFallbackEligible(error: CatalogApiError): boolean {
-  return error.code === "NETWORK_ERROR" || error.code === "TIMEOUT";
+// =============================================================================
+// Request ordering
+// =============================================================================
+
+type Patch<T> = (value: T) => T;
+
+interface LoadHandle<T> {
+  /** False once a later request for the same resource has started. */
+  isCurrent(): boolean;
+  /** Reapplies the writes that committed while this request was in flight. */
+  apply(value: T): T;
+  close(): void;
 }
+
+function createLoadTracker<T>() {
+  let sequence = 0;
+  const open = new Set<Patch<T>[]>();
+  const observe = (): LoadHandle<T> => {
+    const mine = sequence;
+    const patches: Patch<T>[] = [];
+    open.add(patches);
+    return {
+      isCurrent: () => mine === sequence,
+      apply: (value) => patches.reduce((next, patch) => patch(next), value),
+      close: () => {
+        open.delete(patches);
+      },
+    };
+  };
+  return {
+    observe,
+    begin(): LoadHandle<T> {
+      sequence += 1;
+      return observe();
+    },
+    commit(patch: Patch<T>): void {
+      for (const patches of open) {
+        patches.push(patch);
+      }
+    },
+    invalidate(): void {
+      sequence += 1;
+      open.clear();
+    },
+  };
+}
+
+type CatalogData = Pick<
+  CatalogSnapshot,
+  "muscleGroups" | "masterExercises" | "overlays" | "equipmentProfiles" | "pinnedNotes"
+>;
+
+const catalogLoads = createLoadTracker<CatalogData>();
+const programListLoads = createLoadTracker<readonly Program[]>();
+const programDetailLoads = createLoadTracker<ProgramWithBalance>();
+let previewSequence = 0;
+/** The program the detail view asked for last. */
+let detailTargetId: string | null = null;
+let pendingMutations = 0;
+let storeGeneration = 0;
+
+// =============================================================================
+// Merging
+// =============================================================================
 
 function upsertByKey<T>(
   items: readonly T[],
   nextItem: T,
   getKey: (item: T) => string,
+  replaces: (next: T, current: T) => boolean = () => true,
 ): readonly T[] {
   const targetKey = getKey(nextItem);
-  let replaced = false;
+  let found = false;
   const updated = items.map((existing) => {
-    if (getKey(existing) === targetKey) {
-      replaced = true;
-      return nextItem;
+    if (getKey(existing) !== targetKey) {
+      return existing;
     }
-    return existing;
+    found = true;
+    return replaces(nextItem, existing) ? nextItem : existing;
   });
-  return replaced ? updated : [...updated, nextItem];
+  return found ? updated : [...updated, nextItem];
+}
+
+interface Versioned {
+  readonly version: number;
+  readonly updatedAtEpochMs: number;
+}
+
+/** The server's newest-wins order: (version, updated_at). */
+function isAtLeastAsNew(next: Versioned, current: Versioned): boolean {
+  return (
+    next.version > current.version ||
+    (next.version === current.version && next.updatedAtEpochMs >= current.updatedAtEpochMs)
+  );
 }
 
 function mergeEquipmentProfile(
   profiles: readonly EquipmentSetupProfile[],
   saved: EquipmentSetupProfile,
+  keptNewer: boolean,
 ): readonly EquipmentSetupProfile[] {
-  let replaced = false;
-  const next = profiles.map((existing) => {
-    if (existing.id === saved.id) {
-      replaced = true;
-      return saved;
-    }
-    if (saved.isDefault && existing.exerciseRefId === saved.exerciseRefId && existing.isDefault) {
-      return {
-        ...existing,
-        isDefault: false,
-      };
-    }
-    return existing;
-  });
-  return replaced ? next : [...next, saved];
+  const merged = upsertByKey(profiles, saved, (item) => item.id, isAtLeastAsNew);
+  if (keptNewer || !saved.isDefault || !merged.includes(saved)) {
+    return merged;
+  }
+  // Mirrors the server: the sibling that loses the default flag gets a new version.
+  return merged.map((profile) =>
+    profile.id !== saved.id &&
+    profile.exerciseRefId === saved.exerciseRefId &&
+    profile.isDefault &&
+    profile.updatedAtEpochMs <= saved.updatedAtEpochMs
+      ? {
+          ...profile,
+          isDefault: false,
+          version: profile.version + 1,
+          updatedAtEpochMs: Math.max(profile.updatedAtEpochMs + 1, saved.updatedAtEpochMs),
+        }
+      : profile,
+  );
 }
 
-function buildSnapshotFromState(state: CatalogState): CatalogSnapshot {
+function newestProgram(current: Program, next: Program): Program {
+  return current.version !== undefined &&
+    next.version !== undefined &&
+    current.version > next.version
+    ? current
+    : next;
+}
+
+function upsertProgram(programs: readonly Program[], next: Program): readonly Program[] {
+  return upsertByKey(
+    programs,
+    next,
+    (item) => item.id,
+    (incoming, current) => newestProgram(current, incoming) === incoming,
+  );
+}
+
+function upsertCycle(cycles: readonly Mesocycle[], next: Mesocycle): readonly Mesocycle[] {
+  return [...upsertByKey(cycles, next, (cycle) => cycle.id)].sort(
+    (lhs, rhs) => lhs.cycleNumber - rhs.cycleNumber,
+  );
+}
+
+/** A new cycle closes the one that was advanced; old cycles are never dropped. */
+function advanceCycles(
+  cycles: readonly Mesocycle[],
+  advancedId: string,
+  next: Mesocycle,
+): readonly Mesocycle[] {
+  const closed = cycles.map((cycle) =>
+    cycle.id === advancedId && next.id !== advancedId && cycle.endDateEpochMs === undefined
+      ? {
+          ...cycle,
+          endDateEpochMs: Math.max(next.startDateEpochMs, cycle.startDateEpochMs),
+        }
+      : cycle,
+  );
+  return upsertCycle(closed, next);
+}
+
+function includesAdvance(program: Program, advance: MesocycleAdvance): boolean {
+  return (
+    program.version !== undefined &&
+    advance.programVersion !== undefined &&
+    program.version >= advance.programVersion
+  );
+}
+
+function adoptAdvance(program: Program, advance: MesocycleAdvance): Program {
+  if (includesAdvance(program, advance)) {
+    return program;
+  }
+  // Only a copy exactly one version behind matches the server's content.
+  const inStep =
+    advance.programVersion !== undefined && program.version === advance.programVersion - 1;
+  return {
+    ...program,
+    activeMesocycle: advance.mesocycle,
+    version: inStep ? advance.programVersion : undefined,
+  };
+}
+
+// =============================================================================
+// Cache
+// =============================================================================
+
+let cacheQueue: Promise<void> = Promise.resolve();
+
+/** Serialises writes, so read-merge-write updates cannot lose each other. Best effort. */
+function writeCache(task: (cache: CatalogCacheAdapter) => Promise<unknown>): Promise<void> {
+  const cache = activeCacheAdapter;
+  cacheQueue = cacheQueue
+    .then(async () => {
+      await task(cache);
+    })
+    .catch(() => undefined);
+  return cacheQueue;
+}
+
+/** Merges into the cached complete list; without one, nothing is written. */
+async function patchCachedPrograms(
+  cache: CatalogCacheAdapter,
+  patch: Patch<readonly Program[]>,
+): Promise<void> {
+  const cached = await cache.loadPrograms();
+  if (cached.ok && cached.value !== null) {
+    await cache.savePrograms(patch(cached.value));
+  }
+}
+
+async function readCachedProgramDetail(programId: string): Promise<ProgramWithBalance | null> {
+  await cacheQueue;
+  const [detailRes, listRes] = await Promise.all([
+    activeCacheAdapter.loadProgramDetail(programId),
+    activeCacheAdapter.loadPrograms(),
+  ]);
+  const record = detailRes.ok ? detailRes.value : null;
+  const listed = listRes.ok ? listRes.value?.find((item) => item.id === programId) : undefined;
+  const program =
+    record === null
+      ? listed
+      : listed === undefined
+        ? record.program
+        : newestProgram(listed, record.program);
+  if (program === undefined) {
+    return null;
+  }
+  const cycles = record?.mesocycles ?? [];
+  return {
+    program,
+    plannedBalance: [],
+    mesocycles:
+      program.activeMesocycle !== undefined ? upsertCycle(cycles, program.activeMesocycle) : cycles,
+  };
+}
+
+// =============================================================================
+// Committing server-confirmed writes
+// =============================================================================
+
+function catalogData(state: CatalogState): CatalogData {
   return {
     muscleGroups: state.muscleGroups,
     masterExercises: state.masterExercises,
     overlays: state.overlays,
     equipmentProfiles: state.equipmentProfiles,
     pinnedNotes: state.pinnedNotes,
-    cachedAtEpochMs: Date.now(),
   };
 }
 
-function persistCatalogBestEffort(snapshot: CatalogSnapshot): void {
-  void activeCacheAdapter.saveCatalog(snapshot);
+function commitCatalog(patch: Patch<CatalogData>): Promise<void> {
+  catalogLoads.commit(patch);
+  useCatalogStore.setState((state) => patch(catalogData(state)));
+  return writeCache(async (cache) => {
+    const cached = await cache.loadCatalog();
+    if (cached.ok && cached.value !== null) {
+      await cache.saveCatalog({ ...cached.value, ...patch(cached.value) });
+    }
+  });
 }
 
-function persistProgramsBestEffort(programs: readonly Program[]): void {
-  void activeCacheAdapter.savePrograms(programs);
+function commitProgram(saved: ProgramWithBalance): Promise<void> {
+  const listPatch: Patch<readonly Program[]> = (programs) => upsertProgram(programs, saved.program);
+  const detailPatch: Patch<ProgramWithBalance> = (detail) =>
+    detail.program.id === saved.program.id &&
+    newestProgram(detail.program, saved.program) === saved.program
+      ? saved
+      : detail;
+  programListLoads.commit(listPatch);
+  programDetailLoads.commit(detailPatch);
+  // An unloaded list stays unloaded; its status is only set by loadPrograms.
+  useCatalogStore.setState((state) => ({
+    programs: listPatch(state.programs),
+    activeProgramDetail:
+      state.activeProgramDetail === null ? null : detailPatch(state.activeProgramDetail),
+  }));
+  return writeCache(async (cache) => {
+    await patchCachedPrograms(cache, listPatch);
+    await cache.saveProgramDetail({ program: saved.program, mesocycles: saved.mesocycles });
+  });
+}
+
+function commitAdvance(
+  programId: string,
+  advancedId: string,
+  advance: MesocycleAdvance,
+): Promise<void> {
+  const listPatch: Patch<readonly Program[]> = (programs) =>
+    programs.map((program) =>
+      program.id === programId ? adoptAdvance(program, advance) : program,
+    );
+  const detailPatch = <T extends CachedProgramDetail>(detail: T): T =>
+    detail.program.id !== programId || includesAdvance(detail.program, advance)
+      ? detail
+      : {
+          ...detail,
+          program: adoptAdvance(detail.program, advance),
+          mesocycles: advanceCycles(detail.mesocycles, advancedId, advance.mesocycle),
+        };
+  programListLoads.commit(listPatch);
+  programDetailLoads.commit(detailPatch);
+  useCatalogStore.setState((state) => ({
+    programs: listPatch(state.programs),
+    activeProgramDetail:
+      state.activeProgramDetail === null ? null : detailPatch(state.activeProgramDetail),
+  }));
+  return writeCache(async (cache) => {
+    await patchCachedPrograms(cache, listPatch);
+    const cached = await cache.loadProgramDetail(programId);
+    if (cached.ok && cached.value !== null) {
+      await cache.saveProgramDetail(detailPatch(cached.value));
+    }
+  });
+}
+
+/** Reloads the profiles, whose versions the server may have changed beside the saved one. */
+async function refreshEquipmentProfiles(): Promise<void> {
+  const handle = catalogLoads.observe();
+  try {
+    const res = await activeApiClient.listExercises({ includeArchived: true });
+    if (!res.ok || !handle.isCurrent()) {
+      return;
+    }
+    const { equipmentProfiles } = handle.apply({
+      ...catalogData(useCatalogStore.getState()),
+      equipmentProfiles: res.value.equipmentProfiles,
+    });
+    await commitCatalog((data) => ({ ...data, equipmentProfiles }));
+  } finally {
+    handle.close();
+  }
+}
+
+// =============================================================================
+// Helpers for actions
+// =============================================================================
+
+/** Network failures, timeouts and gateway errors: the server is not reachable. */
+function isCacheFallbackEligible(error: CatalogApiError): boolean {
+  return (
+    error.code === "NETWORK_ERROR" ||
+    error.code === "TIMEOUT" ||
+    error.httpStatus === 502 ||
+    error.httpStatus === 503 ||
+    error.httpStatus === 504
+  );
+}
+
+function unexpectedError(cause: unknown): CatalogApiError {
+  return makeCatalogApiError({
+    code: "UNKNOWN_ERROR",
+    message: cause instanceof Error ? cause.message : "Unexpected failure",
+    source: "stores.catalogStore",
+  });
+}
+
+async function runMutation<R extends Result<unknown, CatalogApiError>>(
+  work: () => Promise<R>,
+): Promise<R> {
+  const generation = storeGeneration;
+  pendingMutations += 1;
+  useCatalogStore.setState(
+    pendingMutations === 1 ? { mutating: true, mutationError: null } : { mutating: true },
+  );
+  let result: R;
+  try {
+    result = await work();
+  } catch (cause) {
+    result = err(unexpectedError(cause)) as R;
+  }
+  if (generation === storeGeneration) {
+    pendingMutations -= 1;
+    useCatalogStore.setState({
+      mutating: pendingMutations > 0,
+      ...(result.ok ? {} : { mutationError: result.error }),
+    });
+  }
+  return result;
 }
 
 export const useCatalogStore = create<CatalogStore>((set, get) => ({
@@ -207,8 +544,15 @@ export const useCatalogStore = create<CatalogStore>((set, get) => ({
   },
 
   resetCatalogStore: () => {
-    activeApiClient = defaultCatalogApiClient;
+    activeApiClient = DEFAULT_API_CLIENT;
     activeCacheAdapter = DEFAULT_CACHE_ADAPTER;
+    catalogLoads.invalidate();
+    programListLoads.invalidate();
+    programDetailLoads.invalidate();
+    previewSequence += 1;
+    detailTargetId = null;
+    pendingMutations = 0;
+    storeGeneration += 1;
     set(createInitialState());
   },
 
@@ -217,319 +561,321 @@ export const useCatalogStore = create<CatalogStore>((set, get) => ({
   },
 
   loadCatalog: async (params) => {
+    // The store holds archived rows too; selectors hide them.
+    const request: ListExercisesParams = {
+      ...params,
+      includeArchived: params?.includeArchived ?? true,
+    };
+    const handle = catalogLoads.begin();
     set({ catalogStatus: "loading", catalogError: null });
+    try {
+      const [muscleGroupsRes, exercisesRes] = await Promise.all([
+        activeApiClient.listMuscleGroups(),
+        activeApiClient.listExercises(request),
+      ]);
 
-    const [muscleGroupsRes, exercisesRes] = await Promise.all([
-      activeApiClient.listMuscleGroups(),
-      activeApiClient.listExercises(params),
-    ]);
+      if (muscleGroupsRes.ok && exercisesRes.ok) {
+        const snapshot: CatalogSnapshot = {
+          ...handle.apply({
+            muscleGroups: muscleGroupsRes.value,
+            masterExercises: exercisesRes.value.masterExercises,
+            overlays: exercisesRes.value.overlays,
+            equipmentProfiles: exercisesRes.value.equipmentProfiles,
+            pinnedNotes: exercisesRes.value.pinnedNotes,
+          }),
+          cachedAtEpochMs: Date.now(),
+        };
+        if (!handle.isCurrent()) {
+          return ok(snapshot);
+        }
+        const { cachedAtEpochMs: _cachedAt, ...data } = snapshot;
+        set({ ...data, catalogStatus: "ready", catalogError: null, catalogSource: "live" });
 
-    if (muscleGroupsRes.ok && exercisesRes.ok) {
-      const snapshot: CatalogSnapshot = {
-        muscleGroups: muscleGroupsRes.value,
-        masterExercises: exercisesRes.value.masterExercises,
-        overlays: exercisesRes.value.overlays,
-        equipmentProfiles: exercisesRes.value.equipmentProfiles,
-        pinnedNotes: exercisesRes.value.pinnedNotes,
-        cachedAtEpochMs: Date.now(),
-      };
-      set({
-        catalogStatus: "ready",
-        catalogError: null,
-        catalogSource: "live",
-        muscleGroups: snapshot.muscleGroups,
-        masterExercises: snapshot.masterExercises,
-        overlays: snapshot.overlays,
-        equipmentProfiles: snapshot.equipmentProfiles,
-        pinnedNotes: snapshot.pinnedNotes,
-      });
-
-      const isUnfiltered =
-        (params?.muscleGroupId === undefined || params.muscleGroupId.length === 0) &&
-        (params?.searchQuery === undefined || params.searchQuery.length === 0);
-      if (isUnfiltered) {
-        persistCatalogBestEffort(snapshot);
+        const isComplete =
+          request.includeArchived === true &&
+          (request.muscleGroupId ?? "").length === 0 &&
+          (request.searchQuery ?? "").length === 0;
+        if (isComplete) {
+          await writeCache((cache) => cache.saveCatalog(snapshot));
+        }
+        return ok(snapshot);
       }
-      return ok(snapshot);
-    }
 
-    const failure = !muscleGroupsRes.ok
-      ? muscleGroupsRes.error
-      : !exercisesRes.ok
-        ? exercisesRes.error
-        : null;
-    if (failure === null) {
-      return err(
-        // Unreachable guard for strict type narrowing.
-        (muscleGroupsRes as { readonly ok: false; readonly error: CatalogApiError }).error,
-      );
-    }
+      const failure = !muscleGroupsRes.ok
+        ? muscleGroupsRes.error
+        : (exercisesRes as { readonly error: CatalogApiError }).error;
 
-    if (isCacheFallbackEligible(failure)) {
-      const cachedRes = await activeCacheAdapter.loadCatalog();
-      if (cachedRes.ok && cachedRes.value !== null) {
-        const cached = cachedRes.value;
-        set({
-          catalogStatus: "ready",
-          catalogError: null,
-          catalogSource: "cache",
-          muscleGroups: cached.muscleGroups,
-          masterExercises: cached.masterExercises,
-          overlays: cached.overlays,
-          equipmentProfiles: cached.equipmentProfiles,
-          pinnedNotes: cached.pinnedNotes,
-        });
-        return ok(cached);
+      if (isCacheFallbackEligible(failure)) {
+        await cacheQueue;
+        const cachedRes = await activeCacheAdapter.loadCatalog();
+        if (cachedRes.ok && cachedRes.value !== null) {
+          const cached: CatalogSnapshot = { ...cachedRes.value, ...handle.apply(cachedRes.value) };
+          if (handle.isCurrent()) {
+            const { cachedAtEpochMs: _cachedAt, ...data } = cached;
+            set({ ...data, catalogStatus: "ready", catalogError: null, catalogSource: "cache" });
+          }
+          return ok(cached);
+        }
       }
-    }
 
-    set({
-      catalogStatus: "error",
-      catalogError: failure,
-      catalogSource: null,
-    });
-    return err(failure);
+      if (handle.isCurrent()) {
+        set({ catalogStatus: "error", catalogError: failure, catalogSource: null });
+      }
+      return err(failure);
+    } finally {
+      handle.close();
+    }
   },
 
   loadPrograms: async (params) => {
+    // Only the complete list is kept: a partial one is handed back, never stored.
+    if (params?.includeArchived === false) {
+      return activeApiClient.listPrograms(params);
+    }
+    const handle = programListLoads.begin();
     set({ programsStatus: "loading", programsError: null });
-
-    const res = await activeApiClient.listPrograms(params);
-    if (res.ok) {
-      set({
-        programsStatus: "ready",
-        programsError: null,
-        programsSource: "live",
-        programs: res.value,
-      });
-      persistProgramsBestEffort(res.value);
-      return res;
-    }
-
-    if (isCacheFallbackEligible(res.error)) {
-      const cachedRes = await activeCacheAdapter.loadPrograms();
-      if (cachedRes.ok && cachedRes.value !== null) {
-        set({
-          programsStatus: "ready",
-          programsError: null,
-          programsSource: "cache",
-          programs: cachedRes.value,
-        });
-        return ok(cachedRes.value);
+    try {
+      const res = await activeApiClient.listPrograms({ includeArchived: true });
+      if (res.ok) {
+        const programs = handle.apply(res.value);
+        if (handle.isCurrent()) {
+          set({
+            programsStatus: "ready",
+            programsError: null,
+            programsSource: "live",
+            programs,
+          });
+          await writeCache((cache) => cache.savePrograms(programs));
+        }
+        return ok(programs);
       }
-    }
 
-    set({
-      programsStatus: "error",
-      programsError: res.error,
-      programsSource: null,
-    });
-    return res;
+      if (isCacheFallbackEligible(res.error)) {
+        await cacheQueue;
+        const cachedRes = await activeCacheAdapter.loadPrograms();
+        if (cachedRes.ok && cachedRes.value !== null) {
+          const programs = handle.apply(cachedRes.value);
+          if (handle.isCurrent()) {
+            set({
+              programsStatus: "ready",
+              programsError: null,
+              programsSource: "cache",
+              programs,
+            });
+          }
+          return ok(programs);
+        }
+      }
+
+      if (handle.isCurrent()) {
+        set({ programsStatus: "error", programsError: res.error, programsSource: null });
+      }
+      return res;
+    } finally {
+      handle.close();
+    }
   },
 
   loadProgram: async (programId) => {
-    set({ programDetailStatus: "loading", programDetailError: null });
+    const handle = programDetailLoads.begin();
+    detailTargetId = programId;
+    set({ programDetailStatus: "loading", programDetailError: null, programDetailSource: null });
+    try {
+      const res = await activeApiClient.getProgram(programId);
+      if (res.ok) {
+        const detail = handle.apply(res.value);
+        if (!handle.isCurrent()) {
+          return ok(detail);
+        }
+        const syncListed: Patch<readonly Program[]> = (programs) =>
+          programs.map((item) =>
+            item.id === detail.program.id ? newestProgram(item, detail.program) : item,
+          );
+        set({
+          programDetailStatus: "ready",
+          programDetailError: null,
+          programDetailSource: "live",
+          activeProgramDetail: detail,
+          programs: syncListed(get().programs),
+        });
+        await writeCache(async (cache) => {
+          await patchCachedPrograms(cache, (programs) => upsertProgram(programs, detail.program));
+          await cache.saveProgramDetail({
+            program: detail.program,
+            mesocycles: detail.mesocycles,
+          });
+        });
+        return ok(detail);
+      }
 
-    const res = await activeApiClient.getProgram(programId);
-    if (!res.ok) {
-      set({
-        programDetailStatus: "error",
-        programDetailError: res.error,
-      });
-      return res;
-    }
-
-    const currentPrograms = get().programs;
-    const syncedPrograms = currentPrograms.some((p) => p.id === res.value.program.id)
-      ? upsertByKey(currentPrograms, res.value.program, (p) => p.id)
-      : currentPrograms;
-
-    set({
-      programDetailStatus: "ready",
-      programDetailError: null,
-      activeProgramDetail: res.value,
-      programs: syncedPrograms,
-    });
-    return res;
-  },
-
-  appendMasterExercise: async (exercise) => {
-    set({ mutating: true, mutationError: null });
-
-    const res = await activeApiClient.appendMasterExercise(exercise);
-    if (!res.ok) {
-      set({ mutating: false, mutationError: res.error });
-      return res;
-    }
-
-    const nextMasterExercises = upsertByKey(get().masterExercises, res.value, (item) => item.id);
-    set({
-      masterExercises: nextMasterExercises,
-      mutating: false,
-      mutationError: null,
-    });
-    persistCatalogBestEffort(buildSnapshotFromState(get()));
-    return res;
-  },
-
-  upsertUserExerciseOverlay: async (overlay) => {
-    set({ mutating: true, mutationError: null });
-
-    const res = await activeApiClient.upsertUserExerciseOverlay(overlay);
-    if (!res.ok) {
-      set({ mutating: false, mutationError: res.error });
-      return res;
-    }
-
-    const nextOverlays = upsertByKey(get().overlays, res.value, (item) => item.exerciseRefId);
-    set({
-      overlays: nextOverlays,
-      mutating: false,
-      mutationError: null,
-    });
-    persistCatalogBestEffort(buildSnapshotFromState(get()));
-    return res;
-  },
-
-  saveEquipmentSetupProfile: async (profile) => {
-    set({ mutating: true, mutationError: null });
-
-    const res = await activeApiClient.saveEquipmentSetupProfile(profile);
-    if (!res.ok) {
-      set({ mutating: false, mutationError: res.error });
-      return res;
-    }
-
-    const nextProfiles = mergeEquipmentProfile(get().equipmentProfiles, res.value);
-    set({
-      equipmentProfiles: nextProfiles,
-      mutating: false,
-      mutationError: null,
-    });
-    persistCatalogBestEffort(buildSnapshotFromState(get()));
-    return res;
-  },
-
-  upsertPinnedNote: async (note) => {
-    set({ mutating: true, mutationError: null });
-
-    const res = await activeApiClient.upsertPinnedNote(note);
-    if (!res.ok) {
-      set({ mutating: false, mutationError: res.error });
-      return res;
-    }
-
-    const nextNotes = upsertByKey(get().pinnedNotes, res.value, (item) => item.id);
-    set({
-      pinnedNotes: nextNotes,
-      mutating: false,
-      mutationError: null,
-    });
-    persistCatalogBestEffort(buildSnapshotFromState(get()));
-    return res;
-  },
-
-  dismissPinnedNote: async (noteId) => {
-    set({ mutating: true, mutationError: null });
-
-    const res = await activeApiClient.dismissPinnedNote(noteId);
-    if (!res.ok) {
-      set({ mutating: false, mutationError: res.error });
-      return res;
-    }
-
-    const nextNotes = upsertByKey(get().pinnedNotes, res.value, (item) => item.id);
-    set({
-      pinnedNotes: nextNotes,
-      mutating: false,
-      mutationError: null,
-    });
-    persistCatalogBestEffort(buildSnapshotFromState(get()));
-    return res;
-  },
-
-  createOrUpdateProgram: async (program) => {
-    set({ mutating: true, mutationError: null });
-
-    const res = await activeApiClient.createOrUpdateProgram(program);
-    if (!res.ok) {
-      set({ mutating: false, mutationError: res.error });
-      return res;
-    }
-
-    const nextPrograms = upsertByKey(get().programs, res.value.program, (item) => item.id);
-    set({
-      programs: nextPrograms,
-      programsStatus: get().programsStatus === "idle" ? "ready" : get().programsStatus,
-      programsSource: "live",
-      activeProgramDetail: res.value,
-      programDetailStatus: "ready",
-      programDetailError: null,
-      previewBalance: res.value.plannedBalance,
-      mutating: false,
-      mutationError: null,
-    });
-    persistProgramsBestEffort(nextPrograms);
-    return res;
-  },
-
-  advanceMesocyclePhase: async (programId, mesocycleId, nextPhase) => {
-    set({ mutating: true, mutationError: null });
-
-    const res = await activeApiClient.advanceMesocyclePhase(programId, mesocycleId, nextPhase);
-    if (!res.ok) {
-      set({ mutating: false, mutationError: res.error });
-      return res;
-    }
-
-    const updatedMesocycle = res.value;
-    const nextPrograms = get().programs.map((program) =>
-      program.id === programId
-        ? {
-            ...program,
-            activeMesocycle: updatedMesocycle,
+      if (isCacheFallbackEligible(res.error)) {
+        const cached = await readCachedProgramDetail(programId);
+        if (cached !== null) {
+          const detail = handle.apply(cached);
+          if (handle.isCurrent()) {
+            set({
+              programDetailStatus: "ready",
+              programDetailError: null,
+              programDetailSource: "cache",
+              activeProgramDetail: detail,
+            });
           }
-        : program,
-    );
-    const currentDetail = get().activeProgramDetail;
-    const nextDetail: ProgramWithBalance | null =
-      currentDetail !== null && currentDetail.program.id === programId
-        ? {
-            ...currentDetail,
-            program: {
-              ...currentDetail.program,
-              activeMesocycle: updatedMesocycle,
-            },
-          }
-        : currentDetail;
+          return ok(detail);
+        }
+      }
 
-    set({
-      programs: nextPrograms,
-      activeProgramDetail: nextDetail,
-      mutating: false,
-      mutationError: null,
-    });
-    persistProgramsBestEffort(nextPrograms);
-    return res;
+      if (handle.isCurrent()) {
+        set({ programDetailStatus: "error", programDetailError: res.error });
+      }
+      return res;
+    } finally {
+      handle.close();
+    }
   },
+
+  appendMasterExercise: (exercise) =>
+    runMutation(async () => {
+      const res = await activeApiClient.appendMasterExercise(exercise);
+      if (res.ok) {
+        await commitCatalog((data) => ({
+          ...data,
+          masterExercises: upsertByKey(data.masterExercises, res.value, (item) => item.id),
+        }));
+      }
+      return res;
+    }),
+
+  upsertUserExerciseOverlay: (overlay) =>
+    runMutation(async () => {
+      const res = await activeApiClient.upsertUserExerciseOverlay(overlay);
+      if (res.ok) {
+        await commitCatalog((data) => ({
+          ...data,
+          overlays: upsertByKey(
+            data.overlays,
+            res.value,
+            (item) => item.exerciseRefId,
+            isAtLeastAsNew,
+          ),
+        }));
+      }
+      return res;
+    }),
+
+  saveEquipmentSetupProfile: (profile) =>
+    runMutation(async () => {
+      const res = await activeApiClient.saveEquipmentSetupProfile(profile);
+      if (res.ok) {
+        const keptNewer = res.keptNewer === true;
+        await commitCatalog((data) => ({
+          ...data,
+          equipmentProfiles: mergeEquipmentProfile(data.equipmentProfiles, res.value, keptNewer),
+        }));
+        if ((res.value.isDefault || keptNewer) && get().catalogStatus === "ready") {
+          await refreshEquipmentProfiles();
+        }
+      }
+      return res;
+    }),
+
+  upsertPinnedNote: (note) =>
+    runMutation(async () => {
+      const res = await activeApiClient.upsertPinnedNote(note);
+      if (res.ok) {
+        await commitCatalog((data) => ({
+          ...data,
+          pinnedNotes: upsertByKey(data.pinnedNotes, res.value, (item) => item.id, isAtLeastAsNew),
+        }));
+      }
+      return res;
+    }),
+
+  dismissPinnedNote: (noteId) =>
+    runMutation(async () => {
+      const res = await activeApiClient.dismissPinnedNote(noteId);
+      if (res.ok) {
+        await commitCatalog((data) => ({
+          ...data,
+          pinnedNotes: upsertByKey(data.pinnedNotes, res.value, (item) => item.id, isAtLeastAsNew),
+        }));
+      }
+      return res;
+    }),
+
+  createOrUpdateProgram: (program) =>
+    runMutation(async () => {
+      const res = await activeApiClient.createOrUpdateProgram(program);
+      if (!res.ok) {
+        return res;
+      }
+      const saved = res.value;
+      const written = commitProgram(saved);
+      // A balance preview still in flight is older than the saved result.
+      previewSequence += 1;
+      set({ previewLoading: false, previewError: null });
+      // Never replace the detail of another program the user has moved on to.
+      if (detailTargetId === null || detailTargetId === saved.program.id) {
+        set({
+          activeProgramDetail: saved,
+          programDetailStatus: "ready",
+          programDetailError: null,
+          programDetailSource: "live",
+          previewBalance: saved.plannedBalance,
+        });
+      }
+      await written;
+      return res;
+    }),
+
+  advanceMesocyclePhase: (programId, mesocycleId, nextPhase) =>
+    runMutation<Result<MesocycleAdvance, CatalogApiError>>(async () => {
+      const { activeProgramDetail, programs } = get();
+      const local =
+        activeProgramDetail?.program.id === programId
+          ? activeProgramDetail.program
+          : programs.find((item) => item.id === programId);
+      if (local !== undefined && local.version === undefined) {
+        return err(makeVersionUnknownError());
+      }
+
+      const res = await activeApiClient.advanceMesocyclePhase(programId, mesocycleId, nextPhase);
+      if (!res.ok) {
+        return res;
+      }
+      const advance = res.value;
+      await commitAdvance(programId, mesocycleId, advance);
+
+      const baseVersion = local?.version;
+      if (baseVersion === undefined || advance.programVersion === baseVersion + 1) {
+        return res;
+      }
+      // Advance carries no version, so it can succeed over changes made elsewhere.
+      const fresh = await activeApiClient.getProgram(programId);
+      if (fresh.ok) {
+        await commitProgram(fresh.value);
+      }
+      return ok({ mesocycle: advance.mesocycle, programVersion: undefined });
+    }),
 
   previewProgramBalance: async (program) => {
+    previewSequence += 1;
+    const mine = previewSequence;
     set({ previewLoading: true, previewError: null });
 
-    const res = await activeApiClient.previewProgramBalance(program);
-    if (!res.ok) {
-      set({
-        previewLoading: false,
-        previewError: res.error,
-      });
+    let res: Result<readonly MuscleGroupBalanceState[], CatalogApiError>;
+    try {
+      res = await activeApiClient.previewProgramBalance(program);
+    } catch (cause) {
+      res = err(unexpectedError(cause));
+    }
+    if (mine !== previewSequence) {
       return res;
     }
-
-    set({
-      previewBalance: res.value,
-      previewLoading: false,
-      previewError: null,
-    });
+    set(
+      res.ok
+        ? { previewBalance: res.value, previewLoading: false, previewError: null }
+        : { previewLoading: false, previewError: res.error },
+    );
     return res;
   },
 }));
@@ -541,6 +887,11 @@ export function resetCatalogStore(): void {
 // =============================================================================
 // Pure Selectors
 // =============================================================================
+
+/** A program with no known server version must not be written. */
+export function selectIsProgramViewOnly(program: Pick<Program, "version">): boolean {
+  return program.version === undefined;
+}
 
 export function selectMuscleGroupById(
   state: Pick<CatalogState, "muscleGroups">,

@@ -10,6 +10,7 @@ import {
   type CatalogApiError,
   type CatalogApiErrorCode,
   makeCatalogApiError,
+  makeVersionUnknownError,
 } from "@/api/errorMap";
 import type {
   EquipmentCategory,
@@ -23,6 +24,7 @@ import type {
   ListProgramsParams,
   MasterExercise,
   Mesocycle,
+  MesocycleAdvance,
   MesocyclePhase,
   MovementPattern,
   MuscleGroup,
@@ -43,6 +45,7 @@ import type {
   WeightUnit,
   WorkoutSplitDay,
 } from "@/api/types";
+import { DEFAULT_UI_CONFIG } from "@/config/uiConfig";
 import {
   AdvanceMesocyclePhaseRequestSchema,
   AdvanceMesocyclePhaseResponseSchema,
@@ -121,8 +124,19 @@ let fallbackCorrelationSeq = 0;
 
 export type FetchFn = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
+/**
+ * Result of a newest-wins write. keptNewer: the server held a newer row, so
+ * value is that stored row and not what was sent.
+ */
+export type NewestWinsResult<T> = Result<T, CatalogApiError> & {
+  readonly keptNewer?: boolean | undefined;
+};
+
 export interface CatalogApiClientOptions {
+  /** Origin (and optional prefix) placed before the API base path. */
   readonly baseUrl?: string | undefined;
+  /** api_base_path of the UI config; a function is read on every request. */
+  readonly apiBasePath?: string | (() => string) | undefined;
   readonly timeoutMs?: number | undefined;
   readonly fetchFn?: FetchFn | undefined;
   readonly correlationIdFactory?: (() => string) | undefined;
@@ -136,11 +150,11 @@ export interface CatalogApiClient {
   appendMasterExercise(exercise: MasterExercise): Promise<Result<MasterExercise, CatalogApiError>>;
   upsertUserExerciseOverlay(
     overlay: UserExerciseOverlay,
-  ): Promise<Result<UserExerciseOverlay, CatalogApiError>>;
+  ): Promise<NewestWinsResult<UserExerciseOverlay>>;
   saveEquipmentSetupProfile(
     profile: EquipmentSetupProfile,
-  ): Promise<Result<EquipmentSetupProfile, CatalogApiError>>;
-  upsertPinnedNote(note: PinnedNote): Promise<Result<PinnedNote, CatalogApiError>>;
+  ): Promise<NewestWinsResult<EquipmentSetupProfile>>;
+  upsertPinnedNote(note: PinnedNote): Promise<NewestWinsResult<PinnedNote>>;
   dismissPinnedNote(noteId: string): Promise<Result<PinnedNote, CatalogApiError>>;
   listPrograms(params?: ListProgramsParams): Promise<Result<readonly Program[], CatalogApiError>>;
   getProgram(programId: string): Promise<Result<ProgramWithBalance, CatalogApiError>>;
@@ -149,7 +163,7 @@ export interface CatalogApiClient {
     programId: string,
     mesocycleId: string,
     nextPhase: MesocyclePhase,
-  ): Promise<Result<Mesocycle, CatalogApiError>>;
+  ): Promise<Result<MesocycleAdvance, CatalogApiError>>;
   previewProgramBalance(
     program: Program,
   ): Promise<Result<readonly MuscleGroupBalanceState[], CatalogApiError>>;
@@ -171,6 +185,11 @@ function toBigInt(value: number): bigint {
     return 0n;
   }
   return BigInt(Math.trunc(value));
+}
+
+/** Stored programs start at version 1; anything else means "unknown". */
+function fromProtoProgramVersion(value: bigint): number | undefined {
+  return value > 0n && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : undefined;
 }
 
 function fromTimestamp(ts?: PbTimestampMs): number {
@@ -774,7 +793,9 @@ function fromProtoProgramSlot(src: PbProgramExerciseSlot): ProgramExerciseSlot {
     splitDayId: src.splitDayId,
     orderIndex: src.orderIndex,
     exerciseRefId: src.exerciseRefId,
-    ...(src.equipmentProfileId !== undefined ? { equipmentProfileId: src.equipmentProfileId } : {}),
+    ...(src.equipmentProfileId !== undefined && src.equipmentProfileId.length > 0
+      ? { equipmentProfileId: src.equipmentProfileId }
+      : {}),
     structuralType: fromProtoStructuralType(src.structuralType),
     ...(src.supersetGroupId !== undefined ? { supersetGroupId: src.supersetGroupId } : {}),
     isBenchmark: src.isBenchmark,
@@ -794,7 +815,7 @@ function toProtoProgramSlot(src: ProgramExerciseSlot): PbProgramExerciseSlot {
     splitDayId: src.splitDayId,
     orderIndex: src.orderIndex,
     exerciseRefId: src.exerciseRefId,
-    ...(src.equipmentProfileId !== undefined ? { equipmentProfileId: src.equipmentProfileId } : {}),
+    equipmentProfileId: src.equipmentProfileId ?? "",
     structuralType: toProtoStructuralType(src.structuralType),
     ...(src.supersetGroupId !== undefined ? { supersetGroupId: src.supersetGroupId } : {}),
     isBenchmark: src.isBenchmark,
@@ -872,6 +893,7 @@ function fromProtoProgram(src: PbProgram): Program {
     ...(src.activeMesocycle !== undefined
       ? { activeMesocycle: fromProtoMesocycle(src.activeMesocycle) }
       : {}),
+    version: fromProtoProgramVersion(src.version),
   };
 }
 
@@ -889,6 +911,8 @@ function toProtoProgram(src: Program): PbProgram {
     ...(src.activeMesocycle !== undefined
       ? { activeMesocycle: toProtoMesocycle(src.activeMesocycle) }
       : {}),
+    // An unknown version is only reachable through preview, which stores nothing.
+    version: toBigInt(src.version ?? 0),
   });
 }
 
@@ -915,6 +939,8 @@ function mapCatalogDetailCode(detailCode: string): CatalogApiErrorCode {
   switch (detailCode.trim().toLowerCase()) {
     case "benchmark_eligibility_violation":
       return "BENCHMARK_ELIGIBILITY_VIOLATION";
+    case "version_conflict":
+      return "VERSION_CONFLICT";
     case "immutable_violation":
       return "IMMUTABLE_VIOLATION";
     case "already_exists":
@@ -984,8 +1010,8 @@ function mapHttpStatusErrorCode(httpStatus: number): CatalogApiErrorCode {
     case 415:
       return "UNSUPPORTED_MEDIA_TYPE";
     case 500:
-    case 502:
       return "INTERNAL";
+    case 502:
     case 503:
     case 504:
       return "UNAVAILABLE";
@@ -1171,20 +1197,38 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const fetchImpl: FetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
   const nextCorrelationId = options.correlationIdFactory ?? defaultCorrelationId;
+  const apiBasePath = options.apiBasePath ?? DEFAULT_UI_CONFIG.api_base_path;
 
   async function requestProto<TResSchema extends DescMessage>(params: {
     readonly method: "GET" | "POST" | "PUT";
+    /** Path below the API base path. */
     readonly path: string;
-    readonly bodyBytes?: Uint8Array | undefined;
+    readonly encodeBody?: (() => Uint8Array) | undefined;
     readonly responseSchema: TResSchema;
   }): Promise<Result<MessageShape<TResSchema>, CatalogApiError>> {
     const correlationId = nextCorrelationId();
-    const url = `${normalizedBaseUrl}${params.path}`;
+    const basePath = typeof apiBasePath === "function" ? apiBasePath() : apiBasePath;
+    const path = `${basePath.replace(/\/+$/, "")}${params.path}`;
+    const url = `${normalizedBaseUrl}${path}`;
+    let bodyBytes: Uint8Array | undefined;
+    try {
+      bodyBytes = params.encodeBody?.();
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : "Unencodable value";
+      return err(
+        makeCatalogApiError({
+          code: "ENCODE_ERROR",
+          message: `Could not encode ${params.method} ${path}: ${detail}`,
+          source: CLIENT_SOURCE,
+          requestId: correlationId,
+        }),
+      );
+    }
     const headers: Record<string, string> = {
       Accept: PROTOBUF_MIME,
       "X-Correlation-Id": correlationId,
     };
-    if (params.bodyBytes !== undefined) {
+    if (bodyBytes !== undefined) {
       headers["Content-Type"] = PROTOBUF_MIME;
     }
 
@@ -1205,7 +1249,7 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
         method: params.method,
         headers,
         signal: controller.signal,
-        ...(params.bodyBytes !== undefined ? { body: params.bodyBytes.slice() } : {}),
+        ...(bodyBytes !== undefined ? { body: bodyBytes.slice() } : {}),
       };
       response = await fetchImpl(url, init);
       const buffer = await response.arrayBuffer();
@@ -1219,7 +1263,7 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
         return err(
           makeCatalogApiError({
             code: "TIMEOUT",
-            message: `${params.method} ${params.path} timed out after ${timeoutMs}ms.`,
+            message: `${params.method} ${path} timed out after ${timeoutMs}ms.`,
             source: CLIENT_SOURCE,
             requestId: correlationId,
           }),
@@ -1229,7 +1273,7 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
       return err(
         makeCatalogApiError({
           code: "NETWORK_ERROR",
-          message: `${params.method} ${params.path} failed: ${detail}`,
+          message: `${params.method} ${path} failed: ${detail}`,
           source: CLIENT_SOURCE,
           requestId: correlationId,
         }),
@@ -1262,7 +1306,7 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
       return err(
         makeCatalogApiError({
           code: "DECODE_ERROR",
-          message: `Failed to decode ${params.method} ${params.path} response: ${detail}`,
+          message: `Failed to decode ${params.method} ${path} response: ${detail}`,
           source: CLIENT_SOURCE,
           httpStatus: response.status,
           requestId: responseRequestId,
@@ -1283,7 +1327,7 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
     async listMuscleGroups() {
       const res = await requestProto({
         method: "GET",
-        path: "/api/v1/registry/muscle-groups",
+        path: "/v1/registry/muscle-groups",
         responseSchema: ListMuscleGroupsResponseSchema,
       });
       if (!res.ok) {
@@ -1305,9 +1349,7 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
       }
       const queryString = query.toString();
       const path =
-        queryString.length > 0
-          ? `/api/v1/registry/exercises?${queryString}`
-          : "/api/v1/registry/exercises";
+        queryString.length > 0 ? `/v1/registry/exercises?${queryString}` : "/v1/registry/exercises";
 
       const res = await requestProto({
         method: "GET",
@@ -1326,98 +1368,119 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
     },
 
     async appendMasterExercise(exercise) {
-      const reqMsg = create(AppendMasterExerciseRequestSchema, {
-        exercise: toProtoMasterExercise(exercise),
-      });
       const res = await requestProto({
         method: "POST",
-        path: "/api/v1/registry/exercises/master",
-        bodyBytes: toBinary(AppendMasterExerciseRequestSchema, reqMsg),
+        path: "/v1/registry/exercises/master",
+        encodeBody: () =>
+          toBinary(
+            AppendMasterExerciseRequestSchema,
+            create(AppendMasterExerciseRequestSchema, {
+              exercise: toProtoMasterExercise(exercise),
+            }),
+          ),
         responseSchema: AppendMasterExerciseResponseSchema,
       });
       if (!res.ok) {
         return res;
       }
       if (res.value.exercise === undefined) {
-        return err(missingFieldError("POST /api/v1/registry/exercises/master", "exercise"));
+        return err(missingFieldError("POST /v1/registry/exercises/master", "exercise"));
       }
       return ok(fromProtoMasterExercise(res.value.exercise));
     },
 
     async upsertUserExerciseOverlay(overlay) {
-      const reqMsg = create(UpsertUserExerciseOverlayRequestSchema, {
-        overlay: toProtoUserExerciseOverlay(overlay),
-      });
       const res = await requestProto({
         method: "PUT",
-        path: "/api/v1/registry/exercises/overlay",
-        bodyBytes: toBinary(UpsertUserExerciseOverlayRequestSchema, reqMsg),
+        path: "/v1/registry/exercises/overlay",
+        encodeBody: () =>
+          toBinary(
+            UpsertUserExerciseOverlayRequestSchema,
+            create(UpsertUserExerciseOverlayRequestSchema, {
+              overlay: toProtoUserExerciseOverlay(overlay),
+            }),
+          ),
         responseSchema: UpsertUserExerciseOverlayResponseSchema,
       });
       if (!res.ok) {
         return res;
       }
       if (res.value.overlay === undefined) {
-        return err(missingFieldError("PUT /api/v1/registry/exercises/overlay", "overlay"));
+        return err(missingFieldError("PUT /v1/registry/exercises/overlay", "overlay"));
       }
-      return ok(fromProtoUserExerciseOverlay(res.value.overlay));
+      return {
+        ...ok(fromProtoUserExerciseOverlay(res.value.overlay)),
+        keptNewer: res.value.keptNewer,
+      };
     },
 
     async saveEquipmentSetupProfile(profile) {
-      const reqMsg = create(SaveEquipmentSetupProfileRequestSchema, {
-        profile: toProtoEquipmentProfile(profile),
-      });
       const res = await requestProto({
         method: "POST",
-        path: "/api/v1/profiles/equipment",
-        bodyBytes: toBinary(SaveEquipmentSetupProfileRequestSchema, reqMsg),
+        path: "/v1/profiles/equipment",
+        encodeBody: () =>
+          toBinary(
+            SaveEquipmentSetupProfileRequestSchema,
+            create(SaveEquipmentSetupProfileRequestSchema, {
+              profile: toProtoEquipmentProfile(profile),
+            }),
+          ),
         responseSchema: SaveEquipmentSetupProfileResponseSchema,
       });
       if (!res.ok) {
         return res;
       }
       if (res.value.profile === undefined) {
-        return err(missingFieldError("POST /api/v1/profiles/equipment", "profile"));
+        return err(missingFieldError("POST /v1/profiles/equipment", "profile"));
       }
-      return ok(fromProtoEquipmentProfile(res.value.profile));
+      return {
+        ...ok(fromProtoEquipmentProfile(res.value.profile)),
+        keptNewer: res.value.keptNewer,
+      };
     },
 
     async upsertPinnedNote(note) {
-      const reqMsg = create(UpsertPinnedNoteRequestSchema, {
-        note: toProtoPinnedNote(note),
-      });
       const res = await requestProto({
         method: "PUT",
-        path: "/api/v1/notes/pinned",
-        bodyBytes: toBinary(UpsertPinnedNoteRequestSchema, reqMsg),
+        path: "/v1/notes/pinned",
+        encodeBody: () =>
+          toBinary(
+            UpsertPinnedNoteRequestSchema,
+            create(UpsertPinnedNoteRequestSchema, {
+              note: toProtoPinnedNote(note),
+            }),
+          ),
         responseSchema: UpsertPinnedNoteResponseSchema,
       });
       if (!res.ok) {
         return res;
       }
       if (res.value.note === undefined) {
-        return err(missingFieldError("PUT /api/v1/notes/pinned", "note"));
+        return err(missingFieldError("PUT /v1/notes/pinned", "note"));
       }
-      return ok(fromProtoPinnedNote(res.value.note));
+      return { ...ok(fromProtoPinnedNote(res.value.note)), keptNewer: res.value.keptNewer };
     },
 
     async dismissPinnedNote(noteId) {
-      const reqMsg = create(DismissPinnedNoteRequestSchema, {
-        userId: "",
-        noteId,
-      });
       const encodedId = encodeURIComponent(noteId);
       const res = await requestProto({
         method: "POST",
-        path: `/api/v1/notes/pinned/${encodedId}/dismiss`,
-        bodyBytes: toBinary(DismissPinnedNoteRequestSchema, reqMsg),
+        path: `/v1/notes/pinned/${encodedId}/dismiss`,
+        encodeBody: () =>
+          toBinary(
+            DismissPinnedNoteRequestSchema,
+            create(DismissPinnedNoteRequestSchema, {
+              userId: "",
+              noteId,
+            }),
+          ),
         responseSchema: DismissPinnedNoteResponseSchema,
       });
       if (!res.ok) {
         return res;
       }
       if (res.value.note === undefined) {
-        return err(missingFieldError(`POST /api/v1/notes/pinned/${encodedId}/dismiss`, "note"));
+        return err(missingFieldError(`POST /v1/notes/pinned/${encodedId}/dismiss`, "note"));
       }
       return ok(fromProtoPinnedNote(res.value.note));
     },
@@ -1428,7 +1491,7 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
         query.set("include_archived", params.includeArchived ? "true" : "false");
       }
       const queryString = query.toString();
-      const path = queryString.length > 0 ? `/api/v1/programs?${queryString}` : "/api/v1/programs";
+      const path = queryString.length > 0 ? `/v1/programs?${queryString}` : "/v1/programs";
 
       const res = await requestProto({
         method: "GET",
@@ -1445,57 +1508,69 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
       const encodedId = encodeURIComponent(programId);
       const res = await requestProto({
         method: "GET",
-        path: `/api/v1/programs/${encodedId}`,
+        path: `/v1/programs/${encodedId}`,
         responseSchema: GetProgramResponseSchema,
       });
       if (!res.ok) {
         return res;
       }
       if (res.value.program === undefined) {
-        return err(missingFieldError(`GET /api/v1/programs/${encodedId}`, "program"));
+        return err(missingFieldError(`GET /v1/programs/${encodedId}`, "program"));
       }
       return ok({
         program: fromProtoProgram(res.value.program),
         plannedBalance: res.value.plannedBalance.map(fromProtoMuscleBalance),
+        mesocycles: res.value.mesocycles.map(fromProtoMesocycle),
       });
     },
 
     async createOrUpdateProgram(program) {
-      const reqMsg = create(CreateOrUpdateProgramRequestSchema, {
-        program: toProtoProgram(program),
-      });
+      // Sending 0 for an unknown version would ask the server to create it.
+      if (program.version === undefined) {
+        return err(makeVersionUnknownError());
+      }
       const res = await requestProto({
         method: "POST",
-        path: "/api/v1/programs",
-        bodyBytes: toBinary(CreateOrUpdateProgramRequestSchema, reqMsg),
+        path: "/v1/programs",
+        encodeBody: () =>
+          toBinary(
+            CreateOrUpdateProgramRequestSchema,
+            create(CreateOrUpdateProgramRequestSchema, {
+              program: toProtoProgram(program),
+            }),
+          ),
         responseSchema: CreateOrUpdateProgramResponseSchema,
       });
       if (!res.ok) {
         return res;
       }
       if (res.value.program === undefined) {
-        return err(missingFieldError("POST /api/v1/programs", "program"));
+        return err(missingFieldError("POST /v1/programs", "program"));
       }
       return ok({
         program: fromProtoProgram(res.value.program),
         plannedBalance: res.value.plannedBalance.map(fromProtoMuscleBalance),
+        mesocycles: res.value.mesocycles.map(fromProtoMesocycle),
       });
     },
 
     async advanceMesocyclePhase(programId, mesocycleId, nextPhase) {
-      const reqMsg = create(AdvanceMesocyclePhaseRequestSchema, {
-        userId: "",
-        programId,
-        mesocycleId,
-        nextPhase: toProtoMesocyclePhase(nextPhase),
-      });
       const encodedProgramId = encodeURIComponent(programId);
       const encodedMesoId = encodeURIComponent(mesocycleId);
-      const path = `/api/v1/programs/${encodedProgramId}/mesocycles/${encodedMesoId}/advance`;
+      const path = `/v1/programs/${encodedProgramId}/mesocycles/${encodedMesoId}/advance`;
       const res = await requestProto({
         method: "POST",
         path,
-        bodyBytes: toBinary(AdvanceMesocyclePhaseRequestSchema, reqMsg),
+        encodeBody: () =>
+          toBinary(
+            AdvanceMesocyclePhaseRequestSchema,
+            create(AdvanceMesocyclePhaseRequestSchema, {
+              userId: "",
+              programId,
+              mesocycleId,
+              nextPhase: toProtoMesocyclePhase(nextPhase),
+            }),
+          ),
         responseSchema: AdvanceMesocyclePhaseResponseSchema,
       });
       if (!res.ok) {
@@ -1504,17 +1579,23 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
       if (res.value.mesocycle === undefined) {
         return err(missingFieldError(`POST ${path}`, "mesocycle"));
       }
-      return ok(fromProtoMesocycle(res.value.mesocycle));
+      return ok({
+        mesocycle: fromProtoMesocycle(res.value.mesocycle),
+        programVersion: fromProtoProgramVersion(res.value.programVersion),
+      });
     },
 
     async previewProgramBalance(program) {
-      const reqMsg = create(PreviewProgramBalanceRequestSchema, {
-        program: toProtoProgram(program),
-      });
       const res = await requestProto({
         method: "POST",
-        path: "/api/v1/programs/preview-balance",
-        bodyBytes: toBinary(PreviewProgramBalanceRequestSchema, reqMsg),
+        path: "/v1/programs/preview-balance",
+        encodeBody: () =>
+          toBinary(
+            PreviewProgramBalanceRequestSchema,
+            create(PreviewProgramBalanceRequestSchema, {
+              program: toProtoProgram(program),
+            }),
+          ),
         responseSchema: PreviewProgramBalanceResponseSchema,
       });
       if (!res.ok) {
@@ -1524,5 +1605,3 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
     },
   };
 }
-
-export const defaultCatalogApiClient: CatalogApiClient = createCatalogApiClient();

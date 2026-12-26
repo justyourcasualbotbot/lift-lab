@@ -434,3 +434,17 @@
 - **Handoff:** `tmp/handoff/1.4.3.md`
 - **Deliverables:** content-hashed cache per build with all-or-nothing install; live data never intercepted; "Update ready" banner with unsaved-changes guard (`ui/src/pwa/unsavedChanges.ts`); sticky header, `dvh`, contrast and preference fixes; Testing Library, `jsdom`, and `fake-indexeddb` pinned.
 - **Self-Verify:** **PASS** — unit `66/66`; E2E `20/20` including a two-build deploy test; bundle `193.38 KiB`.
+
+---
+
+### Task `1.4.4` — Transport, App & Config Hardening (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.4.md`
+- **Deliverables:** Host allow-list, Origin and `Sec-Fetch-Site` checks, and required `Content-Type` on writes; requests handled on a bounded worker pool with `/health` always answered; own deadline for response writes; bounded WebSocket queue; per-segment path decoding; generic `5xx` bodies with details on stderr; no `*.map`; transport stops before the bus; paths resolved from the app root; an active mesocycle can no longer be dropped or replaced by a save.
+- **Self-Verify:** **PASS** — `debug`, `clang-debug`, `asan`, `tsan` `91/91` each; `lint_cpp` clean.
+
+---
+
+### Task `1.4.5` — Store, Client & Offline Cache Correctness (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.5.md`
+- **Deliverables:** program versions, `VERSION_CONFLICT`, and `keptNewer` in the client; complete lists only in Dexie, single programs merged; stale responses dropped and committed writes kept; encoding errors release the form; cached data labelled as cache for catalog, list, and detail; `api_base_path` honoured; proto imports limited to `src/api/**`.
+- **Self-Verify:** **PASS** — unit `97/97`; bundle `195.34 KiB`; live store check against the real server.
