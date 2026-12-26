@@ -17,10 +17,20 @@ All compilation, codegen, linting, bundling, and test commands execute inside th
 
 ```bash
 export WS_ROOT="${WS_ROOT:-$HOME/ws}"
-docker build -t ws-workspaces-cpp23-web:latest "$WS_ROOT/ws-workspaces/cpp23-web"
+~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g -t ws-workspaces-cpp23-web:latest "$WS_ROOT/ws-workspaces/cpp23-web"
 ```
 
 Every build/test/lint wrapper under `scripts/` sources `scripts/_in_workspace.sh`, which transparently trampolines host invocations into `ws-workspaces-cpp23-web:latest` via `$WS_ROOT/ws-workspaces/cpp23-web/run.sh` (running as your host UID:GID) and runs inline when `WS_WORKSPACE=cpp23-web` is already set.
+
+### Memory Guard
+
+Run heavy commands (builds, test suites, sanitizers, linters, benchmarks) through `memory-guard`, which waits until the requested memory is free and applies a hard limit:
+
+```bash
+~/skills/memory-guard/scripts/memguard run --need <11G|8G|4G> -- ./scripts/...
+```
+
+`cpp23-web/run.sh` honors the `WS_MEMORY_LIMIT` that `memguard` sets. Docker does not: pass `--resource memory=...` to `docker build` and `--memory` to runtime `docker run`. Exit code `86` means the memory limit was hit, not that a test failed.
 
 ### 2. Host Port Management (`portmap`)
 
@@ -42,11 +52,13 @@ Always use these canonical `scripts/` wrappers (both locally and in CI). Do not 
 ./scripts/portmap.sh
 ./scripts/build.sh <preset>
 ./scripts/test.sh <preset>
+./scripts/test.sh integration
 ./scripts/lint_cpp.sh
 ./scripts/build_ui.sh
 ./scripts/test_ui.sh [unit|e2e]
 ./scripts/lint_ui.sh
 ./scripts/dev_ui.sh
+./scripts/dev_server.sh
 ./scripts/test_wasm_parity.sh
 ```
 
@@ -81,7 +93,7 @@ The production-style runtime stack is defined in `deploy/Dockerfile.runtime`, `d
 ### Build the Minimal Runtime Image
 
 ```bash
-docker build -f deploy/Dockerfile.runtime -t lift-lab-runtime:latest .
+~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g --build-arg CMAKE_BUILD_PARALLEL_LEVEL=4 -f deploy/Dockerfile.runtime -t lift-lab-runtime:latest .
 ```
 
 - **Builder stage (`ws-workspaces-cpp23-web:latest`):** runs `./scripts/gen_proto.sh`, `./scripts/build.sh release`, and `./scripts/build_ui.sh` with `WS_WORKSPACE=cpp23-web`.
@@ -89,11 +101,11 @@ docker build -f deploy/Dockerfile.runtime -t lift-lab-runtime:latest .
 
 ### Start and Stop with `portmap`
 
-Claim the reserved LAN HTTPS port before bringing up the Compose stack, and release the active claim when tearing it down:
+Build the image first with the command above (`docker compose up --build` cannot cap build memory). Claim the reserved LAN HTTPS port before bringing up the Compose stack, and release the active claim when tearing it down:
 
 ```bash
 ./scripts/portmap.sh claim --app lift-lab-https --port 20643
-docker compose -f deploy/compose.yaml up -d --build
+docker compose -f deploy/compose.yaml up -d --no-build
 ```
 
 When stopping the stack:

@@ -1,9 +1,14 @@
 services:
   lift-lab-server:
+    # Local builds: compose cannot cap build memory, so build the image first with
+    # ~/skills/memory-guard/scripts/memguard run --need 11G -- docker build
+    #   --resource memory=11g --build-arg CMAKE_BUILD_PARALLEL_LEVEL=4
+    #   -f deploy/Dockerfile.runtime -t lift-lab-runtime:latest .
     build:
       context: ..
       dockerfile: deploy/Dockerfile.runtime
     image: lift-lab-runtime:latest
+    mem_limit: 512m
     container_name: lift-lab-server
     restart: unless-stopped
     init: true
@@ -24,6 +29,7 @@ services:
 
   caddy-proxy:
     image: caddy:2-alpine
+    mem_limit: 256m
     container_name: lift-lab-caddy
     restart: unless-stopped
     security_opt:

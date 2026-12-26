@@ -142,11 +142,17 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build runtime container image
-        run: docker build --build-arg WORKSPACE_IMAGE=ghcr.io/ws-workspaces/cpp23-web:latest -f deploy/Dockerfile.runtime -t lift-lab-runtime:ci .
+        run: |
+          set -euo pipefail
+          resource_args=()
+          if docker build --help | grep -q -- '--resource'; then
+            resource_args=(--resource memory=11g)
+          fi
+          docker build "${resource_args[@]}" --build-arg CMAKE_BUILD_PARALLEL_LEVEL=4 --build-arg WORKSPACE_IMAGE=ghcr.io/ws-workspaces/cpp23-web:latest -f deploy/Dockerfile.runtime -t lift-lab-runtime:ci .
 
       - name: Verify runtime image artifacts and zero build toolchains
         run: |
-          docker run --rm --entrypoint sh lift-lab-runtime:ci -c '
+          docker run --rm --memory 512m --entrypoint sh lift-lab-runtime:ci -c '
             for bin in g++ gcc clang++ clang cmake ninja node pnpm npm emcc em++; do
               if command -v "$bin" >/dev/null 2>&1; then
                 echo "ERROR: forbidden build tool found in runtime image: $bin" >&2
