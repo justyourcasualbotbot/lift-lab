@@ -12,7 +12,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { answerDiscardPrompt } from "@/components/guard/discardPrompt";
+import { answerDiscardPrompt, askToDiscard } from "@/components/guard/discardPrompt";
 import { LeaveGuard } from "@/components/guard/LeaveGuard";
 import { allowUnload, useUnsavedSource } from "@/pwa/unsavedChanges";
 
@@ -100,6 +100,29 @@ describe("leave guard", () => {
 
     act(() => window.history.back());
     await user.click(await screen.findByTestId("discard-confirm-btn"));
+    await screen.findByText("Other");
+  });
+
+  it("closes an open question on Back, and stays, even with nothing unsaved", async () => {
+    const { user, router } = await start();
+    await act(() => router.navigate({ to: "/registry" }));
+    await screen.findByText("Other");
+    await act(() => router.navigate({ to: "/" }));
+    await screen.findByLabelText("Draft");
+
+    let answer: Promise<boolean> = Promise.resolve(true);
+    act(() => {
+      answer = askToDiscard();
+    });
+    await screen.findByRole("alertdialog");
+    await act(async () => {
+      window.history.back();
+      expect(await answer).toBe(false);
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByLabelText("Draft")).toBeTruthy();
+
+    await user.click(screen.getByText("Leave"));
     await screen.findByText("Other");
   });
 

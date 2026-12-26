@@ -8,6 +8,7 @@ import type {
 } from "@/api/types";
 import { controlClass } from "@/components/forms/classes";
 import { ErrorSummary } from "@/components/forms/ErrorSummary";
+import { leaveFieldOnEnter } from "@/components/forms/enterKey";
 import { describedBy, FieldError, TextField } from "@/components/forms/TextField";
 import { confirmDiscard } from "@/components/guard/discardPrompt";
 import {
@@ -253,6 +254,7 @@ export function CustomExerciseForm({
         onSubmit={(event) => {
           void handleSubmit(event);
         }}
+        onKeyDown={leaveFieldOnEnter}
         className="mt-4 flex flex-col gap-4"
         noValidate
       >
@@ -362,7 +364,7 @@ export function CustomExerciseForm({
             <span>Benchmark Eligible (allow benchmark slot assignment)</span>
           </label>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {onCancel !== undefined ? (
               <button
                 type="button"

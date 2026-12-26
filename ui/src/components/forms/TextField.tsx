@@ -74,6 +74,7 @@ export function TextField({
         type="text"
         inputMode={inputMode}
         autoComplete="off"
+        enterKeyHint="done"
         value={value}
         disabled={disabled}
         required={required}

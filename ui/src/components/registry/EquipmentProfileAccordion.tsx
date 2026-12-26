@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
 import { type CatalogApiError, makeCatalogApiError } from "@/api/errorMap";
 import type {
   EquipmentSetupAttributes,
@@ -8,7 +8,9 @@ import type {
   ResolvedExercise,
   WeightUnit,
 } from "@/api/types";
+import { controlClass } from "@/components/forms/classes";
 import { ErrorSummary } from "@/components/forms/ErrorSummary";
+import { leaveFieldOnEnter } from "@/components/forms/enterKey";
 import {
   BOUNDS,
   formatWeight,
@@ -205,6 +207,7 @@ export function EquipmentProfileAccordion({
   initialNoteError = null,
 }: EquipmentProfileAccordionProps): ReactElement {
   const saveEquipmentSetupProfile = useCatalogSelector((state) => state.saveEquipmentSetupProfile);
+  const latestEquipmentProfile = useCatalogSelector((state) => state.latestEquipmentProfile);
   const upsertPinnedNote = useCatalogSelector((state) => state.upsertPinnedNote);
   const dismissPinnedNote = useCatalogSelector((state) => state.dismissPinnedNote);
   const clearMutationError = useCatalogSelector((state) => state.clearMutationError);
@@ -229,6 +232,7 @@ export function EquipmentProfileAccordion({
   const [noteError, setNoteError] = useState<CatalogApiError | null>(initialNoteError);
   const noteFieldError = issueFor(noteError, "pinned_note.content");
   const noteInputRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef<boolean>(false);
 
   const safeId = exercise.exerciseRefId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const panelId = `equipment-panel-${safeId}`;
@@ -300,8 +304,20 @@ export function EquipmentProfileAccordion({
     openDraft(next);
   };
 
-  const handleSubmitProfile = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
+  /** One save at a time, also between a click and the render that disables the button. */
+  const runOnce = async (work: () => Promise<void>): Promise<void> => {
+    if (submittingRef.current) {
+      return;
+    }
+    submittingRef.current = true;
+    try {
+      await work();
+    } finally {
+      submittingRef.current = false;
+    }
+  };
+
+  const submitProfile = async (): Promise<void> => {
     const fieldErrors: FieldValidationIssue[] = [];
     const invalid = (field: string, message: string | undefined): void => {
       if (message !== undefined) {
@@ -333,6 +349,38 @@ export function EquipmentProfileAccordion({
       return;
     }
 
+    // Another tab or device may have saved this profile since it was opened.
+    let latest: EquipmentSetupProfile | undefined;
+    if (draft.editingProfileId !== null) {
+      setSavingProfile(true);
+      const checked = await latestEquipmentProfile(draft.editingProfileId);
+      // Off while asking, so that focus can go back to the button.
+      setSavingProfile(false);
+      if (!checked.ok) {
+        // Saving unchecked could replace a change without a word.
+        setProfileError(checked.error);
+        setProfileFailures((value) => value + 1);
+        return;
+      }
+      latest = checked.value;
+      const changedElsewhere =
+        latest !== undefined &&
+        profileContent(createDraftFromProfile(latest), weightUnit) !==
+          profileContent(baseline, weightUnit);
+      if (
+        latest !== undefined &&
+        changedElsewhere &&
+        !(await askToDiscard({
+          title: "This profile was changed somewhere else",
+          body: `It was saved as "${latest.profileName}" after you opened it here. Saving now replaces that version with yours.`,
+          confirmLabel: "Replace it",
+          cancelLabel: "Do not save",
+        }))
+      ) {
+        return;
+      }
+    }
+
     const jHookHeight = optionalTrimmed(draft.jHookHeight);
     const safetyPinSlot = optionalTrimmed(draft.safetyPinSlot);
     const cablePulleyHeight = optionalTrimmed(draft.cablePulleyHeight);
@@ -348,7 +396,7 @@ export function EquipmentProfileAccordion({
       ...(seatSlot !== undefined ? { seatSlot } : {}),
       ...(attachment !== undefined ? { attachment } : {}),
       ...(gripWidth !== undefined ? { gripWidth } : {}),
-      customKv: draft.existingCustomKv,
+      customKv: latest?.attributes.customKv ?? draft.existingCustomKv,
     };
 
     const payload: EquipmentSetupProfile = {
@@ -360,7 +408,7 @@ export function EquipmentProfileAccordion({
       attributes,
       loadIncrementKg: incrementKg,
       updatedAtEpochMs: Date.now(),
-      version: draft.editingProfileVersion + 1,
+      version: Math.max(latest?.version ?? 0, draft.editingProfileVersion) + 1,
     };
 
     setSavingProfile(true);
@@ -390,8 +438,7 @@ export function EquipmentProfileAccordion({
     }
   };
 
-  const handleSubmitNote = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
+  const submitNote = async (): Promise<void> => {
     const trimmed = noteContent.trim();
     if (trimmed.length === 0) {
       setNoteError(
@@ -595,8 +642,10 @@ export function EquipmentProfileAccordion({
 
             <form
               onSubmit={(event) => {
-                void handleSubmitProfile(event);
+                event.preventDefault();
+                void runOnce(submitProfile);
               }}
+              onKeyDown={leaveFieldOnEnter}
               data-testid={`equipment-profile-form-${exercise.exerciseRefId}`}
               className="mt-3 rounded-md border border-border bg-surface p-3.5"
               noValidate
@@ -699,6 +748,7 @@ export function EquipmentProfileAccordion({
                     id={`profile-jhook-${safeId}`}
                     data-testid={`profile-jhook-input-${exercise.exerciseRefId}`}
                     type="text"
+                    enterKeyHint="done"
                     value={draft.jHookHeight}
                     disabled={profileDisabled}
                     onChange={(event) =>
@@ -720,6 +770,7 @@ export function EquipmentProfileAccordion({
                     id={`profile-safety-${safeId}`}
                     data-testid={`profile-safety-input-${exercise.exerciseRefId}`}
                     type="text"
+                    enterKeyHint="done"
                     value={draft.safetyPinSlot}
                     disabled={profileDisabled}
                     onChange={(event) =>
@@ -741,6 +792,7 @@ export function EquipmentProfileAccordion({
                     id={`profile-pulley-${safeId}`}
                     data-testid={`profile-pulley-input-${exercise.exerciseRefId}`}
                     type="text"
+                    enterKeyHint="done"
                     value={draft.cablePulleyHeight}
                     disabled={profileDisabled}
                     onChange={(event) =>
@@ -762,6 +814,7 @@ export function EquipmentProfileAccordion({
                     id={`profile-seat-${safeId}`}
                     data-testid={`profile-seat-input-${exercise.exerciseRefId}`}
                     type="text"
+                    enterKeyHint="done"
                     value={draft.seatSlot}
                     disabled={profileDisabled}
                     onChange={(event) =>
@@ -783,6 +836,7 @@ export function EquipmentProfileAccordion({
                     id={`profile-attachment-${safeId}`}
                     data-testid={`profile-attachment-input-${exercise.exerciseRefId}`}
                     type="text"
+                    enterKeyHint="done"
                     value={draft.attachment}
                     disabled={profileDisabled}
                     onChange={(event) =>
@@ -804,6 +858,7 @@ export function EquipmentProfileAccordion({
                     id={`profile-grip-${safeId}`}
                     data-testid={`profile-grip-input-${exercise.exerciseRefId}`}
                     type="text"
+                    enterKeyHint="done"
                     value={draft.gripWidth}
                     disabled={profileDisabled}
                     onChange={(event) =>
@@ -838,7 +893,7 @@ export function EquipmentProfileAccordion({
                   type="submit"
                   data-testid={`save-profile-btn-${exercise.exerciseRefId}`}
                   disabled={profileDisabled}
-                  className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover disabled:opacity-60"
+                  className="ml-auto inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover disabled:opacity-60"
                 >
                   {savingProfile
                     ? "Saving…"
@@ -913,8 +968,10 @@ export function EquipmentProfileAccordion({
 
             <form
               onSubmit={(event) => {
-                void handleSubmitNote(event);
+                event.preventDefault();
+                void runOnce(submitNote);
               }}
+              onKeyDown={leaveFieldOnEnter}
               data-testid={`pinned-note-form-${exercise.exerciseRefId}`}
               className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end"
               noValidate
@@ -930,6 +987,7 @@ export function EquipmentProfileAccordion({
                   id={`pinned-note-input-${safeId}`}
                   data-testid={`pinned-note-input-${exercise.exerciseRefId}`}
                   type="text"
+                  enterKeyHint="done"
                   value={noteContent}
                   disabled={noteDisabled}
                   ref={noteInputRef}
@@ -940,7 +998,7 @@ export function EquipmentProfileAccordion({
                     setNoteError((prev) => withoutField(prev, "pinned_note.content"));
                   }}
                   placeholder="e.g. Pause 1s on chest, feet flat"
-                  className="min-h-11 w-full rounded-md border border-border bg-surface px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
+                  className={controlClass(noteFieldError !== undefined, "bg-surface")}
                 />
                 <FieldError id={`pinned-note-input-${safeId}-error`} message={noteFieldError} />
               </div>
@@ -948,7 +1006,7 @@ export function EquipmentProfileAccordion({
                 type="submit"
                 data-testid={`submit-note-btn-${exercise.exerciseRefId}`}
                 disabled={noteDisabled}
-                className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover disabled:opacity-60"
+                className="inline-flex min-h-11 shrink-0 items-center justify-center self-end rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover disabled:opacity-60"
               >
                 {savingNote ? "Saving…" : "Add Pinned Note"}
               </button>

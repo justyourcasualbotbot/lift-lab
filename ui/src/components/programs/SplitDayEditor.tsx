@@ -1,4 +1,4 @@
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import type {
   EquipmentSetupAttributes,
   EquipmentSetupProfile,
@@ -14,6 +14,7 @@ import type {
 import { controlClass } from "@/components/forms/classes";
 import { formatWeight, parseDecimal, parseWholeNumber, toKg } from "@/components/forms/numbers";
 import { describedBy, FieldError, TextField } from "@/components/forms/TextField";
+import { askToDiscard } from "@/components/guard/discardPrompt";
 import type { ProgramFormBinding } from "@/components/programs/programBinding";
 import {
   createWarmup,
@@ -218,6 +219,8 @@ export function SplitDayEditor({
   const weightUnit = form.unit;
 
   const supersets = supersetProblems(day);
+  const dayRef = useRef<WorkoutSplitDay>(day);
+  dayRef.current = day;
   const dayNameKey = fieldKeys.dayName(day.id);
   const addSlotKey = fieldKeys.daySlots(day.id);
 
@@ -225,13 +228,46 @@ export function SplitDayEditor({
     slotIdx: number,
     updater: (current: ProgramExerciseSlot) => ProgramExerciseSlot,
   ): void => {
-    const nextSlots = day.slots.map((slot, idx) =>
+    onChange({ ...day, slots: withSlotAt(slotIdx, updater) });
+  };
+
+  const withSlotAt = (
+    slotIdx: number,
+    updater: (current: ProgramExerciseSlot) => ProgramExerciseSlot,
+  ): readonly ProgramExerciseSlot[] =>
+    day.slots.map((slot, idx) =>
       idx === slotIdx ? { ...updater(slot), orderIndex: idx } : { ...slot, orderIndex: idx },
     );
-    onChange({
-      ...day,
-      slots: nextSlots,
-    });
+
+  /** Asks first when the change would put an exercise in the middle of a superset. */
+  const applySlots = async (
+    slots: readonly ProgramExerciseSlot[],
+    onApplied?: () => void,
+  ): Promise<void> => {
+    const nextDay = { ...day, slots };
+    const split = [...supersetProblems(nextDay)]
+      .filter(([slotId, problem]) => problem === "apart" && supersets.get(slotId) !== "apart")
+      .map(([slotId]) => slotId);
+    if (split.length > 0) {
+      const groups = new Set(
+        slots.filter((slot) => split.includes(slot.id)).map((slot) => supersetGroup(slot)),
+      );
+      const confirmed = await askToDiscard({
+        title: `Split superset ${[...groups].join(", ")}?`,
+        body: "This puts another exercise in the middle of the superset. Its exercises must be next to each other, so you cannot save until you fix it. The fields to fix are marked in red.",
+        confirmLabel: "Split it",
+        cancelLabel: "Keep together",
+      });
+      // The answer is about the day as it was shown.
+      if (!confirmed || dayRef.current !== day) {
+        return;
+      }
+      for (const slotId of split) {
+        form.blur(fieldKeys.slot(slotId, "superset_group_id"));
+      }
+    }
+    onChange(nextDay);
+    onApplied?.();
   };
 
   const handleAddSlot = (): void => {
@@ -265,10 +301,7 @@ export function SplitDayEditor({
     }
     copy[slotIdx] = swapped;
     copy[targetIdx] = current;
-    onChange({
-      ...day,
-      slots: copy.map((slot, idx) => ({ ...slot, orderIndex: idx })),
-    });
+    void applySlots(copy.map((slot, idx) => ({ ...slot, orderIndex: idx })));
   };
 
   const handleToggleTargetMuscle = (muscleId: string, checked: boolean): void => {
@@ -472,6 +505,21 @@ export function SplitDayEditor({
               const maxKey = slotKey("max_reps");
               const poolKey = slotKey("total_rep_pool");
               const weightKey = slotKey("starting_weight_kg");
+              const defaultRepSpec = (kind: TargetRepSpec["kind"]): TargetRepSpec =>
+                savedSlot?.targetRepSpec.kind === kind
+                  ? savedSlot.targetRepSpec
+                  : kind === "total_rep_pool"
+                    ? { kind: "total_rep_pool", totalRepPool: 30 }
+                    : { kind: "rep_range", minReps: 6, maxReps: 10 };
+              // Text typed for the other mode no longer applies.
+              const showRepSpec = (spec: TargetRepSpec): void => {
+                if (spec.kind === "rep_range") {
+                  form.setText(minKey, String(spec.minReps));
+                  form.setText(maxKey, String(spec.maxReps));
+                } else {
+                  form.setText(poolKey, String(spec.totalRepPool));
+                }
+              };
               const benchmarkKey = slotKey("is_benchmark");
               const benchmarkError = form.error(benchmarkKey);
               const commentsKey = slotKey("program_comments");
@@ -803,11 +851,24 @@ export function SplitDayEditor({
                           const nextType = event.target.value as ExerciseStructuralType;
                           const saved =
                             savedSlot?.structuralType === nextType ? savedSlot : undefined;
-                          updateSlotAt(slotIdx, (current) =>
+                          // Giant sets count reps toward one total; other sets start as a range.
+                          const nextSpec =
+                            nextType === "giant_set"
+                              ? slot.targetRepSpec.kind === "total_rep_pool"
+                                ? slot.targetRepSpec
+                                : defaultRepSpec("total_rep_pool")
+                              : slot.structuralType === "giant_set"
+                                ? (saved?.targetRepSpec ??
+                                  (slot.targetRepSpec.kind === "rep_range"
+                                    ? slot.targetRepSpec
+                                    : defaultRepSpec("rep_range")))
+                                : slot.targetRepSpec;
+                          const nextSlots = withSlotAt(slotIdx, (current) =>
                             withEligibleBenchmark(
                               {
                                 ...current,
                                 structuralType: nextType,
+                                targetRepSpec: nextSpec,
                                 // Only superset slots may carry a group.
                                 supersetGroupId:
                                   nextType === "superset"
@@ -818,6 +879,11 @@ export function SplitDayEditor({
                               resolvedExercise,
                             ),
                           );
+                          void applySlots(nextSlots, () => {
+                            if (nextSpec !== slot.targetRepSpec) {
+                              showRepSpec(nextSpec);
+                            }
+                          });
                         }}
                         className={controlClass(structuralError !== undefined, "bg-surface")}
                       >
@@ -845,6 +911,7 @@ export function SplitDayEditor({
                             : undefined
                         }
                         placeholder="e.g. A"
+                        onBlur={() => form.blur(supersetKey)}
                         onChange={(value) => {
                           updateSlotAt(slotIdx, (current) => ({
                             ...current,
@@ -930,20 +997,8 @@ export function SplitDayEditor({
                         aria-describedby={describedBy(repModeId, repModeError)}
                         onChange={(event) => {
                           const nextKind = event.target.value as TargetRepSpec["kind"];
-                          const saved = savedSlot?.targetRepSpec;
-                          const nextSpec: TargetRepSpec =
-                            saved?.kind === nextKind
-                              ? saved
-                              : nextKind === "total_rep_pool"
-                                ? { kind: "total_rep_pool", totalRepPool: 30 }
-                                : { kind: "rep_range", minReps: 6, maxReps: 10 };
-                          // Text typed for the other mode no longer applies.
-                          if (nextSpec.kind === "rep_range") {
-                            form.setText(minKey, String(nextSpec.minReps));
-                            form.setText(maxKey, String(nextSpec.maxReps));
-                          } else {
-                            form.setText(poolKey, String(nextSpec.totalRepPool));
-                          }
+                          const nextSpec = defaultRepSpec(nextKind);
+                          showRepSpec(nextSpec);
                           updateSlotAt(slotIdx, (current) => ({
                             ...current,
                             targetRepSpec: nextSpec,

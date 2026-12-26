@@ -33,7 +33,7 @@ export function UpdateBanner(): ReactElement | null {
       <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
         <p className={`text-sm font-medium ${confirming ? "text-warning" : ""}`}>{message}</p>
         {confirming ? (
-          <div className="flex flex-wrap gap-2">
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
             <button
               type="button"
               data-testid="update-cancel-btn"
@@ -58,7 +58,7 @@ export function UpdateBanner(): ReactElement | null {
           <button
             type="button"
             data-testid="update-apply-btn"
-            className={PRIMARY_BUTTON}
+            className={`ml-auto ${PRIMARY_BUTTON}`}
             disabled={update === "applying"}
             onClick={() => {
               if (activateSwUpdate() === "blocked_unsaved") {

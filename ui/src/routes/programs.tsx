@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { type ReactElement, useEffect, useState } from "react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
 import { makeCatalogApiError } from "@/api/errorMap";
 import type { Program, ProgramStatus, ProgramWithBalance } from "@/api/types";
 import { confirmDiscard } from "@/components/guard/discardPrompt";
 import { PROGRAM_BUILDER_SOURCE, ProgramBuilder } from "@/components/programs/ProgramBuilder";
+import { peekJustSavedProgram, setJustSavedProgram } from "@/components/programs/savedProgram";
 import {
   CatalogErrorAlert,
   formatEnumLabel,
@@ -64,7 +65,17 @@ export function ProgramsView({
   const loadPrograms = useCatalogSelector((state) => state.loadPrograms);
 
   const [showBuilder, setShowBuilder] = useState<boolean>(initialShowBuilder);
-  const [recentlySaved, setRecentlySaved] = useState<ProgramWithBalance | null>(null);
+  const [recentlySaved, setRecentlySaved] = useState<Program | null>(peekJustSavedProgram);
+  const savedBannerRef = useRef<HTMLOutputElement>(null);
+
+  // Saving happens at the bottom of a long form, so bring the result into view.
+  useEffect(() => {
+    setJustSavedProgram(null);
+    if (recentlySaved !== null) {
+      savedBannerRef.current?.focus();
+      savedBannerRef.current?.scrollIntoView?.({ block: "center" });
+    }
+  }, [recentlySaved]);
 
   useEffect(() => {
     if (catalogStatus === "idle") {
@@ -92,7 +103,7 @@ export function ProgramsView({
   };
 
   const handleProgramSaved = (saved: ProgramWithBalance): void => {
-    setRecentlySaved(saved);
+    setRecentlySaved(saved.program);
     setShowBuilder(false);
   };
 
@@ -170,16 +181,18 @@ export function ProgramsView({
       {/* Recently Saved Banner */}
       {recentlySaved !== null && !showBuilder ? (
         <output
+          ref={savedBannerRef}
+          tabIndex={-1}
           data-testid="program-created-banner"
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-success bg-surface px-4 py-3 text-sm text-text"
         >
           <div>
             <strong className="font-semibold text-success">Saved:</strong>{" "}
-            <span>{recentlySaved.program.name}</span>
+            <span>{recentlySaved.name}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {renderProgramLink(
-              recentlySaved.program.id,
+              recentlySaved.id,
               "Open Saved Program →",
               "open-created-program-link",
             )}

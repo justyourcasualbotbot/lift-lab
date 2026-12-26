@@ -112,7 +112,7 @@ export function CatalogErrorAlert({
         </div>
 
         {onRetry !== undefined || onDismiss !== undefined ? (
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             {onRetry !== undefined ? (
               <button
                 type="button"

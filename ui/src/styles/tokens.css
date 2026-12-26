@@ -52,6 +52,9 @@
   --ll-danger: #b91c1c;
   --ll-info: #0369a1;
   --ll-focus-ring: #2563eb;
+  --ll-disabled-bg: #c5cdd9;
+  --ll-disabled-border: #a9b4c4;
+  --ll-disabled-text: #475569;
 
   --ll-chart-1: #1d4ed8;
   --ll-chart-2: #0f766e;
@@ -81,6 +84,9 @@
   --ll-danger: #f87171;
   --ll-info: #38bdf8;
   --ll-focus-ring: #93c5fd;
+  --ll-disabled-bg: #05070a;
+  --ll-disabled-border: #1b2230;
+  --ll-disabled-text: #7c8798;
 
   --ll-chart-1: #60a5fa;
   --ll-chart-2: #34d399;
@@ -108,6 +114,9 @@
     --ll-danger: #f87171;
     --ll-info: #38bdf8;
     --ll-focus-ring: #93c5fd;
+    --ll-disabled-bg: #05070a;
+    --ll-disabled-border: #1b2230;
+    --ll-disabled-text: #7c8798;
 
     --ll-chart-1: #60a5fa;
     --ll-chart-2: #34d399;
@@ -132,6 +141,29 @@
     outline: 2px solid var(--color-focus-ring);
     outline-offset: 2px;
   }
+
+  button:not(:disabled),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* Outside the layers, so that these win over utility classes. */
+
+/* Darker than any button that works, instead of faded. */
+button:disabled {
+  border-color: var(--ll-disabled-border);
+  background-color: var(--ll-disabled-bg);
+  color: var(--ll-disabled-text);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+/* One border at a time: blue while the field is being edited, red again after. */
+:is(input:not([type="checkbox"]), select)[aria-invalid="true"]:focus {
+  border-color: var(--color-focus-ring);
+  /* Transparent, not none: forced-colors mode still draws it. */
+  outline-color: transparent;
 }
 
 @utility tabular-nums-metric {

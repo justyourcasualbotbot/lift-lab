@@ -94,6 +94,10 @@ export interface CatalogActions {
   saveEquipmentSetupProfile: (
     profile: EquipmentSetupProfile,
   ) => Promise<NewestWinsResult<EquipmentSetupProfile>>;
+  /** The profile as the server has it now. An error means that it could not be checked. */
+  latestEquipmentProfile: (
+    profileId: string,
+  ) => Promise<Result<EquipmentSetupProfile | undefined, CatalogApiError>>;
   upsertPinnedNote: (note: PinnedNote) => Promise<NewestWinsResult<PinnedNote>>;
   dismissPinnedNote: (noteId: string) => Promise<Result<PinnedNote, CatalogApiError>>;
   createOrUpdateProgram: (program: Program) => Promise<Result<ProgramWithBalance, CatalogApiError>>;
@@ -467,18 +471,25 @@ function commitAdvance(
 }
 
 /** Reloads the profiles, whose versions the server may have changed beside the saved one. */
-async function refreshEquipmentProfiles(): Promise<void> {
+async function refreshEquipmentProfiles(): Promise<
+  Result<readonly EquipmentSetupProfile[], CatalogApiError>
+> {
   const handle = catalogLoads.observe();
   try {
     const res = await activeApiClient.listExercises({ includeArchived: true });
-    if (!res.ok || !handle.isCurrent()) {
-      return;
+    if (!res.ok) {
+      return res;
     }
-    const { equipmentProfiles } = handle.apply({
-      ...catalogData(useCatalogStore.getState()),
-      equipmentProfiles: res.value.equipmentProfiles,
-    });
-    await commitCatalog((data) => ({ ...data, equipmentProfiles }));
+    if (handle.isCurrent() && useCatalogStore.getState().catalogStatus === "ready") {
+      const { equipmentProfiles } = handle.apply({
+        ...catalogData(useCatalogStore.getState()),
+        equipmentProfiles: res.value.equipmentProfiles,
+      });
+      await commitCatalog((data) => ({ ...data, equipmentProfiles }));
+    }
+    return ok(res.value.equipmentProfiles);
+  } catch (cause) {
+    return err(unexpectedError(cause));
   } finally {
     handle.close();
   }
@@ -777,6 +788,11 @@ export const useCatalogStore = create<CatalogStore>((set, get) => ({
       }
       return res;
     }),
+
+  latestEquipmentProfile: async (profileId) => {
+    const res = await refreshEquipmentProfiles();
+    return res.ok ? ok(res.value.find((profile) => profile.id === profileId)) : res;
+  },
 
   upsertPinnedNote: (note) =>
     runMutation(async () => {

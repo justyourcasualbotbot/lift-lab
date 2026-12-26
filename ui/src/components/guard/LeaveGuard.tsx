@@ -1,7 +1,11 @@
 import { useBlocker } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { DiscardDialog } from "@/components/guard/DiscardDialog";
-import { askToDiscard } from "@/components/guard/discardPrompt";
+import {
+  answerDiscardPrompt,
+  askToDiscard,
+  isDiscardPromptOpen,
+} from "@/components/guard/discardPrompt";
 import { hasUnsavedChanges, shouldWarnBeforeUnload } from "@/pwa/unsavedChanges";
 
 interface BlockedLocations {
@@ -11,6 +15,11 @@ interface BlockedLocations {
 
 // The same page keeps its editors, so nothing would be lost there.
 async function shouldBlockFn({ current, next }: BlockedLocations): Promise<boolean> {
+  // Back closes an open question, which must not outlive the page that asked it.
+  if (isDiscardPromptOpen()) {
+    answerDiscardPrompt(false);
+    return true;
+  }
   if (current.pathname === next.pathname || !hasUnsavedChanges()) {
     return false;
   }

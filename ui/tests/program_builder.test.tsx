@@ -24,6 +24,7 @@ import {
 } from "@/components/programs/MuscleBalanceStrip";
 import { getNextMesocyclePhase, ProgramBuilder } from "@/components/programs/ProgramBuilder";
 import { getBenchmarkEligibilityState } from "@/components/programs/SplitDayEditor";
+import { setJustSavedProgram } from "@/components/programs/savedProgram";
 import { hasUnsavedChanges } from "@/pwa/unsavedChanges";
 import { ProgramsView } from "@/routes/programs";
 import { ProgramDetailView } from "@/routes/programs.$programId";
@@ -1040,8 +1041,22 @@ describe("supersets", () => {
     const { user } = renderEdit(SAMPLE_PROGRAM);
     // Slots 2 and 3 are group A; moving slot 1 between them splits the group.
     await user.click(screen.getByTestId("move-slot-down-0-0"));
-    expect(description(input("slot-superset-group-0-0"))).toContain("next to each other");
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("Split superset A?");
+    await user.click(button("discard-cancel-btn"));
+    expect(screen.queryByTestId("slot-superset-group-0-0")).toBeNull();
+    expect(hasUnsavedChanges()).toBe(false);
+
+    await user.click(screen.getByTestId("move-slot-down-0-0"));
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    // Both halves are marked at once, without a save attempt.
+    for (const id of ["slot-superset-group-0-0", "slot-superset-group-0-2"]) {
+      await waitFor(() => expect(input(id).getAttribute("aria-invalid")).toBe("true"));
+      expect(description(input(id))).toContain("next to each other");
+    }
+    // Putting them together again asks nothing and clears the marks.
     await user.click(screen.getByTestId("move-slot-up-0-1"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(input("slot-superset-group-0-1").getAttribute("aria-invalid")).toBe("false");
 
     await user.selectOptions(select("slot-structural-select-0-1"), "standard");
     await user.selectOptions(select("slot-structural-select-0-2"), "standard");
@@ -1050,6 +1065,122 @@ describe("supersets", () => {
     for (const slot of sentProgram().splitDays[0]?.slots ?? []) {
       expect(slot.supersetGroupId).toBeUndefined();
     }
+  });
+});
+
+describe("hand test follow-ups", () => {
+  beforeEach(installFakes);
+
+  it("leaves the field on Enter and never saves", async () => {
+    const { user } = renderEdit();
+    await user.type(input("program-name-input"), " 2{Enter}");
+    expect(document.activeElement).not.toBe(input("program-name-input"));
+    await user.clear(input("slot-target-sets-0-0"));
+    await user.type(input("slot-target-sets-0-0"), "25{Enter}");
+    // Leaving the field checks it.
+    expect(input("slot-target-sets-0-0").getAttribute("aria-invalid")).toBe("true");
+    expect(api.createOrUpdateProgram).not.toHaveBeenCalled();
+    expect(input("program-name-input").value).toBe(`${PLAIN_PROGRAM.name} 2`);
+  });
+
+  it("switches giant sets to a total rep pool and back", async () => {
+    const { user } = renderEdit();
+    await user.selectOptions(select("slot-structural-select-0-0"), "giant_set");
+    expect(select("slot-rep-mode-0-0").value).toBe("total_rep_pool");
+    expect(input("slot-rep-pool-0-0").value).toBe("30");
+
+    await user.clear(input("slot-rep-pool-0-0"));
+    await user.type(input("slot-rep-pool-0-0"), "50");
+    await user.selectOptions(select("slot-structural-select-0-0"), "myorep_match");
+    expect(select("slot-rep-mode-0-0").value).toBe("rep_range");
+    await user.selectOptions(select("slot-structural-select-0-0"), "standard");
+    expect(hasUnsavedChanges()).toBe(false);
+
+    // A pool that was already chosen is kept.
+    await user.selectOptions(select("slot-rep-mode-0-0"), "total_rep_pool");
+    await user.clear(input("slot-rep-pool-0-0"));
+    await user.type(input("slot-rep-pool-0-0"), "40");
+    await user.selectOptions(select("slot-structural-select-0-0"), "giant_set");
+    expect(input("slot-rep-pool-0-0").value).toBe("40");
+    await user.click(button("save-program-btn"));
+    await waitFor(() => expect(api.createOrUpdateProgram).toHaveBeenCalled());
+    expect(firstSlot(sentProgram()).targetRepSpec).toEqual({
+      kind: "total_rep_pool",
+      totalRepPool: 40,
+    });
+  });
+
+  it("asks when a structure change splits a superset of three", async () => {
+    const three: Program = {
+      ...PLAIN_PROGRAM,
+      splitDays: PLAIN_PROGRAM.splitDays.map((day) => ({
+        ...day,
+        slots: [0, 1, 2].map((index) => ({
+          ...firstSlot(PLAIN_PROGRAM),
+          id: `three-${index}`,
+          orderIndex: index,
+          isBenchmark: false,
+          structuralType: "superset" as const,
+          supersetGroupId: "A",
+        })),
+      })),
+    };
+    const { user } = renderEdit(three);
+    const structure = select("slot-structural-select-0-1");
+    await user.selectOptions(structure, "giant_set");
+    await user.click(await screen.findByTestId("discard-cancel-btn"));
+    expect(structure.value).toBe("superset");
+    expect(hasUnsavedChanges()).toBe(false);
+
+    await user.selectOptions(structure, "giant_set");
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    await waitFor(() => expect(structure.value).toBe("giant_set"));
+    expect(input("slot-rep-pool-0-1").value).toBe("30");
+    expect(input("slot-superset-group-0-0").getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("does not pull the user back when a save ends after they left", async () => {
+    const onSaved = vi.fn();
+    let finish: () => void = () => {};
+    api.createOrUpdateProgram.mockImplementation(
+      (program) =>
+        new Promise((resolve) => {
+          finish = () => resolve(ok(detail(program)));
+        }),
+    );
+    const { user, view } = renderEdit(PLAIN_PROGRAM, { onSaved });
+    await user.click(button("save-program-btn"));
+    view.unmount();
+    finish();
+    await wait(20);
+    expect(api.createOrUpdateProgram).toHaveBeenCalledTimes(1);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("reports a saved program to the page, but not a failed save", async () => {
+    const onSaved = vi.fn();
+    const user = userEvent.setup();
+    render(<ProgramDetailView programId={PLAIN_PROGRAM.id} onSaved={onSaved} />);
+    await user.type(await screen.findByTestId("program-name-input"), " 2");
+    api.createOrUpdateProgram.mockResolvedValueOnce(failure("INTERNAL"));
+    await user.click(button("save-program-btn"));
+    await screen.findByTestId("program-builder-error");
+    expect(onSaved).not.toHaveBeenCalled();
+    await user.click(button("save-program-btn"));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(onSaved.mock.calls[0]?.[0].name).toBe(`${PLAIN_PROGRAM.name} 2`);
+  });
+
+  it("announces a program saved in the editor once on the programs page", async () => {
+    useCatalogStore.setState({ programsStatus: "ready" });
+    setJustSavedProgram(PLAIN_PROGRAM);
+    const view = render(<ProgramsView />);
+    const banner = screen.getByTestId("program-created-banner");
+    expect(banner.textContent).toContain(PLAIN_PROGRAM.name);
+    expect(document.activeElement).toBe(banner);
+    view.unmount();
+    render(<ProgramsView />);
+    expect(screen.queryByTestId("program-created-banner")).toBeNull();
   });
 });
 

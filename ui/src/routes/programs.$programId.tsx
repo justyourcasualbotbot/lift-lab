@@ -1,8 +1,9 @@
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 import { makeCatalogApiError } from "@/api/errorMap";
-import type { ProgramWithBalance } from "@/api/types";
+import type { Program, ProgramWithBalance } from "@/api/types";
 import { ProgramBuilder } from "@/components/programs/ProgramBuilder";
+import { setJustSavedProgram } from "@/components/programs/savedProgram";
 import {
   CatalogErrorAlert,
   formatEnumLabel,
@@ -31,11 +32,13 @@ interface OpenedProgram {
 export interface ProgramDetailViewProps {
   readonly programId: string;
   readonly renderBackLink?: (() => ReactElement) | undefined;
+  readonly onSaved?: ((program: Program) => void) | undefined;
 }
 
 export function ProgramDetailView({
   programId,
   renderBackLink = defaultBackLink,
+  onSaved,
 }: ProgramDetailViewProps): ReactElement {
   const catalogStatus = useCatalogSelector((state) => state.catalogStatus);
   const programDetailStatus = useCatalogSelector((state) => state.programDetailStatus);
@@ -149,6 +152,7 @@ export function ProgramDetailView({
             mesocycles={current.mesocycles}
             cached={builderProgram.cached}
             onLoadLatest={() => open(true)}
+            onSaved={(saved) => onSaved?.(saved.program)}
           />
         </div>
       ) : programDetailStatus === "error" && programDetailError?.code === "NOT_FOUND" ? (
@@ -209,10 +213,15 @@ export function ProgramDetailView({
 export function ProgramDetailRouteView(): ReactElement {
   const params = useParams({ strict: false }) as { readonly programId?: string | undefined };
   const programId = params.programId ?? "";
+  const navigate = useNavigate();
 
   return (
     <ProgramDetailView
       programId={programId}
+      onSaved={(program) => {
+        setJustSavedProgram(program);
+        void navigate({ to: "/programs" });
+      }}
       renderBackLink={() => (
         <Link to="/programs" data-testid="back-to-programs-link" className={BACK_LINK_CLASS}>
           ← Back to Programs

@@ -299,9 +299,13 @@ async function createProgram(page: Page, name: string): Promise<string> {
   return new URL(page.url()).pathname;
 }
 
+/** Saves an open program, which leads back to the programs page, and opens it again. */
 async function save(page: Page): Promise<void> {
   await page.getByTestId("save-program-btn").click();
-  await expect(page.getByTestId("program-saved-banner")).toContainText("saved");
+  await expect(page).toHaveURL(/\/programs$/);
+  await expect(page.getByTestId("program-created-banner")).toBeInViewport();
+  await page.getByTestId("open-created-program-link").click();
+  await expect(page.getByTestId("program-detail-view")).toBeVisible();
 }
 
 /** Controls that are too small, too small to read, or a page that scrolls sideways. */
@@ -544,6 +548,101 @@ test.describe("Stage 1.4 authoring fixes", () => {
     await expect(page.getByTestId("registry-view")).toBeVisible();
   });
 
+  test("asks before replacing a setup profile saved in another tab", async ({
+    page,
+    context,
+  }, testInfo) => {
+    const exerciseName = `Two Racks ${makeRunTag(testInfo.project.name)}`;
+    await page.goto("/registry", { waitUntil: "domcontentloaded" });
+    await page.getByTestId("toggle-custom-exercise-form").click();
+    await page.getByTestId("custom-exercise-name-input").fill(exerciseName);
+    await page.getByTestId("custom-exercise-primary-muscle-select").selectOption("quads");
+    await page.getByTestId("custom-exercise-submit").click();
+    await expect(page.getByTestId("custom-exercise-form")).toHaveCount(0);
+
+    const name = (tab: Page) => tab.locator('[data-testid^="profile-name-input-"]');
+    const saveProfile = (tab: Page) => tab.locator('[data-testid^="save-profile-btn-"]').click();
+    const chip = (tab: Page) => tab.locator('[data-testid^="default-profile-chip-"]');
+    const openRow = async (tab: Page): Promise<void> => {
+      await tab.getByTestId("registry-search-input").fill(exerciseName);
+      await tab.locator('[data-testid^="equipment-toggle-"]').click();
+    };
+    await openRow(page);
+    await name(page).fill("Rack");
+    await saveProfile(page);
+    await expect(chip(page)).toContainText("Default: Rack");
+
+    const other = await context.newPage();
+    await other.goto("/registry", { waitUntil: "domcontentloaded" });
+    await openRow(other);
+    for (const tab of [page, other]) {
+      await tab.locator('[data-testid^="edit-profile-btn-"]').click();
+      await expect(name(tab)).toHaveValue("Rack");
+    }
+    await name(page).fill("Rack 1");
+    await saveProfile(page);
+    await expect(chip(page)).toContainText("Default: Rack 1");
+
+    await name(other).fill("Rack 2");
+    await saveProfile(other);
+    await expect(other.getByTestId("discard-dialog")).toContainText('saved as "Rack 1"');
+    await other.getByTestId("discard-cancel-btn").click();
+    await expect(chip(other)).toContainText("Default: Rack 1");
+    await saveProfile(other);
+    await other.getByTestId("discard-confirm-btn").click();
+    await expect(chip(other)).toContainText("Default: Rack 2");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByTestId("registry-search-input").fill(exerciseName);
+    await expect(chip(page)).toContainText("Default: Rack 2");
+  });
+
+  test("shows one border on a wrong field, clear buttons, and actions on the right", async ({
+    page,
+  }, testInfo) => {
+    await createProgram(page, `Looks ${makeRunTag(testInfo.project.name)}`);
+    const color = (token: string) =>
+      page.evaluate((name) => {
+        const probe = document.createElement("span");
+        probe.style.color = `var(${name})`;
+        document.body.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      }, token);
+
+    const sets = page.getByTestId("slot-target-sets-0-0");
+    await sets.fill("25");
+    await sets.press("Enter");
+    await expect(sets).not.toBeFocused();
+    await expect(page).toHaveURL(/\/programs\/prog-/);
+    await expect(sets).toHaveCSS("border-top-color", await color("--ll-danger"));
+    await sets.click();
+    await expect(sets).toHaveCSS("border-top-color", await color("--ll-focus-ring"));
+    await expect(sets).toHaveCSS("outline-color", "rgba(0, 0, 0, 0)");
+    await expect(sets).toHaveAccessibleDescription(/whole number from 1 to 20/);
+    await sets.press("Tab");
+    await expect(sets).toHaveCSS("border-top-color", await color("--ll-danger"));
+
+    await expect(page.getByTestId("slot-setup-toggle-0-0")).toHaveCSS("cursor", "pointer");
+    const advance = page.getByTestId("advance-mesocycle-phase-btn");
+    await expect(advance).toBeDisabled();
+    await expect(advance).toHaveCSS("cursor", "not-allowed");
+    await expect(advance).toHaveCSS("opacity", "1");
+    await expect(page.getByTestId("slot-structural-select-0-0")).toHaveCSS("cursor", "pointer");
+    const shades = new Set<string>();
+    for (let theme = 0; theme < 2; theme += 1) {
+      const shade = await color("--ll-disabled-bg");
+      await expect(advance).toHaveCSS("background-color", shade);
+      shades.add(shade);
+      await page.getByTestId("theme-toggle").click();
+    }
+    expect(shades.size).toBe(2);
+
+    await page.setViewportSize({ width: 360, height: 740 });
+    const saveBox = await page.getByTestId("save-program-btn").boundingBox();
+    expect((saveBox?.x ?? 0) + (saveBox?.width ?? 0)).toBeGreaterThan(300);
+  });
+
   test("shows the registry and programs as cached when offline", async ({
     page,
     context,
@@ -579,6 +678,9 @@ test.describe("Stage 1.4 authoring fixes", () => {
       /You cannot save a saved copy/,
     );
     await expect(page.getByTestId("advance-mesocycle-phase-btn")).toBeDisabled();
+    const retryBox = await page.getByTestId("reload-program-btn").boundingBox();
+    const viewport = page.viewportSize();
+    expect((retryBox?.x ?? 0) + (retryBox?.width ?? 0)).toBeGreaterThan((viewport?.width ?? 0) / 2);
     await page.getByTestId("reload-program-btn").click();
     await expect(page.getByTestId("reload-program-failed")).toBeVisible();
 

@@ -46,6 +46,10 @@ export function confirmDiscard(source: string): Promise<boolean> {
   return isSourceDirty(source) ? askToDiscard() : Promise.resolve(true);
 }
 
+export function isDiscardPromptOpen(): boolean {
+  return pending !== null;
+}
+
 export function answerDiscardPrompt(discard: boolean): void {
   const current = pending;
   if (current === null) {

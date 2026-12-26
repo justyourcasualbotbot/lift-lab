@@ -16,6 +16,7 @@ import {
   SECONDARY_BUTTON_CLASS,
 } from "@/components/forms/classes";
 import { ErrorSummary, focusControl } from "@/components/forms/ErrorSummary";
+import { leaveFieldOnEnter } from "@/components/forms/enterKey";
 import { parseWholeNumber } from "@/components/forms/numbers";
 import { TextField } from "@/components/forms/TextField";
 import { askToDiscard, confirmDiscard } from "@/components/guard/discardPrompt";
@@ -221,6 +222,13 @@ export function ProgramBuilder({
   const summaryRef = useRef<HTMLDivElement>(null);
   const conflictRef = useRef<HTMLDivElement>(null);
   const previewSeqRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const requestedBalanceRef = useRef<string | null>(serverBalance?.signature ?? null);
 
   // ---------------------------------------------------------------------------
@@ -464,7 +472,10 @@ export function ProgramBuilder({
       });
       setNotice(mode === "create" ? "Program created and saved." : "Program changes saved.");
       setUnsavedChanges(PROGRAM_BUILDER_SOURCE, false);
-      onSaved?.(res.value);
+      // The user may have left while it was saving; do not pull them back.
+      if (mountedRef.current) {
+        onSaved?.(res.value);
+      }
     } finally {
       setSaving(false);
     }
@@ -576,6 +587,7 @@ export function ProgramBuilder({
       onSubmit={(event) => {
         void handleSubmit(event);
       }}
+      onKeyDown={leaveFieldOnEnter}
       noValidate
       className="flex flex-col gap-5"
     >
@@ -603,7 +615,7 @@ export function ProgramBuilder({
               onClick={() => {
                 void handleLoadLatest();
               }}
-              className={SECONDARY_BUTTON_CLASS}
+              className={`ml-auto ${SECONDARY_BUTTON_CLASS}`}
             >
               {loadingLatest ? "Loading…" : "Try again"}
             </button>
@@ -654,7 +666,7 @@ export function ProgramBuilder({
               The latest version could not be loaded. Your changes are still here.
             </p>
           ) : null}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap justify-end gap-2 sm:justify-start">
             {conflict === "exists" ? (
               renderProgramLink?.(draft.id, "Open the saved program", "open-existing-program-link")
             ) : (
@@ -923,7 +935,7 @@ export function ProgramBuilder({
             (dirty ? "You have unsaved changes." : "Changes are saved on the server.")}
         </p>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {onCancel !== undefined ? (
             <button
               type="button"

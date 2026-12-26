@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ok } from "ws-error-typescript";
+import { err, ok } from "ws-error-typescript";
 import type { CatalogApiClient } from "@/api/client";
 import { makeCatalogApiError } from "@/api/errorMap";
 import type {
@@ -584,6 +584,66 @@ describe("registry forms", () => {
       1.133980925,
       9,
     );
+  });
+
+  it("asks before replacing a profile that was saved in another tab", async () => {
+    const user = await openProfiles();
+    await user.click(screen.getByTestId("edit-profile-btn-prof-bench-home"));
+    const name = input("profile-name-input-ex-bench");
+    await user.clear(name);
+    await user.type(name, "Rack from tab 2{Enter}");
+    expect(api.saveEquipmentSetupProfile).not.toHaveBeenCalled();
+
+    // The other tab saves once.
+    const stored = SAMPLE_PROFILES.find((profile) => profile.id === "prof-bench-home");
+    const other = SAMPLE_PROFILES.map((profile) =>
+      profile === stored
+        ? { ...profile, profileName: "Rack from tab 1", version: profile.version + 1 }
+        : profile,
+    );
+    api.listExercises.mockResolvedValue(
+      ok({
+        masterExercises: SAMPLE_MASTER_EXERCISES,
+        overlays: SAMPLE_OVERLAYS,
+        equipmentProfiles: other,
+        pinnedNotes: SAMPLE_PINNED_NOTES,
+      }),
+    );
+    await user.click(screen.getByTestId("save-profile-btn-ex-bench"));
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("Rack from tab 1");
+    await user.click(screen.getByTestId("discard-cancel-btn"));
+    expect(api.saveEquipmentSetupProfile).not.toHaveBeenCalled();
+    expect(name.value).toBe("Rack from tab 2");
+
+    await user.click(screen.getByTestId("save-profile-btn-ex-bench"));
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    await waitFor(() => expect(api.saveEquipmentSetupProfile).toHaveBeenCalledTimes(1));
+    const sent = api.saveEquipmentSetupProfile.mock.calls[0]?.[0];
+    expect(sent?.profileName).toBe("Rack from tab 2");
+    // Above the stored version, so the server keeps it.
+    expect(sent?.version).toBe((stored?.version ?? 0) + 2);
+  });
+
+  it("does not save a profile it could not check, and saves a double click once", async () => {
+    const user = await openProfiles();
+    await user.click(screen.getByTestId("edit-profile-btn-prof-bench-home"));
+    await user.type(input("profile-name-input-ex-bench"), " mine");
+    api.listExercises.mockResolvedValueOnce(
+      err(makeCatalogApiError({ code: "NETWORK_ERROR", message: "offline" })),
+    );
+    await user.click(screen.getByTestId("save-profile-btn-ex-bench"));
+    await screen.findByTestId("equipment-profile-error-ex-bench");
+    expect(api.saveEquipmentSetupProfile).not.toHaveBeenCalled();
+    expect(input("profile-name-input-ex-bench").value).toContain(" mine");
+
+    const form = screen.getByTestId("equipment-profile-form-ex-bench");
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await waitFor(() => expect(api.saveEquipmentSetupProfile).toHaveBeenCalled());
+    await waitFor(() => expect(input("profile-name-input-ex-bench").value).toBe(""));
+    expect(api.saveEquipmentSetupProfile).toHaveBeenCalledTimes(1);
   });
 
   it("says a newer profile was kept and shows it", async () => {
