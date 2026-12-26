@@ -417,6 +417,14 @@ template <typename T>
   return sess;
 }
 
+// Sanitizers slow the query several times over (docs/testing_spec.md 4.2), so only
+// the other builds are held to the product ceiling.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+constexpr double kQueryCeilingMs = 450.0;
+#else
+constexpr double kQueryCeilingMs = 150.0;
+#endif
+
 [[nodiscard]] std::string run_one_year_budget_scenario() {
   const TempDir dir;
   const auto db_path = dir.path() / "one_year_budget.db";
@@ -520,9 +528,9 @@ template <typename T>
   if (footprint_mb > 30.0) {
     return "1yr DB footprint exceeded 30 MB: " + std::to_string(footprint_mb);
   }
-  if (q90_ms >= 150.0 || q365_ms >= 150.0) {
-    return "analytics window query exceeded 150 ms: 90d=" + std::to_string(q90_ms) +
-           " 365d=" + std::to_string(q365_ms);
+  if (q90_ms >= kQueryCeilingMs || q365_ms >= kQueryCeilingMs) {
+    return "analytics window query exceeded " + std::to_string(kQueryCeilingMs) +
+           " ms: 90d=" + std::to_string(q90_ms) + " 365d=" + std::to_string(q365_ms);
   }
   if (!sys.stop().has_value()) {
     return "stop failed";
@@ -1387,7 +1395,9 @@ TEST_CASE("PersistenceSystem enforces strict multi-user user_id tenant isolation
 
 TEST_CASE("PersistenceSystem meets 1-year synthetic volume storage and analytics latency budgets",
           "[persistence][budget]") {
-  REQUIRE(run_one_year_budget_scenario().empty());
+  const std::string failure = run_one_year_budget_scenario();
+  INFO(failure);
+  CHECK(failure.empty());
 }
 
 TEST_CASE("PersistenceSystem handles concurrent bus requests and WAL checkpoints safely",

@@ -133,7 +133,7 @@ Time is a mandatory test dimension (`docs/base_tech_spec.md` §13): every test t
 | WASM `lift_core` Micro-Policy inference | `< 5 ms` | `< 15 ms` | Gate 3 (`test_wasm_parity.sh`) |
 | Phone set-entry UI interaction | `< 16 ms` | `< 32 ms` *(dev runner)* | Gate 2 (Vitest perf smoke) |
 | Backend CRUD / sync API P95 response | `< 25 ms` | `< 50 ms` | Gate 3 (integration test) |
-| SQLite analytics query (1 yr / ~200 sessions) | `< 50 ms` | `< 150 ms` | Gate 3 (`persistence` perf test) |
+| SQLite analytics query (1 yr / ~200 sessions) | `< 50 ms` | `< 150 ms`; `asan` / `tsan`: `3×` (`< 450 ms`), as they slow the query about 5× and CI runners are slower still | Gate 3 (`persistence` perf test) |
 | LAN Pre-Session Hydration pack latency | `< 500 ms` | `< 1000 ms` | Gate 3 (integration test) |
 | Cold offline PWA boot from Service Worker cache | `< 500 ms` | `< 1500 ms` | Gate 3 (Playwright offline E2E) |
 
