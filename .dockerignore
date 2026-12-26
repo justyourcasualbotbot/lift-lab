@@ -21,3 +21,10 @@ data/
 **/*.log
 **/.env*
 **/.DS_Store
+
+# Local TLS certificates and private keys (same patterns as .gitignore)
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/certs/

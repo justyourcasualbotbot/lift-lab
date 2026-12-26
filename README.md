@@ -43,6 +43,8 @@ This repository uses the shared host `portmap` CLI via `./scripts/portmap.sh`. D
 | Local Dev / E2E API | `lift-lab-api` | `127.0.0.1:20600` | host loopback | — |
 | Local Vite Dev UI | `lift-lab-dev-ui` | `127.0.0.1:20610` | host loopback (managed by `./scripts/dev_ui.sh`) | — |
 
+The two dev containers share the Docker network `lift-lab-dev`; the UI proxy reaches the API there as `lift-lab-api`.
+
 ## Canonical Command Set
 
 Always use these canonical `scripts/` wrappers (both locally and in CI). Do not invoke raw `cmake`, `g++`, `clang++`, `emcc`, `buf`, `protoc`, `vite`, `biome`, `vitest`, or `playwright` flags directly.
@@ -71,6 +73,23 @@ Supported `<preset>` values for `./scripts/build.sh` and `./scripts/test.sh`:
 - `clang-debug` — Clang C++23 debug build + Catch2 tests
 - `wasm` — Emscripten C++23 WebAssembly build (`test.sh wasm` skips host Catch2 binaries; use `./scripts/test_wasm_parity.sh` for WASM checks)
 
+### Local Development
+
+Run the two dev scripts in separate terminals, then open `http://127.0.0.1:20610`:
+
+```bash
+./scripts/dev_server.sh   # API on 127.0.0.1:20600; builds the debug server and ui/dist if missing
+./scripts/dev_ui.sh       # Vite on 127.0.0.1:20610, proxying /api, /ws and /config/ui
+```
+
+| Variable | Effect |
+| :--- | :--- |
+| `LIFT_LAB_PORT` | API port (default `20600`). Set it for both scripts. |
+| `VITE_PORT` | Dev UI port (default `20610`). |
+| `VITE_API_ORIGIN` | Proxy `dev_ui.sh` to another server. The address is resolved inside the dev container, so `127.0.0.1` means the container itself. |
+| `LIFT_LAB_DATA_DIR` | Database directory for `dev_server.sh`. An absolute path is created and mounted into the container; a relative path is resolved against the project root. No spaces or `:`. |
+| `LIFT_LAB_DEV_NETWORK` | Docker network the two scripts share (default `lift-lab-dev`). |
+
 ### Local Fast-Gate Check
 
 Run the exact Fast Gate sequence before pushing:
@@ -88,20 +107,49 @@ Run the exact Fast Gate sequence before pushing:
 
 ## Runtime Container & LAN HTTPS Deployment
 
-The production-style runtime stack is defined in `deploy/Dockerfile.runtime`, `deploy/compose.yaml`, and `deploy/Caddyfile.local`.
+The production-style runtime stack is defined in `deploy/Dockerfile.runtime`, `deploy/compose.yaml`, and `deploy/Caddyfile.local`. Run all commands below from the project root.
 
 ### Build the Minimal Runtime Image
+
+With `memory-guard`:
 
 ```bash
 ~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g --build-arg CMAKE_BUILD_PARALLEL_LEVEL=4 -f deploy/Dockerfile.runtime -t lift-lab-runtime:latest .
 ```
 
-- **Builder stage (`ws-workspaces-cpp23-web:latest`):** runs `./scripts/gen_proto.sh`, `./scripts/build.sh release`, and `./scripts/build_ui.sh` with `WS_WORKSPACE=cpp23-web`.
-- **Runtime stage (`ubuntu:26.04`):** installs only minimal runtime shared libraries (`ca-certificates`, `libsqlite3-0`, `libprotobuf32t64`), runs as non-root user `liftlab`, serves static UI assets from `/app/ui/dist`, stores persistent data in `/var/lib/lift-lab`, and contains zero compilers or Node/Emscripten toolchains.
+Without it, on a machine that does not have `memguard`:
+
+```bash
+docker build --build-arg CMAKE_BUILD_PARALLEL_LEVEL=2 -f deploy/Dockerfile.runtime -t lift-lab-runtime:latest .
+```
+
+Plain `docker build` has no memory limit. Keep the job count low (about 2 GiB of free memory per job).
+
+- **Builder stage (`ws-workspaces-cpp23-web:latest`, override with `--build-arg WORKSPACE_IMAGE=...`):** runs `./scripts/gen_proto.sh`, `./scripts/build.sh release`, and `./scripts/build_ui.sh`, then removes source maps.
+- **Runtime stage (`ubuntu:26.04`, pinned by digest):** installs only runtime shared libraries (`ca-certificates`, `libsqlite3-0`, `libprotobuf32t64`), runs as non-root user `liftlab`, serves the UI from the root-owned `/app/ui/dist`, writes only to `/var/lib/lift-lab`, and contains no compilers or Node/Emscripten toolchains.
+
+### Configure the Host Name
+
+Compose needs to know the address your devices use, because the certificate is issued for it. Put it in `deploy/.env` (ignored by Git and by the image build):
+
+```bash
+cat > deploy/.env <<'EOF'
+LIFT_LAB_LAN_HOST=192.168.1.50
+LIFT_LAB_EXTRA_SITES=lift-lab.local
+EOF
+```
+
+| Variable | Required | Meaning |
+| :--- | :--- | :--- |
+| `LIFT_LAB_LAN_HOST` | yes | LAN IP address or host name of this machine, without scheme or port. Use the IP address if any device connects by IP: it is also the certificate served to clients that send no server name. |
+| `LIFT_LAB_EXTRA_SITES` | no | More names or addresses, separated by spaces, without scheme or port. |
+| `LIFT_LAB_ALLOWED_HOSTS` | no | Comma-separated list, passed unchanged to the server container. |
+
+Compose refuses every command, including `down`, while `LIFT_LAB_LAN_HOST` is unset. Requests for a name that is not listed fail: the TLS handshake is rejected, or the reply is `421`.
 
 ### Start and Stop with `portmap`
 
-Build the image first with the command above (`docker compose up --build` cannot cap build memory). Claim the reserved LAN HTTPS port before bringing up the Compose stack, and release the active claim when tearing it down:
+Build the image first with a command above (`docker compose up --build` cannot cap build memory). Claim the reserved LAN HTTPS port before bringing up the Compose stack, and release the claim after tearing it down:
 
 ```bash
 ./scripts/portmap.sh claim --app lift-lab-https --port 20643
@@ -115,11 +163,34 @@ docker compose -f deploy/compose.yaml down
 ./scripts/portmap.sh release --app lift-lab-https --port 20643
 ```
 
-Access over LAN HTTPS at `https://<host-lan-ip>:20643`. Caddy generates a local CA (`tls internal`) persisted in the `lift_lab_caddy_data` volume; export `/data/caddy/pki/authorities/local/root.crt` from `lift-lab-caddy` to trust the certificate on LAN phones and browsers for full PWA installation.
+Both containers run with a read-only root filesystem and all Linux capabilities dropped. Caddy reads `deploy/Caddyfile.local` without `CAP_DAC_OVERRIDE`, so the file must stay world-readable (`chmod 644`).
+
+The application is at `https://<LIFT_LAB_LAN_HOST>:20643`.
+
+### Trust the Local CA
+
+Caddy creates its own certificate authority on first start and keeps it in the `lift_lab_caddy_data` volume. Each device must trust its root certificate once; without that, browsers warn and will not install the PWA. Export it (`*.crt` is ignored by Git):
+
+```bash
+docker cp lift-lab-caddy:/data/caddy/pki/authorities/local/root.crt ./lift-lab-root.crt
+curl --cacert lift-lab-root.crt https://192.168.1.50:20643/health   # use your LIFT_LAB_LAN_HOST
+```
+
+Copy the file to each device over a channel you trust, then:
+
+| Device | Where to import it |
+| :--- | :--- |
+| iOS / iPadOS | Open the file to install the profile (Settings → General → VPN & Device Management), then enable it under Settings → General → About → Certificate Trust Settings. |
+| Android | Settings → Security → Encryption & credentials → Install a certificate → CA certificate (names differ by vendor). |
+| macOS | Keychain Access → System keychain → import, then set the certificate to "Always Trust". |
+| Windows | `certutil -addstore -user Root lift-lab-root.crt` |
+| Linux | Chromium: `chrome://certificate-manager`. Firefox: Settings → Certificates → View Certificates → Authorities. System tools: copy to `/usr/local/share/ca-certificates/` and run `sudo update-ca-certificates`. |
+
+Anyone who has the CA private key in that volume can impersonate any site to your devices: never copy it off the host, and remove the CA from your devices if you stop using the app. Deleting the volume creates a new CA, which devices must trust again.
 
 ## CI Workflows
 
-All CI jobs execute inside `ws-workspaces-cpp23-web:latest` (`WS_WORKSPACE=cpp23-web`) and invoke only canonical `scripts/` wrappers:
+Build and test jobs run in `ghcr.io/ws-workspaces/cpp23-web:latest` (`WS_WORKSPACE=cpp23-web`) and use the `scripts/` wrappers:
 
-- **Fast Gate (`.github/workflows/ci-fast.yml`):** triggers on pushes to non-`main` branches; runs Protobuf codegen + clean `docs/api_projection.md` diff check, `debug` build & test, `wasm` build, C++ lint, and UI lint/build/unit tests.
-- **Deep Gate (`.github/workflows/ci-deep.yml`):** triggers on PRs to `main`, `phase/*` tags, and `workflow_dispatch`; runs all Fast Gate jobs plus `clang-debug`, `asan`, `tsan`, WASM parity tests, Playwright E2E tests, and the `deploy/Dockerfile.runtime` build & zero-compiler verification.
+- **Fast Gate (`.github/workflows/ci-fast.yml`):** triggers on pushes to non-`main` branches; runs Protobuf codegen with a clean `docs/api_projection.md` diff check, `debug` build and test, `wasm` build, C++ lint, and UI lint, build and unit tests.
+- **Deep Gate (`.github/workflows/ci-deep.yml`):** triggers on PRs to `main`, `phase/*` tags, and `workflow_dispatch`; runs the Fast Gate jobs plus `clang-debug`, `asan`, `tsan`, WASM parity, Playwright E2E, and the runtime image job. That job runs on the runner: it builds `deploy/Dockerfile.runtime`, checks the image contents, and starts it read-only until `/health` reports `ok`.

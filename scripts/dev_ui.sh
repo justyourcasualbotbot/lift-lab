@@ -8,6 +8,10 @@ Usage: scripts/dev_ui.sh [extra vite args...]
 Claims lift-lab-dev-ui on 127.0.0.1:20610 via scripts/portmap.sh on the host,
 forwards 127.0.0.1:20610 into ws-workspaces/cpp23-web via WS_DOCKER_ARGS, starts
 the Vite dev server, and releases the portmap claim on exit.
+
+The container joins the Docker network lift-lab-dev (LIFT_LAB_DEV_NETWORK) and
+proxies to http://lift-lab-api:20600 (LIFT_LAB_PORT), which is the container
+started by scripts/dev_server.sh. Set VITE_API_ORIGIN to use another server.
 EOF
 }
 
@@ -20,6 +24,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DEV_PORT="${VITE_PORT:-20610}"
 DEV_BIND="127.0.0.1"
+DEV_NETWORK="${LIFT_LAB_DEV_NETWORK:-lift-lab-dev}"
+API_ORIGIN="${VITE_API_ORIGIN:-http://lift-lab-api:${LIFT_LAB_PORT:-20600}}"
 
 if [ "${WS_WORKSPACE:-}" != "cpp23-web" ]; then
   PORTMAP_CLAIMED=0
@@ -63,7 +69,13 @@ if [ "${WS_WORKSPACE:-}" != "cpp23-web" ]; then
     exit "${pm_rc}"
   fi
 
-  WS_DOCKER_ARGS="${WS_DOCKER_ARGS:+${WS_DOCKER_ARGS} }--name ${CONTAINER_NAME} -p ${DEV_BIND}:${DEV_PORT}:${DEV_PORT}"
+  # Containers have separate loopbacks, so the proxy reaches the API by name on a
+  # shared network. The trailing inspect covers a concurrent create.
+  docker network inspect "${DEV_NETWORK}" >/dev/null 2>&1 ||
+    docker network create "${DEV_NETWORK}" >/dev/null 2>&1 ||
+    docker network inspect "${DEV_NETWORK}" >/dev/null
+
+  WS_DOCKER_ARGS="${WS_DOCKER_ARGS:+${WS_DOCKER_ARGS} }--name ${CONTAINER_NAME} --network ${DEV_NETWORK} -p ${DEV_BIND}:${DEV_PORT}:${DEV_PORT} -e VITE_PORT=${DEV_PORT} -e VITE_API_ORIGIN=${API_ORIGIN}"
   export WS_DOCKER_ARGS
 
   # Run trampoline in a backgrounded subshell and wait so SIGINT/SIGTERM traps fire immediately.

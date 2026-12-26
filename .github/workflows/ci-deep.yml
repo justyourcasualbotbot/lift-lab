@@ -9,8 +9,13 @@ on:
       - "phase/*"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# Literal prefixes: inside the reusable Fast Gate, github.workflow is the caller's
+# name, so a shared expression would make it cancel its own Deep Gate.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-deep-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -30,7 +35,7 @@ jobs:
       options: --init --shm-size=1g --security-opt seccomp=unconfined
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Generate Protobuf bindings
         run: ./scripts/gen_proto.sh
@@ -46,7 +51,7 @@ jobs:
       options: --init --shm-size=1g --security-opt seccomp=unconfined
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Generate Protobuf bindings
         run: ./scripts/gen_proto.sh
@@ -62,7 +67,7 @@ jobs:
       options: --init --shm-size=1g --security-opt seccomp=unconfined
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Generate Protobuf bindings
         run: ./scripts/gen_proto.sh
@@ -78,7 +83,7 @@ jobs:
       options: --init --shm-size=1g --security-opt seccomp=unconfined
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Generate Protobuf bindings
         run: ./scripts/gen_proto.sh
@@ -94,7 +99,7 @@ jobs:
       options: --init --shm-size=1g --security-opt seccomp=unconfined
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Generate Protobuf bindings
         run: ./scripts/gen_proto.sh
@@ -139,7 +144,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Build runtime container image
         run: |
@@ -163,10 +168,37 @@ jobs:
               echo "ERROR: missing executable /app/bin/lift-lab-server" >&2
               exit 1
             fi
-            for path in /app/ui/dist/index.html /app/config/app.json; do
+            for path in /app/ui/dist/index.html /app/ui/dist/sw.js /app/config/app.json /app/config/ui.json /app/config/master_exercises_seed.json; do
               if [ ! -f "$path" ]; then
                 echo "ERROR: missing required runtime artifact: $path" >&2
                 exit 1
               fi
             done
+            if [ -n "$(find /app -name "*.map")" ]; then
+              echo "ERROR: source maps found in runtime image" >&2
+              exit 1
+            fi
+            if [ -n "$(find /app -writable)" ]; then
+              echo "ERROR: /app is writable by the runtime user" >&2
+              exit 1
+            fi
           '
+          diff <(cd migrations && ls -- *.sql) \
+            <(docker run --rm --memory 512m --entrypoint ls lift-lab-runtime:ci /app/migrations)
+
+      - name: Start the runtime image and require a healthy /health
+        run: |
+          set -euo pipefail
+          trap 'docker logs lift-lab-ci || true; docker rm -f -v lift-lab-ci >/dev/null 2>&1 || true' EXIT
+          docker run -d --name lift-lab-ci --memory 512m --init \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -p 127.0.0.1:20600:8080 lift-lab-runtime:ci
+
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:20600/health 2>/dev/null | grep -q '"status":"ok"'; then
+              exit 0
+            fi
+            sleep 0.5
+          done
+          echo "ERROR: the runtime container did not report a healthy /health" >&2
+          exit 1

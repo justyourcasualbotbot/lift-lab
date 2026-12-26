@@ -9,6 +9,10 @@ Claims lift-lab-api on 127.0.0.1:20600 (or LIFT_LAB_PORT) via scripts/portmap.sh
 on the host, forwards 127.0.0.1:${DEV_PORT} into ws-workspaces/cpp23-web via
 WS_DOCKER_ARGS, ensures the debug server binary and ui/dist/ exist, starts
 lift-lab-server, and releases the portmap claim on exit.
+
+The container joins the Docker network lift-lab-dev (LIFT_LAB_DEV_NETWORK) with
+the alias lift-lab-api, which scripts/dev_ui.sh proxies to. LIFT_LAB_DATA_DIR is
+forwarded; an absolute path is created and mounted at the same path.
 EOF
 }
 
@@ -21,11 +25,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DEV_PORT="${LIFT_LAB_PORT:-20600}"
 DEV_BIND="127.0.0.1"
+DEV_NETWORK="${LIFT_LAB_DEV_NETWORK:-lift-lab-dev}"
 
 if [ "${WS_WORKSPACE:-}" != "cpp23-web" ]; then
   PORTMAP_CLAIMED=0
   CONTAINER_NAME="lift-lab-dev-server-$$"
   CHILD_PID=""
+
+  # WS_DOCKER_ARGS is split on whitespace, and ':' separates docker -v fields.
+  case "${LIFT_LAB_DATA_DIR:-}" in
+    *[[:space:]:]*)
+      echo "error: LIFT_LAB_DATA_DIR must not contain whitespace or ':': ${LIFT_LAB_DATA_DIR}" >&2
+      exit 2
+      ;;
+  esac
 
   stop_child() {
     if [ -n "${CHILD_PID}" ] && kill -0 "${CHILD_PID}" 2>/dev/null; then
@@ -64,9 +77,22 @@ if [ "${WS_WORKSPACE:-}" != "cpp23-web" ]; then
     exit "${pm_rc}"
   fi
 
-  WS_DOCKER_ARGS="${WS_DOCKER_ARGS:+${WS_DOCKER_ARGS} }--name ${CONTAINER_NAME} -p ${DEV_BIND}:${DEV_PORT}:${DEV_PORT} -e LIFT_LAB_HOST=0.0.0.0 -e LIFT_LAB_PORT=${DEV_PORT}"
+  # The trailing inspect covers a concurrent create by scripts/dev_ui.sh.
+  docker network inspect "${DEV_NETWORK}" >/dev/null 2>&1 ||
+    docker network create "${DEV_NETWORK}" >/dev/null 2>&1 ||
+    docker network inspect "${DEV_NETWORK}" >/dev/null
+
+  WS_DOCKER_ARGS="${WS_DOCKER_ARGS:+${WS_DOCKER_ARGS} }--name ${CONTAINER_NAME} --network ${DEV_NETWORK} --network-alias lift-lab-api -p ${DEV_BIND}:${DEV_PORT}:${DEV_PORT} -e LIFT_LAB_HOST=0.0.0.0 -e LIFT_LAB_PORT=${DEV_PORT}"
   if [ -n "${LIFT_LAB_UI_DIST:-}" ]; then
     WS_DOCKER_ARGS="${WS_DOCKER_ARGS} -e LIFT_LAB_UI_DIST=${LIFT_LAB_UI_DIST}"
+  fi
+  if [ -n "${LIFT_LAB_DATA_DIR:-}" ]; then
+    if [[ "${LIFT_LAB_DATA_DIR}" == /* ]]; then
+      # Without a mount, data would vanish with the container.
+      mkdir -p "${LIFT_LAB_DATA_DIR}"
+      WS_DOCKER_ARGS="${WS_DOCKER_ARGS} -v ${LIFT_LAB_DATA_DIR}:${LIFT_LAB_DATA_DIR}"
+    fi
+    WS_DOCKER_ARGS="${WS_DOCKER_ARGS} -e LIFT_LAB_DATA_DIR=${LIFT_LAB_DATA_DIR}"
   fi
   export WS_DOCKER_ARGS
 
