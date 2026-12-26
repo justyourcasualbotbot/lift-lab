@@ -26,7 +26,7 @@ Run all commands below from your `lift-lab` repository root (the directory conta
    ```
    *If the image has not been built on this host yet, build it once:*
    ```bash
-   docker build -t ws-workspaces-cpp23-web:latest "$WS_ROOT/ws-workspaces/cpp23-web"
+   ~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g -t ws-workspaces-cpp23-web:latest "$WS_ROOT/ws-workspaces/cpp23-web"
    ```
 3. **Verify `portmap` reservations** *(optional read-only check; live test below uses an isolated temp `PORTMAP_HOME` so your real registry is untouched)*:
    ```bash
@@ -77,8 +77,8 @@ Run all commands below from your `lift-lab` repository root (the directory conta
 5. [ ] **Runtime container & Caddy LAN config hygiene:**
    ```bash
    docker compose -f deploy/compose.yaml config >/dev/null && echo "Compose OK"
-   docker build -f deploy/Dockerfile.runtime -t lift-lab-runtime:gate4 .
-   docker run --rm --entrypoint /bin/sh lift-lab-runtime:gate4 -c \
+   ~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g --build-arg CMAKE_BUILD_PARALLEL_LEVEL=4 -f deploy/Dockerfile.runtime -t lift-lab-runtime:gate4 .
+   docker run --rm --memory 512m --entrypoint /bin/sh lift-lab-runtime:gate4 -c \
      'id; for b in g++ clang++ cmake node pnpm emcc; do command -v "$b" && exit 1 || true; done; test -f /app/ui/dist/index.html && echo "Runtime hygiene OK"'
    ```
    - **Expected:** `Compose OK`; runtime container runs as non-root `liftlab`, carries `/app/ui/dist/index.html`, and contains zero build compilers/toolchains (`Runtime hygiene OK`).

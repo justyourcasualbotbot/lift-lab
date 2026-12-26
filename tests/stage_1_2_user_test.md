@@ -92,7 +92,7 @@ WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh
 ### 2.2 Persistence 1-Year Volume & Latency Budgets + Catalog Standalone Suites
 
 ```bash
-./scripts/test.sh debug -R "persistence|catalog|boundary|lift_core"
+./scripts/test.sh debug -R "[Pp]ersistence|[Cc]atalog|^App |MasterExercise|ProgramExerciseSlot|PerformedSet|ScheduleAdjustment|^Full Program|^Metrics|[Bb]alance"
 ```
 
 **Expected:**
@@ -111,10 +111,10 @@ RUNTIME_TAG="lift-lab-runtime:stage-1-2-check"
 RUNTIME_NAME="lift-lab-stage-1-2-probe"
 RUNTIME_PORT="${LIFT_LAB_CHECK_PORT:-18080}"
 
-docker build -f deploy/Dockerfile.runtime -t "${RUNTIME_TAG}" .
+~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g --build-arg CMAKE_BUILD_PARALLEL_LEVEL=4 -f deploy/Dockerfile.runtime -t "${RUNTIME_TAG}" .
 docker image inspect "${RUNTIME_TAG}" --format 'Image Size: {{.Size}} bytes'
 
-docker run -d --rm --name "${RUNTIME_NAME}" \
+docker run -d --rm --memory 512m --name "${RUNTIME_NAME}" \
   -p "127.0.0.1:${RUNTIME_PORT}:8080" \
   "${RUNTIME_TAG}"
 

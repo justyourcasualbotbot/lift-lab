@@ -1,7 +1,7 @@
 # Project Plan — `lift-lab`
 
 - **Document:** Doc 5 (`docs/project_plan.md`)
-- **Status:** Accepted *(2026-12-01)*
+- **Status:** Accepted *(2026-12-01)* · **Amended:** *(2026-12-19 — full 5-spec sync: `base_tech_spec.md`, `cpp23_tech_spec.md`, `system_architecture_spec.md`, `typescript_tech_spec.md`, `web_ui_tech_spec.md`; aligned Gate 3.5 / Gate 4A–4B doc checks, D22 Multi-Display Contract & `/ui-design-blueprint`, manifest authority + two-checkpoint live GitHub org scans, and phase-gate library lifecycle reviews)*
 - **Project Name / Root:** `lift-lab`
 - **Inputs:** `docs/base_tech_spec.md`, `docs/cpp23_tech_spec.md`, `docs/typescript_tech_spec.md`, `docs/system_architecture_spec.md`, `docs/web_ui_tech_spec.md`, `docs/project_understanding.md`, `docs/testing_spec.md`, `docs/git_workflow.md`
 
@@ -12,8 +12,11 @@
 - **Self-contained execution rule:** When dispatching any task, the main agent passes **the owning Stage Brief followed by the Task Brief** as the executor's complete prompt (plus any listed dependency handoff files under `tmp/handoff/<task-id>.md`). Executors never open spec docs or conversation history.
 - **Disjoint parallel surfaces:** Parallel tasks within a stage have provably disjoint `Files touched` lists. Any task touching a shared file is serialized via `Depends on`.
 - **Single git writer:** Code-writing executors never run `git` or `gh`. After Gates 1–2 pass, the main agent invokes the version-control sub-agent (`docs/git_workflow.md` §8) with the exact `Files touched` list.
-- **Four-Gate Closure & Two-Stage Gate 4 *(Every Stage)*:** Every stage closes **all four gates** before the next stage begins (catching and fixing issues immediately rather than compounding until phase end): Gates 1–3 → **Token-Check Pause** (concise Gates 1–3 findings report to the lead) → **Gate 4A** (dedicated testing sub-agent runs `tests/stage_<phase>_<stage>_user_test.md` first) → **Gate 4B** (lead hands-on verification & sign-off). On each phase's final stage, Gate 4B also closes the Phase Gate (version-control sub-agent merges `dev → main` and tags `phase/<N>`).
+- **Four-Gate Closure, Optional Gate 3.5 & Two-Stage Gate 4 *(Every Stage — `base_tech_spec.md` §9, §13)*:** Every stage closes **all four gates** before the next stage begins (catching and fixing issues immediately rather than compounding until phase end): Gates 1–3 → **Pre-4A Token & Gate 3.5 Pause** (concise Gates 1–3 findings report to the lead + optional **Gate 3.5 External Review** recommendation via shared `external-code-review` skill [`ai-studio` + dedicated read-only Review-Triage Sub-Agent / `fallback` local read-only reviewer / `skip` logged in `docs/worklog.md`]) → **Gate 4A** (dedicated testing sub-agent runs `tests/stage_<phase>_<stage>_user_test.md` first — strictly without re-running automated Gate 1–3 suites — exercising live UX and cold-reader clarity of deliverable docs `README.md`/user/dev/agent guides) → **Gate 4B** (lead hands-on verification & sign-off). On each phase's final stage, Gate 4B also closes the Phase Gate (mandatory **Library Lifecycle Review**; per `docs/git_workflow.md` §7, the version-control sub-agent opens the phase PR `dev → main`, the **lead merges** into `main`, and the version-control sub-agent tags `phase/<N>` and syncs `dev`).
 - **Timeout realism:** If any test times out, diagnose hang vs. legitimate load under the active preset and verify timer realism before calibrating an explicit per-test/preset override.
+- **Manifest Authority, Two-Checkpoint Live GitHub Org Scans & Library Lifecycle (`base_tech_spec.md` §3, §8; `cpp23_tech_spec.md` §11; `typescript_tech_spec.md` §10–§11):** One authoritative manifest per dependency: root `deps.json` owns unmanaged C++23 / cross-language pins (`$WS_ROOT/ws-libs/`, hydrated via `$WS_ROOT/ws-tools/sync`, never vendored in-tree) and indexes `native_manifests.ui -> ui/package.json` without duplicating UI pins; `ui/package.json` + `ui/pnpm-lock.yaml` (`PNPM_STORE_DIR` → `$WS_ROOT/ws-cache/pnpm`) is the sole authoritative manifest for UI packages. Base libs are developed in standalone out-of-tree workshops; before creating any *new* mid-project base lib, scan **both** `$WS_ROOT/{ws-libs,ws-cache,ws-workspaces,ws-sandboxes}` **and** live GitHub orgs (`gh repo list ws-base-libs`, `ws-workspaces`, `ws-sandboxes`) across both legacy un-suffixed and `<language>`-suffixed names and obtain explicit lead sign-off. Every Phase Gate audits pin hygiene, branch-ref register, continued justification, and workshop cleanliness.
+- **Accepted Phase 0–1 Baselines *(Do Not Churn Completed Code)*:** Completed Phase 0 and Stage `1.1–1.3` implementations (`deps.json` pins, existing `ws-*-cpp23` repos, `ui/` layout, Protobuf wire contracts, and `docs/api_projection.md` tiebreaker) stay intact — apply newly synced spec rules (D22 multi-display, Gate 3.5, `native_manifests` hygiene, 3-level error `severity`, `config_types.h` internal-only boundary) forward across Stage `1.3` Gate 4 and Phases 2–5 without gratuitous rewrites of passing Phase 0–1 code.
+- **UI Multi-Display, Blueprint & Lifecycle Contract (`web_ui_tech_spec.md` §4 rule 8, §10.6, §12.4, §14):** Before building any upcoming UI screen (Phases 2–5), run `/ui-design-blueprint` to lock its visual reference under `docs/ui-blueprints/<screen-slug>/`. Active D22 display classes (`testing_spec.md` §3.4.1): **Classes 2 & 4** `Primary`; **Classes 1** (cap `2560px`), **3a, 3b, 5** `Supported` (authoring/analytics routes enforce `1, 2, 3a, 3b, 5` in Phases 1–4 and full Class `4` parity in Stage `5.2`; `/workout/today` & `/sync` enforce all six from Stage `2.3`). `shell/` owns viewport-class macro layout, structural transitions, and state preservation across resizes/orientation flips; `views/` & `ui-kit/` adapt via `@container` + design tokens; Tier-2 layout/density prefs clamp safely per display class; Gates 2–4 verify container extremes, min/max edges, and continuous cross-class transitions per screen. Closing any Phase Gate also runs the **phase library lifecycle review** across `deps.json`, `ui/package.json` (`native_manifests.ui`), and `ws-base-libs`.
 
 ---
 
@@ -51,7 +54,7 @@
   1. Author `Dockerfile` installing pinned GCC 15+, Clang 21+, CMake 4+, Ninja, `clang-format`, `clang-tidy`, Boost dev, SQLite3 dev, Emscripten SDK (`emcc`), `protoc`, `buf`, Node 24 LTS, `pnpm` 12+, and Playwright system browser dependencies, with a build-time version & tiny C++23/WASM/Node smoke-check.
   2. Author executable `run.sh` mirroring the `stm32/run.sh` contract (project at `/work`, `$WS_ROOT` at `/ws`, host UID:GID, optional port forwarding flag for `dev_ui.sh` / E2E).
   3. Build `ws-workspaces-cpp23-web:latest`, run smoke verification via `run.sh`, and write `README.md`.
-- **Tests:** `docker build -t ws-workspaces-cpp23-web:latest .` succeeds and `$WS_ROOT/ws-workspaces/cpp23-web/run.sh` verifies every required toolchain binary and versions cleanly without touching host packages.
+- **Tests:** `~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g -t ws-workspaces-cpp23-web:latest .` succeeds and `$WS_ROOT/ws-workspaces/cpp23-web/run.sh` verifies every required toolchain binary and versions cleanly without touching host packages.
 - **Depends on:** None.
 - **Handoff note:** Write `tmp/handoff/0.1.0.md` recording exact installed tool versions inside `ws-workspaces-cpp23-web:latest`, Emscripten toolchain file path inside container, and `run.sh` invocation contract.
 
@@ -347,6 +350,14 @@
 
 ## Stage 1.3 — Desktop Authoring UI (`/registry`, `/programs`)
 
+> **⚠️ CURRENT STAGE NOTICE (`2026-12-25` — Reconciled Spec Sync & Gate-4A Status):**
+> - **Current position:** Stage `1.3` / Phase 1 Gates 1–3 passed (`2026-12-10`, `dev @ 95030dc`), **AND Gate 4A already ran and PASSED on `2026-12-10`** (`tmp/handoff/gate4_stage_1_3.md`: Pillars 1–3 PASS, 6 Light/Dark Desktop `1440×900` & Mobile `390×844` screenshots visually audited, `0` blockers, Phase 1 Library Lifecycle pin hygiene verified). **Awaiting Gate 4B lead sign-off**, Phase 1 PR (`dev → main`, lead merge), and `phase/1` tag before starting Phase 2.
+> - **What changed (`2026-12-19` / `2026-12-25`):** All 5 project tech specs in `docs/` (`base_tech_spec.md`, `cpp23_tech_spec.md`, `system_architecture_spec.md`, `typescript_tech_spec.md`, `web_ui_tech_spec.md`) were synced to canonical specs, and `docs/testing_spec.md`, `docs/project_plan.md`, `docs/agent_workflow.md`, `tests/stage_1_3_user_test.md`, `README.md`, and Docker/CI memory limits were aligned:
+>   1. **Testing, Gates & Heavy Commands (`base_tech_spec.md` §9/§13, `memory-guard`, `~/skills/global/AGENTS.md`):** Optional **Gate 3.5 External Review** (`external-code-review`) added to the Pre-4A Pause; **deliverable-doc cold-reader clarity checks** (`README.md`, user/dev/agent guides) added to Gate 4A/4B without re-running automated Gate 1–3 suites; all heavy builds/tests/sanitizers/linters run via `memguard` and `docker build` uses explicit `--resource memory=...` caps.
+>   2. **Web UI Multi-Display & Blueprints (`web_ui_tech_spec.md` §4 rule 8, §10.6 `D22`, §11.3, §12, §14):** Orientation-aware 6-band D22 matrix (`1, 2, 3a, 3b, 4, 5`), `shell/` vs. `@container` ownership, `/ui-design-blueprint` (`docs/ui-blueprints/<screen-slug>/`) ahead of Phases 2–5 screens, L2 container-extreme & Tier-2 clamping checks, L3 Viewport Min/Max & Cross-Class Transition Matrix, and Gate 4 min/max + continuous resize/orientation sweeps.
+>   3. **Manifests, Org Scans & Lifecycle (`base_tech_spec.md` §3/§8, `cpp23_tech_spec.md`, `typescript_tech_spec.md`, `system_architecture_spec.md`):** One-authoritative-manifest (`deps.json` + `native_manifests.ui -> ui/package.json` + `$WS_ROOT/ws-cache/pnpm`), mandatory two-checkpoint live GitHub org scans before any new mid-project base lib, and mandatory **Phase-Gate Library Lifecycle Review** at Phase 1 close (accepted Phase 0–1 working code stays intact — no gratuitous churn).
+> - **Post-sync Gate-4A delta (optional before Gate 4B sign-off):** The `2026-12-10` Gate 4A pass predated the `2026-12-19` sync, so it did not cover (a) optional Gate 3.5 External Review (`run` or explicit `skip` log), (b) D22 min/max spot-checks & live resize sweep across Classes `1, 2, 3a, 3b, 5` (only `1440×900` Class 2 and `390×844` Class 4 were captured), or (c) cold-reader deliverable-doc audit of `README.md` / `docs/user/ssh-port-forwarding.md`. Lead decides whether to run that delta pass now or sign off Gate 4B and apply D22 starting Phase 2.
+
 - **Stage ID:** `1.3`
 - **Goal:** Build the Desktop/Tablet Exercise Registry, Equipment Setup Profile editor, and Program & Mesocycle Builder with live Muscle-Group Frequency & Volume Balance preview.
 - **Delivers:** Shared TS Protobuf client & catalog stores, `/registry` view, `/programs` & `/programs/:id` authoring views, Playwright L3 Desktop smoke + visual tests, and `tests/stage_1_3_user_test.md`.
@@ -359,8 +370,8 @@
 - **Stage gate (Phase 1 Gate):**
   - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean (`≤ 500 KB` gzipped bundle).
   - Gate 2: Vitest L1 contract + L2 view/a11y tests pass.
-  - Gate 3: Playwright L3 Desktop authoring smoke + Light/Dark `1440×900` visual checks pass against live C++23 server.
-  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_1_3_user_test.md` incl. Phase 1 regression) → **Gate 4B** (lead confirms authoring flow, approves Stage `1.3` & `phase/1` tag).
+  - Gate 3: Playwright L3 Desktop authoring smoke + Light/Dark `1440×900` visual checks pass against live C++23 server *(note: Stage 1.3 Gates 1–3 closed 2026-12-10 prior to the 2026-12-19 D22 update; full D22 matrix coverage for `/registry` & `/programs` folds in at Gate 4 spot-checks below and Stage `5.2`)*.
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_1_3_user_test.md` incl. Phase 1 regression and D22 min/max spot-checks + live resize sweep across Classes `1, 2, 3a, 3b, 5`) → **Gate 4B** (lead confirms authoring flow, multi-display resize feel, and Phase 1 library lifecycle review; approves Stage `1.3` & `phase/1` tag).
 
 ### Task `1.3.1`
 - **Goal:** Implement shared TS Protobuf HTTP/WS client, error display map, and `catalogStore` + Dexie read-through cache with Vitest L1 contract tests.
@@ -510,15 +521,16 @@
 - **Delivers:** Complete `/workout/today` UI, Playwright Airplane-Mode mobile E2E + visual/storage/network budget suite, and `tests/stage_2_3_user_test.md` (**Gym-Ready Milestone**).
 - **Depends on:** `2.2`, `2.1.2`.
 - **Stage context:**
-  - All primary phone controls meet `≥ 44×44 px` touch target sizing and WCAG 2.2 AA contrast in both Light and Dark themes (high-contrast dark gym mode primary).
-  - Horizontal swipe between Today and `History[-1..-X]` uses **native CSS Scroll-Snap** (`scroll-snap-type: x mandatory`) with Prev/Next buttons for accessibility; read-only history cards carry distinct tinted visual framing, `Cycle Phase` badge, date-bound `SessionLogNote`, and a sticky one-tap `"Back to Today"` pill.
+  - Active D22 display classes (`testing_spec.md` §3.4.1): **Class 4** `Primary`; **Classes 1** (cap `2560px`), **2, 3a, 3b, 5** `Supported`. Visual reference: `docs/ui-blueprints/workout-today/` (and `/sync`) locked via `/ui-design-blueprint` ahead of `2.3.1`.
+  - All primary coarse-pointer controls enforce `≥ 44×44 px` touch targets (`≥ 8 px` spacing), `≥ 16 px` inputs, zero hover-only actions/tooltips, `100dvh`, `env(safe-area-inset-*)`, `overscroll-behavior: contain` on drawers/sheets, `scrollbar-gutter: stable`, `scroll-padding`, Class 5 (`<=500px`) secondary-bar unsticking, and WCAG 2.2 AA contrast in both Light and Dark themes (high-contrast dark gym mode primary). `shell/` owns viewport-class macro layout & transitions; workout views adapt via `@container` + design tokens with viewport-safe Tier-2 clamping.
+  - Horizontal swipe between Today and `History[-1..-X]` uses **native CSS Scroll-Snap** (`scroll-snap-type: x mandatory`) with single-pointer Prev/Next buttons + keyboard alternatives (`WCAG 2.5.7`); read-only history cards carry distinct tinted visual framing, `Cycle Phase` badge, date-bound `SessionLogNote`, and a sticky one-tap `"Back to Today"` pill.
   - Inline single-row set entry supports standard sets, giant-set pool counter, myorep-match target tracker, and sequential inline intensifier clusters (`dropset`, `myorep`, `long_length_partial`) with failure-rep marker and follow-up drop/rep target.
   - Optional zero-friction biofeedback: 1-tap readiness pill in session header + 1-tap Joint (`OK | Tight | Pain`) and Stimulus chips beside `"Complete Exercise"` (all 0-tap ignorable).
 - **Stage gate (Phase 2 Gate — Gym-Ready Milestone):**
   - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean (`≤ 500 KB` gzipped).
-  - Gate 2: All Vitest L1/L2 tests pass (incl. `< 32 ms` set-entry perf smoke).
-  - Gate 3: Playwright L3 Airplane-Mode offline PWA suite passes against live C++23 server (`390×844` + `1440×900` Light/Dark visual checks, IndexedDB `≤ 10 MB`, hydration `≤ 512 KB`, zero data loss across offline reload).
-  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_2_3_user_test.md` incl. Phase 2 regression & Core Gym-Floor Smoke) → **Gate 4B** (lead verifies real gym flow on phone/mobile browser in Airplane Mode, approves Stage `2.3` & `phase/2` + `v0.1.0` tag).
+  - Gate 2: All Vitest L1/L2 tests pass (incl. `< 32 ms` set-entry perf smoke, container-extreme layout checks, and Tier-2 clamping).
+  - Gate 3: Playwright L3 Airplane-Mode offline PWA suite passes against live C++23 server (full **D22 Viewport Min/Max & Transition Matrix** across `/workout/today` & `/sync` in Light/Dark themes verifying zero overflow, visual alignment against `docs/ui-blueprints/`, and intact active accordion/timer/draft/sheet state across resize & orientation flips; IndexedDB `≤ 10 MB`, hydration `≤ 512 KB`, zero data loss across offline reload).
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_2_3_user_test.md` incl. Phase 2 regression, Core Gym-Floor Smoke, D22 min/max visual-reference spot-checks, and continuous resize/orientation-flip sweep) → **Gate 4B** (lead verifies real gym flow on phone/mobile browser in Airplane Mode + multi-display min/max & dynamic transition feel + Phase 2 library lifecycle review; approves Stage `2.3` & `phase/2` + `v0.1.0` tag).
 
 ### Task `2.3.1`
 - **Goal:** Build the Phone `/workout/today` live execution UI (focus-locked cards, unified superset card, inline set/cluster rows, single-button timer, read-only swipe history, skipped-day/muscle-group swap controls, two-tier notes).
@@ -530,7 +542,7 @@
   1. Build `SessionHeader` (offline-ready badge, 1-tap readiness pill, non-blocking Muscle-Group Frequency/Recovery warnings, `"Skip Day / Change Muscle Focus"` trigger) and `SkipOrSwapMuscleDrawer`.
   2. Build `ExerciseAccordionCard` and `SupersetAccordionCard` (prominent Pinned Notes, collapsed Setup Profile badge, explicit `"Complete Exercise"` bar with optional Joint/Stimulus chips, overflow sheet for Exercise Swap / Add-Remove Set / Session Note / Pinned Note edit).
   3. Build `InlineSetRow` (weight, reps, RIR, failure marker, inline intensifier cluster chips), `RestRepTimerBar` (single-button + opt-out toggle), and `HistoryLookbackCarousel` (CSS scroll-snap, strictly read-only, phase badge, one-tap `"Back to Today"`).
-  4. Write Vitest L2 tests covering every FSM invariant, four UX states, and set-entry interaction latency (`< 32 ms`).
+  4. Write Vitest L2 tests covering every FSM invariant, four UX states, tight/wide `@container` extremes, narrow-viewport error/banner wrapping, and set-entry interaction latency (`< 32 ms`).
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit`.
 - **Depends on:** `2.2.1`, `2.2.2`, `2.1.2`.
 - **Handoff note:** Write `tmp/handoff/2.3.1.md` with mobile test selectors and offline smoke flow.
@@ -543,8 +555,8 @@
 - **Files touched:** `ui/e2e/phase2_offline_gym.spec.ts`, `tests/stage_2_3_user_test.md`.
 - **Steps:**
   1. Write Playwright E2E spec: seed/author program on Desktop → hydrate on `390×844` mobile context → switch context offline → execute standard + superset + dropset + timer + swipe read-only history + swap + skipped-day/note → reload offline (verify durability) → go online → sync → verify session & muscle balance on server.
-  2. Add Light/Dark visual overflow/touch-target (`≥ 44×44 px`), IndexedDB (`≤ 10 MB`), and transfer-byte assertions.
-  3. Author `tests/stage_2_3_user_test.md` (establishing the Core Gym-Floor Smoke section carried forward into later phases).
+  2. Add Light/Dark **D22 Viewport Min/Max & Transition Matrix** assertions (`testing_spec.md` §3.4.1: min/max bounds of Classes `1, 2, 3a, 3b, 4, 5` + programmatic cross-class resize & portrait↔landscape transitions verifying zero overflow, `≥ 44×44 px` touch targets, `≥ 16 px` inputs, reachable `360px` bottom sheets, and preserved active card/timer/unsaved set inputs), IndexedDB (`≤ 10 MB`), and transfer-byte assertions.
+  3. Author `tests/stage_2_3_user_test.md` (establishing the Core Gym-Floor Smoke section carried forward into later phases, including D22 min/max spot-checks against `docs/ui-blueprints/workout-today/` and live continuous resize/orientation-flip transitions).
 - **Tests:** `scripts/test_ui.sh e2e`.
 - **Depends on:** `2.3.1`.
 - **Handoff note:** Write `tmp/handoff/2.3.2.md` recording measured bundle, IndexedDB, hydration, and sync byte totals.
@@ -608,13 +620,14 @@
 - **Delivers:** Live offline Set $N \to N+1$ adjustments with off-policy trace logging, Desktop analytics & Benchmark views, HITL approval UI, and `tests/stage_3_2_user_test.md`.
 - **Depends on:** `3.1`.
 - **Stage context:**
+  - Active D22 display classes (`testing_spec.md` §3.4.1): **Class 2** `Primary`; **Classes 1** (cap `2560px`), **3a, 3b, 5** `Supported` for `/analytics` & `/recommendations` (Class `4` parity joins in Stage `5.2`); all six classes for `/workout/today`. Visual reference: `docs/ui-blueprints/{analytics,recommendations}/` locked via `/ui-design-blueprint` ahead of `3.2.2`. Components adapt via `@container` + design tokens with zero layout thrash during continuous window resizes.
   - Hybrid charts rule: **`uPlot`** for multi-series time-series analytics (e1RM, weekly effective sets, `avg_rep_time` drift, shaded mesocycle phase bands, synced crosshairs) reading Tailwind CSS tokens cleanly; **Custom HTML/SVG + Tailwind** for muscle-group frequency/volume balance meters, phase strips, and inline sparklines.
   - Every offline Micro-Policy prediction stores `{ policy_version, state_features, prescribed_target }` onto `PerformedSet` for Phase 4 off-policy evaluation.
 - **Stage gate (Phase 3 Gate):**
   - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean (bundle + WASM within caps).
-  - Gate 2: Vitest L1/L2 tests for WASM bridge, analytics wrapper, and HITL queue pass.
-  - Gate 3: Playwright L3 offline WASM set-to-set adjustment + Desktop analytics/HITL tests + Light/Dark visual checks pass.
-  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_3_2_user_test.md` incl. Phase 3 regression & Core Gym-Floor Smoke) → **Gate 4B** (lead sign-off, approves Stage `3.2` & `phase/3` tag).
+  - Gate 2: Vitest L1/L2 tests for WASM bridge, analytics wrapper, HITL queue, and container-extreme layout checks pass.
+  - Gate 3: Playwright L3 offline WASM set-to-set adjustment + Desktop analytics/HITL tests + Light/Dark **D22 Viewport Min/Max & Transition Matrix** checks across `/analytics`, `/recommendations`, and `/workout/today` pass.
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_3_2_user_test.md` incl. Phase 3 regression, Core Gym-Floor Smoke, D22 min/max visual-reference spot-checks, and continuous resize sweep) → **Gate 4B** (lead sign-off incl. multi-display fidelity & Phase 3 library lifecycle review; approves Stage `3.2` & `phase/3` tag).
 
 ### Task `3.2.1`
 - **Goal:** Integrate Emscripten WASM `lift_core` into Phone PWA `/workout/today` for live `< 5 ms` Set $N \to N+1$ & intra-set target adjustments with off-policy trace persistence.
@@ -639,7 +652,7 @@
 - **Steps:**
   1. Build themed `UPlotTimeSeries.tsx` (syncing Tailwind Light/Dark CSS tokens, shaded mesocycle phase bands, synchronized crosshairs across e1RM, volume, and `avg_rep_time`).
   2. Build `BenchmarkDeltaCard` and `RecommendationQueue` (`Accept | Reject | Defer` with evidence summary and inline error/retry).
-  3. Write Vitest L2 tests, Playwright L3 tests (covering Core Gym-Floor Smoke + live WASM adjustment + HITL Accept/Reject + Light/Dark visuals), and `tests/stage_3_2_user_test.md`.
+  3. Write Vitest L2 tests (incl. tight/wide `@container` extremes), Playwright L3 tests (covering Core Gym-Floor Smoke + live WASM adjustment + HITL Accept/Reject + Light/Dark **D22 Viewport Min/Max & Transition Matrix** across `/analytics` & `/recommendations` with zero overflow or lost state), and `tests/stage_3_2_user_test.md` (incl. D22 min/max spot-checks against `docs/ui-blueprints/` & continuous resize checks).
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit` (and `scripts/test_ui.sh e2e` at Gate 3).
 - **Depends on:** `3.1.2`.
 - **Handoff note:** Write `tmp/handoff/3.2.2.md` listing analytics fixture scripts and Phase 3 Gate-4 steps.
@@ -703,10 +716,10 @@
 - **Goal:** Surface residual confidence ($\alpha$), shadow-mode vs. deterministic comparisons, load-weighted muscle-group balance, and the `residual_blending_enabled` control in Desktop Analytics.
 - **Delivers:** Updated `/analytics` adaptive transparency widgets and `tests/stage_4_2_user_test.md`.
 - **Depends on:** `4.1`.
-- **Stage context:** Users can always inspect deterministic vs. residual deltas and disable residual blending (`residual_blending_enabled = false`) via whitelisted Tier-3 user config without losing deterministic progression.
+- **Stage context:** Active D22 display classes (`testing_spec.md` §3.4.1): **Class 2** `Primary`; **Classes 1** (cap `2560px`), **3a, 3b, 5** `Supported` (Class `4` joins in Stage `5.2`); visual reference under `docs/ui-blueprints/analytics/`. Users can always inspect deterministic vs. residual deltas and disable residual blending (`residual_blending_enabled = false`) via whitelisted Tier-3 user config without losing deterministic progression; `AdaptiveStatusPanel` adapts via `@container` + design tokens.
 - **Stage gate (Phase 4 Gate):**
-  - Gate 1–3: Full Fast + Deep gates incl. simulation harness, WASM parity, visual & perf budgets.
-  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_4_2_user_test.md` incl. Phase 4 regression & Core Gym-Floor Smoke) → **Gate 4B** (lead sign-off, approves Stage `4.2` & `phase/4` tag).
+  - Gate 1–3: Full Fast + Deep gates incl. simulation harness, WASM parity, container-extreme L2 checks, D22 Viewport Min/Max & Transition Matrix on `/analytics`, and perf budgets.
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_4_2_user_test.md` incl. Phase 4 regression, Core Gym-Floor Smoke, D22 min/max spot-checks, and continuous resize sweep) → **Gate 4B** (lead sign-off incl. Phase 4 library lifecycle review; approves Stage `4.2` & `phase/4` tag).
 
 ### Task `4.2.1`
 - **Goal:** Add residual confidence/shadow-mode transparency panels, load-weighted muscle-group balance cards, and `residual_blending_enabled` config toggle to Desktop UI + `tests/stage_4_2_user_test.md`.
@@ -717,7 +730,7 @@
 - **Steps:**
   1. Build `AdaptiveStatusPanel` displaying per-exercise $\alpha(n, \sigma^2)$, shadow-mode evaluation status, Benchmark cycle score, and `residual_blending_enabled` toggle.
   2. Extend `MuscleBalanceStrip` to display optional load-weighted fatigue bars alongside frequency and effective sets.
-  3. Add Vitest L2, Playwright L3, and `tests/stage_4_2_user_test.md` (carrying forward Core Gym-Floor Smoke).
+  3. Add Vitest L2 (incl. tight/wide `@container` extremes), Playwright L3 (incl. D22 min/max & cross-class resize transitions on `/analytics`), and `tests/stage_4_2_user_test.md` (carrying forward Core Gym-Floor Smoke & D22 visual-reference spot-checks).
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit && scripts/test_ui.sh e2e`.
 - **Depends on:** `4.1.2`.
 - **Handoff note:** Write `tmp/handoff/4.2.1.md` with Phase 4 Gate-4 results template.
@@ -763,23 +776,23 @@
 
 - **Stage ID:** `5.2`
 - **Goal:** Deliver phone-friendly authoring and analytics views (`/programs`, `/registry`, `/analytics`, `/recommendations`) for phone-only users while preserving Desktop as the power authoring surface.
-- **Delivers:** Mobile-responsive wizards, bottom sheets, and summary cards sharing 100% of existing TS stores/actions; full mobile `390×844` Light/Dark Playwright suite; `tests/stage_5_2_user_test.md`.
+- **Delivers:** Mobile-responsive wizards, bottom sheets, and summary cards sharing 100% of existing TS stores/actions; full D22 Viewport Min/Max & Transition Matrix Playwright suite across all routes in Light/Dark; `tests/stage_5_2_user_test.md`.
 - **Depends on:** `5.1`.
-- **Stage context:** Zero duplicated domain logic or duplicate API calls—mobile views compose the exact `catalogStore` and analytics/HITL actions behind thumb-friendly step-by-step wizards and bottom sheets (`≥ 44×44 px` targets, zero horizontal overflow at `390×844`).
+- **Stage context:** Active D22 display classes (`testing_spec.md` §3.4.1): **ALL six classes (`1, 2, 3a, 3b, 4, 5`)** enforced across **every route** (`/programs`, `/registry`, `/analytics`, `/recommendations`, `/workout/today`, `/sync`); visual references locked under `docs/ui-blueprints/<screen-slug>/` via `/ui-design-blueprint` ahead of `5.2.1`. Zero duplicated domain logic or duplicate API calls—`shell/` owns orientation-aware cross-class transitions (desktop sidebars/panels ↔ overlay drawers ↔ `85dvh` bottom sheets/step wizards) while `views/` & `ui-kit/` adapt via `@container` + design tokens with viewport-safe Tier-2 preference clamping, `100dvh`, `env(safe-area-inset-*)`, `overscroll-behavior: contain`, `≥ 44×44 px` tap targets, `≥ 16 px` inputs, zero hover-only actions, and zero horizontal overflow across `360px`–`2560px` (reflow to `320px`).
 - **Stage gate (Phase 5 Final Gate):**
-  - Gate 1–3: Full Fast + Deep CI green across Desktop (`1440×900`) and Phone (`390×844`), Light + Dark, offline + live sync, latency/storage/data budgets.
-  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_5_2_user_test.md` incl. Phase 5 regression & Core Gym-Floor Smoke) → **Gate 4B** (lead final sign-off, approves Stage `5.2`, `phase/5` + `v1.0.0` release tag).
+  - Gate 1–3: Full Fast + Deep CI green across the complete **D22 Viewport Min/Max & Transition Matrix** (`Classes 1, 2, 3a, 3b, 4, 5` + dynamic cross-class resize & orientation-flip sweeps preserving unsaved wizard/form drafts, open sheets, and focus) on every route, Light + Dark, offline + live sync, latency/storage/data budgets.
+  - Gate 4: Token-Check Pause → **Gate 4A** (sub-agent runs `tests/stage_5_2_user_test.md` incl. Phase 5 regression, Core Gym-Floor Smoke, per-screen D22 min/max spot-checks against `docs/ui-blueprints/`, and live continuous resize/orientation sweeps) → **Gate 4B** (lead final sign-off incl. multi-display visual fidelity, dynamic transition feel, and Phase 5 library lifecycle review; approves Stage `5.2`, `phase/5` + `v1.0.0` release tag).
 
 ### Task `5.2.1`
-- **Goal:** Build mobile-friendly authoring wizards, bottom sheets, and analytics/HITL cards for phone-only users + full Playwright mobile parity suite and `tests/stage_5_2_user_test.md`.
-- **Context:** Desktop layouts remain unchanged at wide breakpoints; phone breakpoints (`< 768 px`) render guided step wizards and bottom sheets wired to the same stores.
+- **Goal:** Build mobile-friendly authoring wizards, bottom sheets, and analytics/HITL cards for phone-only users + full Playwright D22 multi-display parity suite and `tests/stage_5_2_user_test.md`.
+- **Context:** `shell/` owns orientation-aware D22 macro transitions (`1, 2, 3a, 3b, 4, 5`) while `views/` & `ui-kit/` adapt via `@container` (no raw `< 768 px` width-only checks inside components); desktop layouts remain unchanged at Classes `1–2` while Class `4` renders guided step wizards and `85dvh` bottom sheets wired to the same stores with state preservation across class crossings.
 - **Inputs:** `5.1.1`, `1.3.2`, `1.3.3`, `3.2.2`, `4.2.1`.
 - **Outputs:** `ui/src/components/mobile/*`, responsive updates to `ui/src/routes/{programs,registry,analytics,recommendations}.tsx`, `ui/e2e/phase5_mobile_parity.spec.ts`, `tests/stage_5_2_user_test.md`.
 - **Files touched:** `ui/src/components/mobile/MobileProgramWizard.tsx`, `ui/src/components/mobile/MobileRegistrySheet.tsx`, `ui/src/components/mobile/MobileAnalyticsDeck.tsx`, `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/routes/registry.tsx`, `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/e2e/phase5_mobile_parity.spec.ts`, `tests/stage_5_2_user_test.md`.
 - **Steps:**
-  1. Implement `MobileProgramWizard` (step-by-step Goal → Split → Muscle-filtered exercises → Setup Profile drawer → Benchmark), `MobileRegistrySheet`, and `MobileAnalyticsDeck` (touch-scrubbable `uPlot` cards + HITL swipe/tap actions).
-  2. Wire responsive breakpoint switching cleanly in route components without duplicating store logic.
-  3. Write Playwright `390×844` Light/Dark full-journey test (author program on phone → execute offline → live sync → review analytics & approve HITL recommendation on phone) and `tests/stage_5_2_user_test.md`.
+  1. Implement `MobileProgramWizard` (step-by-step Goal → Split → Muscle-filtered exercises → Setup Profile drawer → Benchmark), `MobileRegistrySheet`, and `MobileAnalyticsDeck` (touch-scrubbable `uPlot` cards with single-pointer/keyboard fallback + HITL tap actions, `≥ 44×44 px` targets, `≥ 16 px` inputs, `overscroll-behavior: contain`).
+  2. Wire orientation-aware D22 shell/container adaptation cleanly across route components without duplicating store logic and with viewport-safe Tier-2 pref clamping.
+  3. Write Playwright Light/Dark full-journey test + complete **D22 Viewport Min/Max & Transition Matrix** (`testing_spec.md` §3.4.1) across every route (author program on phone → execute offline → live sync → review analytics & approve HITL recommendation on phone + cross-class resize/orientation transitions preserving open wizard/sheet drafts & focus) and `tests/stage_5_2_user_test.md` (incl. per-screen min/max visual-reference spot-checks against `docs/ui-blueprints/` & continuous resize/orientation sweeps).
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit && scripts/test_ui.sh e2e`.
 - **Depends on:** `5.1.1`.
 - **Handoff note:** Write `tmp/handoff/5.2.1.md` confirming full mobile parity and Phase 5 release readiness.

@@ -35,6 +35,7 @@ Run all commands below from your `lift-lab` repository root (the directory conta
 ## Pillar 1 — Functionality & Phase 1 Full-Stack Regression
 
 1. [ ] **Phase 1 full-stack regression (Protobuf codegen, C++23 multi-toolchain + WASM + integration, UI lint/build/unit tests):**
+   *Gate 1–3 evidence:* these automated commands are recorded as Gate 1–3 results. Gate 4A focuses on live UX, the D22 multi-display checks, the runtime probe, and cold-reader docs, and does not blindly re-run Gate 1–3 suites. Run any heavy command locally through `~/skills/memory-guard/scripts/memguard run --need <11G|8G|4G> --`.
    ```bash
    WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh
    ./scripts/build.sh debug && ./scripts/test.sh debug
@@ -91,11 +92,11 @@ Run all commands below from your `lift-lab` repository root (the directory conta
    RUNTIME_NAME="lift-lab-gate4-phase1-probe"
    RUNTIME_PORT="${LIFT_LAB_CHECK_PORT:-18080}"
 
-   docker build -f deploy/Dockerfile.runtime -t "${RUNTIME_TAG}" .
-   docker run --rm --entrypoint /bin/sh "${RUNTIME_TAG}" -c \
+   ~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g --build-arg CMAKE_BUILD_PARALLEL_LEVEL=4 -f deploy/Dockerfile.runtime -t "${RUNTIME_TAG}" .
+   docker run --rm --memory 512m --entrypoint /bin/sh "${RUNTIME_TAG}" -c \
      'id; for b in g++ clang++ cmake node pnpm emcc; do command -v "$b" && exit 1 || true; done; test -x /app/bin/lift-lab-server && test -f /app/migrations/0001_initial.sql && test -f /app/config/master_exercises_seed.json && test -f /app/ui/dist/index.html && test -f /app/ui/dist/sw.js && echo "Phase 1 runtime artifacts OK"'
 
-   docker run -d --rm --name "${RUNTIME_NAME}" -p "127.0.0.1:${RUNTIME_PORT}:8080" "${RUNTIME_TAG}"
+   docker run -d --rm --memory 512m --name "${RUNTIME_NAME}" -p "127.0.0.1:${RUNTIME_PORT}:8080" "${RUNTIME_TAG}"
    sleep 1
 
    curl -fsS "http://127.0.0.1:${RUNTIME_PORT}/health" | jq .
@@ -128,12 +129,22 @@ Run all commands below from your `lift-lab` repository root (the directory conta
      - Leave `Starting Weight (kg)` blank and verify the `"Optional — leave blank for Session 1 calibration"` helper text.
      - Inspect the custom Tailwind/SVG `MuscleBalanceStrip`: confirm weekly hits (`Nx/wk`), effective sets (`tabular-nums-metric`), SVG progress bars, semantic status badges (`Under-trained`, `Optimal`, `Approaching Limit`, `Over-trained`), and concise guardrail reasons remain crisp and readable in both Dark and Light themes.
      - Save pessimistically, open `/programs/$programId`, reload the browser, and click `Advance to Intense` (`Initial → Intense → Deload → Benchmark → Initial`).
+   - **D22 6-band multi-display spot-checks (`docs/testing_spec.md` §3.4.1; Light & Dark, `/registry`, `/programs`, `/programs/$programId`).** Check the min and max edge of each class and record a note per class. Classes `1, 2, 3a, 3b, 5` are required in Phase 1; full Class `4` parity arrives in Stage `5.2`, so record Class `4` findings as notes.
+     - [ ] **1** Ultrawide: `1600×900`, `2560×1080`
+     - [ ] **2** Standard desktop: `1280×720`, `1599×900`
+     - [ ] **3a** Split / tablet landscape: `900×640`, `1279×800`
+     - [ ] **3b** Tight split / portrait: `640×900`, `899×900`, `1080×1920`
+     - [ ] **4** Mobile portrait: `360×800`, `639×900`
+     - [ ] **5** Short-height landscape: `800×480`, `1280×500`
+   - [ ] **Live continuous resize & orientation sweep:** with an unsaved program draft open, step `2560×1080 → 1600×900 → 1599×900 → 1280×720 → 1279×800 → 900×640 → 899×900 → 640×900 → 639×900 → 360×800`, then `390×844 ↔ 844×390` and `1080×1920 ↔ 1920×1080`. Expect zero overflow, no flicker, and intact draft state and focus. Note any findings.
+
+5. [ ] **Deliverable Docs Cold-Reader Check (`README.md`, `docs/user/ssh-port-forwarding.md`):** following only these documents, a reader new to the project can build, start, reach (including over SSH), and stop the app. Record every missing, wrong, or unclear step.
 
 ---
 
 ## Pillar 3 — Performance & Footprint Budgets
 
-5. [ ] **Frontend static bundle budget (`≤ 500 KiB` gzipped) & hidden sourcemaps:**
+6. [ ] **Frontend static bundle budget (`≤ 500 KiB` gzipped) & hidden sourcemaps:**
    ```bash
    ./scripts/build_ui.sh
    ls -lh ui/dist/assets/*.js.map && ! grep -q "sourceMappingURL" ui/dist/assets/*.js && echo "Hidden sourcemap OK"
@@ -142,10 +153,10 @@ Run all commands below from your `lift-lab` repository root (the directory conta
      - Total gzipped `ui/dist/` (`index.html` + `assets/*.css` + `assets/*.js` + `sw.js`) stays well below `500 KiB` (`512,000` bytes; Stage `1.3` baseline `~192 KiB`).
      - Hidden `.js.map` exists and zero `sourceMappingURL` markers leak into shipped `.js`.
 
-6. [ ] **Runtime container footprint (`< 250 MB`) & L1/L2/L3 test timings:**
+7. [ ] **Runtime container footprint (`< 250 MB`) & L1/L2/L3 test timings:**
    ```bash
    docker images lift-lab-runtime:gate4-phase1 --format '{{.Repository}}:{{.Tag}}  {{.Size}}'
-   ./scripts/test.sh debug -R "persistence|catalog|lift_core"
+   ./scripts/test.sh debug -R "[Pp]ersistence|[Cc]atalog|^App |MasterExercise|ProgramExerciseSlot|PerformedSet|ScheduleAdjustment|^Full Program|^Metrics|[Bb]alance"
    ./scripts/test_ui.sh unit
    ```
    - **Expected:**
@@ -159,7 +170,7 @@ Run all commands below from your `lift-lab` repository root (the directory conta
 ## Sign-off Evidence (Phase 1 Gate)
 
 - [ ] **Pillar 1:** Offline `gen_proto.sh`, all 5 C++ presets (`debug`, `asan`, `tsan`, `clang-debug`, `wasm`), `lint_cpp.sh`, `test.sh integration`, `lint_ui.sh`, `build_ui.sh`, `test_ui.sh unit` (43 tests), live Playwright L3 E2E (12 tests across desktop + mobile), and slim runtime container probe all PASS.
-- [ ] **Pillar 2:** Light & Dark visual/accessibility review at `1440×900` and `390×844` on `/registry`, `/programs`, and `/programs/$programId` passes with zero horizontal overflow and `≥ 44 px` interactive targets.
+- [ ] **Pillar 2:** Light & Dark visual/accessibility review at `1440×900` and `390×844` on `/registry`, `/programs`, and `/programs/$programId` passes with zero horizontal overflow and `≥ 44 px` interactive targets; D22 class spot-checks, resize/orientation sweep, and docs cold-reader check recorded.
 - [ ] **Pillar 3:** Gzipped bundle `≤ 500 KiB`, hidden sourcemaps verified, runtime container `< 250 MB`, SQLite 1-year budget and L1/L2/L3 timings within budgets.
 - [ ] **Gate 4A:** Testing Sub-Agent verification recorded.
 - [ ] **Gate 4B:** Lead confirmation & **Phase 1 Gate** sign-off before Phase 2.

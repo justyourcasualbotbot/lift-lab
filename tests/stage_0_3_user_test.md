@@ -26,7 +26,7 @@ Run all commands below from your `lift-lab` repository root (the directory conta
    ```
    *If the image has not been built on this host yet, build it once:*
    ```bash
-   docker build -t ws-workspaces-cpp23-web:latest "$WS_ROOT/ws-workspaces/cpp23-web"
+   ~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g -t ws-workspaces-cpp23-web:latest "$WS_ROOT/ws-workspaces/cpp23-web"
    ```
 3. **Sync pinned `ws-base-libs` into `$WS_ROOT/ws-libs/` and verify port reservations:**
    ```bash
@@ -115,10 +115,10 @@ Run all commands below from your `lift-lab` repository root (the directory conta
 
 5. [ ] **Slim `deploy/Dockerfile.runtime` packaging real `lift-lab-server` + `config/` + `ui/dist/`:**
    ```bash
-   docker build -f deploy/Dockerfile.runtime -t lift-lab-runtime:gate4-s03 .
-   docker run --rm --entrypoint /bin/sh lift-lab-runtime:gate4-s03 -c \
+   ~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g --build-arg CMAKE_BUILD_PARALLEL_LEVEL=4 -f deploy/Dockerfile.runtime -t lift-lab-runtime:gate4-s03 .
+   docker run --rm --memory 512m --entrypoint /bin/sh lift-lab-runtime:gate4-s03 -c \
      'id; for b in g++ clang++ cmake node pnpm emcc; do command -v "$b" && exit 1 || true; done; test -x /app/bin/lift-lab-server && test -f /app/config/app.json && test -f /app/config/ui.json && test -f /app/ui/dist/index.html && test -f /app/ui/dist/sw.js && echo "Runtime binary, config & assets OK"'
-   docker run -d --rm --name lift-lab-gate4-s03 -p 127.0.0.1:20600:8080 lift-lab-runtime:gate4-s03
+   docker run -d --rm --memory 512m --name lift-lab-gate4-s03 -p 127.0.0.1:20600:8080 lift-lab-runtime:gate4-s03
    sleep 1
    curl -fsS http://127.0.0.1:20600/health | jq .
    curl -fsS http://127.0.0.1:20600/config/ui | jq '{schema_version, offline_cache_version, app_name}'
