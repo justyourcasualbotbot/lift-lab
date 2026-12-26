@@ -1,0 +1,30 @@
+# VCS, build outputs, and temporary files
+.git
+build/
+tmp/
+
+# UI dependencies and outputs
+ui/node_modules/
+ui/dist/
+ui/playwright-report/
+ui/test-results/
+
+# Generated code (regenerated in the builder stage)
+generated/
+ui/src/generated/
+
+# Local data, databases, logs, and environment files
+data/
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.log
+**/.env*
+**/.DS_Store
+
+# Local TLS certificates and private keys (same patterns as .gitignore)
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/certs/

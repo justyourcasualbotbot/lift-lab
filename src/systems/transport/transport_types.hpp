@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace lift_lab::transport {
 
@@ -17,6 +18,18 @@ struct TransportConfig {
   std::string service_version = "0.1.0";
   std::uint32_t bus_request_timeout_ms = 2000;
   std::uint32_t io_threads = 2;
+  // Host names accepted besides IP literals, localhost and *.localhost.
+  std::vector<std::string> allowed_hosts{};
+  // Request handling (bus calls, file reads) runs on these, not on the I/O threads.
+  std::uint32_t worker_threads = 8;
+  std::uint32_t max_queued_requests = 64;
+  std::uint32_t read_timeout_ms = 30000;
+  std::uint32_t write_timeout_ms = 30000;
+  // How long stop() lets requests in flight finish.
+  std::uint32_t shutdown_drain_timeout_ms = 5000;
+  // A WebSocket client that falls further behind than this is disconnected.
+  std::uint32_t max_ws_queued_messages = 256;
+  std::uint64_t max_ws_queued_bytes = 8388608;
 
   [[nodiscard]] bool operator==(const TransportConfig&) const = default;
 };

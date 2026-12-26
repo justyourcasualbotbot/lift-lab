@@ -1,15 +1,30 @@
+# LAN HTTPS with Caddy's local CA. Compose passes LIFT_LAB_LAN_HOST (required)
+# and LIFT_LAB_EXTRA_SITES (optional, space-separated) into this file.
 {
-	auto_https disable_redirects
 	admin off
+	auto_https disable_redirects
+	# The container root filesystem is read-only; clients install the CA instead.
+	skip_install_trust
+	# Site addresses below carry no port; all of them listen on 8443.
+	https_port 8443
+	# Clients that connect by IP send no SNI, and Caddy would otherwise look for a
+	# certificate for the container IP.
+	default_sni {$LIFT_LAB_LAN_HOST}
+	# Only TCP is published, on a different host port, so HTTP/3 cannot work.
+	servers {
+		protocols h1 h2
+	}
 }
 
-:8443 {
+{$LIFT_LAB_LAN_HOST} {$LIFT_LAB_EXTRA_SITES} {
 	tls internal
 
 	encode zstd gzip
 
+	# No Strict-Transport-Security: it would force HTTPS on every other port of
+	# this host.
 	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
@@ -18,4 +33,9 @@
 	}
 
 	reverse_proxy lift-lab-server:8080
+}
+
+# Requests for a host name that is not configured above.
+:8443 {
+	respond "Misdirected Request: add this host name to LIFT_LAB_LAN_HOST or LIFT_LAB_EXTRA_SITES." 421
 }

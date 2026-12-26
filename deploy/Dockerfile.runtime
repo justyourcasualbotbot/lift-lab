@@ -6,7 +6,10 @@ ARG WORKSPACE_IMAGE=ws-workspaces-cpp23-web:latest
 # ==============================================================================
 FROM ${WORKSPACE_IMAGE} AS builder
 
-ENV WS_WORKSPACE=cpp23-web \
+ARG CMAKE_BUILD_PARALLEL_LEVEL=2
+
+ENV CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL} \
+    WS_WORKSPACE=cpp23-web \
     HOME=/tmp \
     XDG_CACHE_HOME=/tmp/.cache \
     PNPM_HOME=/tmp/.pnpm \
@@ -21,14 +24,16 @@ RUN rm -rf build/release generated/cpp ui/src/generated/proto ui/dist && \
     ./scripts/gen_proto.sh && \
     ./scripts/build.sh release && \
     ./scripts/build_ui.sh && \
+    find ui/dist -type f -name '*.map' -delete && \
     mkdir -p /out/bin && \
     find /work/build/release -maxdepth 4 -type f -name 'lift-lab-server' -executable \
-      -exec cp -a {} /out/bin/lift-lab-server \;
+      -exec cp -a {} /out/bin/lift-lab-server \; && \
+    chmod -R u=rwX,go=rX /work/config /work/migrations /work/ui/dist /out
 
 # ==============================================================================
 # Stage 2: Minimal Runtime Image (zero compilers, zero Node/Emscripten)
 # ==============================================================================
-FROM ubuntu:26.04 AS runtime
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LIFT_LAB_HOST=0.0.0.0 \
@@ -44,14 +49,16 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd --system liftlab && \
     useradd --system --gid liftlab --home-dir /app --shell /usr/sbin/nologin liftlab && \
-    mkdir -p /app/bin /app/config /app/ui/dist /var/lib/lift-lab && \
-    chown -R liftlab:liftlab /app /var/lib/lift-lab
+    mkdir -p /app/bin /app/config /app/migrations /app/ui/dist /var/lib/lift-lab && \
+    chown liftlab:liftlab /var/lib/lift-lab
 
-COPY --from=builder --chown=liftlab:liftlab /work/config /app/config
-COPY --from=builder --chown=liftlab:liftlab /work/ui/dist /app/ui/dist
-COPY --from=builder --chown=liftlab:liftlab /out/bin /app/bin
+# Everything under /app stays root-owned: the server user can read, not modify.
+COPY --from=builder /work/config /app/config
+COPY --from=builder /work/migrations /app/migrations
+COPY --from=builder /work/ui/dist /app/ui/dist
+COPY --from=builder /out/bin /app/bin
 
-RUN cat <<'EOF' > /app/entrypoint.sh && chmod 0755 /app/entrypoint.sh && chown liftlab:liftlab /app/entrypoint.sh
+RUN cat <<'EOF' > /app/entrypoint.sh && chmod 0755 /app/entrypoint.sh
 #!/bin/sh
 set -eu
 

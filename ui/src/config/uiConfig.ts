@@ -339,6 +339,17 @@ export async function fetchUiRuntimeConfig(
     );
   }
 
+  // The proxy answers for a stopped server: that is "unreachable", not a bad config.
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    return err(
+      makeError(
+        "ConfigNetworkError",
+        `${endpoint} is unreachable: the gateway returned HTTP ${response.status}.`,
+        CONFIG_SOURCE,
+      ),
+    );
+  }
+
   if (!response.ok) {
     return err(
       makeError(

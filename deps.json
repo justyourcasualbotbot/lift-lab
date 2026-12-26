@@ -94,6 +94,28 @@
         "scope": "runtime",
         "host_only": true,
         "notes": "Header-only Boost.Asio and Boost.Beast provided inside ws-workspaces-cpp23-web (Boost 1.90.0)."
+      },
+      "SQLite3": {
+        "version": "3.46.1",
+        "min_version": "3.45.0",
+        "cmake_package": "SQLite3",
+        "cmake_targets": [
+          "SQLite::SQLite3"
+        ],
+        "scope": "runtime",
+        "host_only": true,
+        "notes": "SQLite3 C library provided inside ws-workspaces-cpp23-web (libsqlite3-dev 3.46.1)."
+      },
+      "Protobuf": {
+        "version": "3.21.12",
+        "min_version": "3.21.0",
+        "cmake_package": "Protobuf",
+        "cmake_targets": [
+          "protobuf::libprotobuf"
+        ],
+        "scope": "runtime",
+        "host_only": true,
+        "notes": "Protocol Buffers C++ runtime provided inside ws-workspaces-cpp23-web (libprotobuf-dev 3.21.12)."
       }
     }
   }

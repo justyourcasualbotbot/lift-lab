@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { serviceWorkerBuildPlugin } from "./src/pwa/swBuild";
 
 const uiRoot = dirname(fileURLToPath(import.meta.url));
 const apiOrigin = process.env["VITE_API_ORIGIN"] ?? "http://127.0.0.1:20600";
@@ -10,7 +11,7 @@ const devHost = process.env["VITE_HOST"] ?? "127.0.0.1";
 const devPort = Number(process.env["VITE_PORT"] ?? "20610");
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), serviceWorkerBuildPlugin()],
   resolve: {
     alias: {
       "@": resolve(uiRoot, "src"),
@@ -42,6 +43,10 @@ export default defineConfig({
       "/ws": {
         target: apiOrigin,
         ws: true,
+        changeOrigin: false,
+      },
+      "/health": {
+        target: apiOrigin,
         changeOrigin: false,
       },
       "/config/ui": {

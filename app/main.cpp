@@ -14,7 +14,21 @@ volatile std::sig_atomic_t g_stop_requested = 0;
 void handle_shutdown_signal(int /*signal*/) noexcept { g_stop_requested = 1; }
 
 void print_usage() {
-  std::cout << "Usage: lift-lab-server [--config <path>] [--user-config <path>]\n";
+  std::cout << "Usage: lift-lab-server [--config <path>] [--user-config <path>]\n"
+               "\n"
+               "  --config <path>       system config file (default: config/app.json)\n"
+               "  --user-config <path>  optional user overrides\n"
+               "\n"
+               "App root: when the config file lies in a directory named \"config\", the app\n"
+               "root is that directory's parent, else the working directory. migrations/,\n"
+               "config/master_exercises_seed.json and relative paths set in the configuration\n"
+               "(static_dist_dir, ui_config_path) are taken from the app root. The data\n"
+               "directory (LIFT_LAB_DATA_DIR, default \"data\") is not: a relative one is taken\n"
+               "from the working directory.\n"
+               "\n"
+               "Environment: LIFT_LAB_HOST, LIFT_LAB_PORT, LIFT_LAB_UI_DIST, LIFT_LAB_DATA_DIR,\n"
+               "LIFT_LAB_ALLOWED_HOSTS (host names accepted besides IP addresses, localhost and\n"
+               "*.localhost; separated by commas or spaces; replaces allowed_hosts).\n";
 }
 
 }  // namespace

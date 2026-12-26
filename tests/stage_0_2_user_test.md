@@ -26,7 +26,7 @@ Run all commands below from your `lift-lab` repository root (the directory conta
    ```
    *If the image has not been built on this host yet, build it once:*
    ```bash
-   docker build -t ws-workspaces-cpp23-web:latest "$WS_ROOT/ws-workspaces/cpp23-web"
+   ~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g -t ws-workspaces-cpp23-web:latest "$WS_ROOT/ws-workspaces/cpp23-web"
    ```
 3. **Sync pinned `ws-base-libs` into `$WS_ROOT/ws-libs/`:**
    ```bash
@@ -91,8 +91,8 @@ Run all commands below from your `lift-lab` repository root (the directory conta
 
 5. [ ] **Clean `deploy/Dockerfile.runtime` build (FetchContent + pnpm git-dep fallback without `$WS_ROOT/ws-libs/`):**
    ```bash
-   docker build -f deploy/Dockerfile.runtime -t lift-lab-runtime:gate4-s02 .
-   docker run --rm --entrypoint /bin/sh lift-lab-runtime:gate4-s02 -c \
+   ~/skills/memory-guard/scripts/memguard run --need 11G -- docker build --resource memory=11g --build-arg CMAKE_BUILD_PARALLEL_LEVEL=4 -f deploy/Dockerfile.runtime -t lift-lab-runtime:gate4-s02 .
+   docker run --rm --memory 512m --entrypoint /bin/sh lift-lab-runtime:gate4-s02 -c \
      'id; for b in g++ clang++ cmake node pnpm emcc; do command -v "$b" && exit 1 || true; done; test -f /app/ui/dist/index.html && echo "Runtime fallback & hygiene OK"'
    ```
    - **Expected:** Docker image builds cleanly with no `$WS_ROOT/ws-libs/` mounted (proving CMake `FetchContent` HTTPS fallback to exact `deps.json` commit SHAs and pnpm git-dep install work in clean CI/container builds); runtime container runs as non-root `liftlab`, carries `/app/ui/dist/index.html`, and contains zero build toolchains (`Runtime fallback & hygiene OK`).

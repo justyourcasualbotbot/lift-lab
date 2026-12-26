@@ -40,7 +40,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/components/**", "src/routes/**"],
+      "includes": ["src/**", "!src/api/**", "!src/generated/**"],
       "linter": {
         "rules": {
           "style": {
@@ -57,7 +57,7 @@
                       "@/generated/proto/*",
                       "@/generated/proto"
                     ],
-                    "message": "UI components and routes must not import generated proto modules directly; import through src/api/** or src/user/**."
+                    "message": "Only src/api/** may import generated proto modules; import through src/api/**."
                   }
                 ]
               }

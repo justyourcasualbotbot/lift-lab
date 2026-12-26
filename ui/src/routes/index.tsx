@@ -1,7 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { LIFT_LAB_DB_NAME, LIFT_LAB_DB_SCHEMA_VERSION } from "@/storage/db";
-import { useShellStore } from "@/stores/shellStore";
+import {
+  CONNECTION_DOT_CLASS,
+  type ConnectionState,
+  OFFLINE_TEXT,
+  selectConnection,
+  useShellStore,
+} from "@/stores/shellStore";
 
 interface PlaceholderModuleProps {
   readonly phaseLabel: string;
@@ -10,13 +16,21 @@ interface PlaceholderModuleProps {
   readonly deliverables: readonly string[];
 }
 
+function connectionLabel(connection: ConnectionState): string {
+  return connection === "online"
+    ? "Online"
+    : connection === "connecting"
+      ? "Connecting…"
+      : OFFLINE_TEXT[connection];
+}
+
 function ModulePlaceholderView({
   phaseLabel,
   title,
   summary,
   deliverables,
 }: PlaceholderModuleProps): ReactElement {
-  const online = useShellStore((state) => state.online);
+  const connection = useShellStore(selectConnection);
   const weightUnit = useShellStore((state) => state.weightUnit);
 
   return (
@@ -28,7 +42,7 @@ function ModulePlaceholderView({
 
         <div className="mt-4 flex flex-wrap gap-2 text-xs">
           <span className="rounded-md border border-border bg-surface-elevated px-2.5 py-1 text-text">
-            Shell Status: {online ? "Online" : "Offline"}
+            Shell Status: {connectionLabel(connection)}
           </span>
           <span className="rounded-md border border-border bg-surface-elevated px-2.5 py-1 text-text tabular-nums-metric">
             Active Unit: {weightUnit}
@@ -69,7 +83,7 @@ export function DashboardRouteView(): ReactElement {
   const theme = useShellStore((state) => state.theme);
   const resolvedTheme = useShellStore((state) => state.resolvedTheme);
   const weightUnit = useShellStore((state) => state.weightUnit);
-  const online = useShellStore((state) => state.online);
+  const connection = useShellStore(selectConnection);
   const swStatus = useShellStore((state) => state.swStatus);
   const swCacheVersion = useShellStore((state) => state.swCacheVersion);
   const swCachedAssetCount = useShellStore((state) => state.swCachedAssetCount);
@@ -102,10 +116,10 @@ export function DashboardRouteView(): ReactElement {
               className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-text"
             >
               <span
-                className={`h-2 w-2 rounded-full ${online ? "bg-success" : "bg-warning"}`}
+                className={`h-2 w-2 rounded-full ${CONNECTION_DOT_CLASS[connection]}`}
                 aria-hidden="true"
               />
-              {online ? "Network Online" : "Offline Mode"}
+              {connectionLabel(connection)}
             </span>
             <span
               data-testid="active-preferences-pill"
@@ -297,38 +311,6 @@ export function TodayWorkoutRouteView(): ReactElement {
         "Rest timers and last-session comparison targets",
         "Plate calculator & kg/lb instant unit conversion",
         "Automatic background sync upon reconnect",
-      ]}
-    />
-  );
-}
-
-export function ProgramsRouteView(): ReactElement {
-  return (
-    <ModulePlaceholderView
-      phaseLabel="Phase 1–2 — Programming Module"
-      title="Training Programs & Mesocycles"
-      summary="Structured multi-week mesocycle templates, progression rules, and weekly split scheduling."
-      deliverables={[
-        "Mesocycle & workout day template authoring",
-        "Prescribed rep ranges, RIR targets, and progression bands",
-        "Schedule binding to Today's Workout queue",
-        "Deterministic export and versioned snapshots",
-      ]}
-    />
-  );
-}
-
-export function RegistryRouteView(): ReactElement {
-  return (
-    <ModulePlaceholderView
-      phaseLabel="Phase 1 — Domain Catalog Module"
-      title="Exercise Registry"
-      summary="Canonical exercise definitions, movement patterns, equipment profiles, and muscle volume weighting."
-      deliverables={[
-        "Searchable exercise catalog with custom lift creation",
-        "Primary and secondary muscle contribution weights",
-        "Equipment and bilateral/unilateral load rules",
-        "Protobuf-backed server synchronization",
       ]}
     />
   );

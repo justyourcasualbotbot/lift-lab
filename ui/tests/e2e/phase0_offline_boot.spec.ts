@@ -24,7 +24,6 @@ test.describe("Phase 0 offline PWA shell", () => {
     await expect(page.getByTestId("shell-dashboard")).toBeVisible();
     await expect(page.getByTestId("config-error-banner")).toHaveCount(0);
     await expect(page.getByTestId("runtime-config-card")).toContainText("v1");
-    await expect(page.getByTestId("pwa-readiness-card")).toContainText("lift-lab-shell-v1");
 
     // Wait for custom Service Worker to install, activate, and claim this page.
     await page.evaluate(async () => {
@@ -36,6 +35,24 @@ test.describe("Phase 0 offline PWA shell", () => {
       })
       .toBe(true);
     await expect(page.getByTestId("sw-status-value")).toHaveText("ready");
+    // The cache name comes from the running worker, one per build.
+    await expect(page.getByTestId("pwa-readiness-card")).toContainText(
+      /lift-lab-shell-[0-9a-f]{16}/,
+    );
+
+    // Live data is never stored by the worker.
+    const cachedPaths = await page.evaluate(async () => {
+      await fetch("/config/ui");
+      await fetch("/health");
+      await fetch("/api/v1/registry/muscle-groups");
+      const names = await caches.keys();
+      const requests = await Promise.all(
+        names.map(async (name) => (await caches.open(name)).keys()),
+      );
+      return requests.flat().map((request) => new URL(request.url).pathname);
+    });
+    expect(cachedPaths).toContain("/index.html");
+    expect(cachedPaths.filter((path) => /^\/(api|ws|health|config)/.test(path))).toEqual([]);
 
     // Toggle theme (dark -> light) and weight unit (kg -> lb) and confirm Dexie v1 persistence.
     await page.getByTestId("theme-toggle").click();
@@ -144,6 +161,35 @@ test.describe("Phase 0 offline PWA shell", () => {
           }
         }
       }
+    }
+  });
+
+  test("keeps the header stuck while scrolling and fits a 360 px screen", async ({ page }) => {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("shell-dashboard")).toBeVisible();
+
+    await page.evaluate(() => {
+      const spacer = document.createElement("div");
+      spacer.style.height = "3000px";
+      document.querySelector("main")?.append(spacer);
+      window.scrollTo(0, 1500);
+    });
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(1500);
+    expect((await page.locator("header").boundingBox())?.y).toBe(0);
+
+    await page.setViewportSize({ width: 360, height: 740 });
+    for (const path of ["/", "/programs", "/registry", "/analytics", "/sync"]) {
+      await page.goto(path, { waitUntil: "domcontentloaded" });
+      await expect(page.locator("main > *").first()).toBeVisible();
+      const overflow = await page.evaluate(() => {
+        // Unclip the shell so that clipping cannot hide a too-wide child.
+        const shell = document.querySelector("header")?.parentElement;
+        if (shell) {
+          shell.style.overflowX = "visible";
+        }
+        return document.documentElement.scrollWidth - document.documentElement.clientWidth;
+      });
+      expect(overflow, path).toBeLessThanOrEqual(0);
     }
   });
 

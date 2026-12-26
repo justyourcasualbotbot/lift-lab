@@ -179,6 +179,14 @@ describe("strict /config/ui contract validator", () => {
       expect(httpErrorResult.error.code).toBe("ConfigHttpError");
     }
 
+    // Caddy answers for a stopped server; the app must treat that as unreachable.
+    for (const status of [502, 503, 504]) {
+      const gatewayResult = await fetchUiRuntimeConfig("/config/ui", async () => {
+        return new Response("", { status });
+      });
+      expect(isErr(gatewayResult) && gatewayResult.error.code).toBe("ConfigNetworkError");
+    }
+
     const networkErrorResult = await fetchUiRuntimeConfig("/config/ui", async () => {
       throw new TypeError("Failed to fetch");
     });
@@ -259,7 +267,7 @@ describe("shellStore transitions & Node-safe PWA/Dexie helpers", () => {
   });
 });
 
-describe("PWA manifest, icon & Service Worker consistency", () => {
+describe("PWA manifest and icon", () => {
   it("provides a valid installable manifest.webmanifest and SVG icon", () => {
     const manifestRaw = readFileSync(resolve(uiRoot, "public/manifest.webmanifest"), "utf8");
     const manifest = JSON.parse(manifestRaw) as WebManifestShape;
@@ -278,17 +286,32 @@ describe("PWA manifest, icon & Service Worker consistency", () => {
     expect(iconSvg).toContain("<svg");
     expect(iconSvg).toContain("</svg>");
   });
+});
 
-  it("keeps sw.js cache version aligned with DEFAULT_UI_CONFIG.offline_cache_version", () => {
-    const swSource = readFileSync(resolve(uiRoot, "public/sw.js"), "utf8");
+function relativeLuminance(hex: string): number {
+  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((start) => {
+    const channel = Number.parseInt(hex.slice(start, start + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
 
-    expect(swSource).toContain(`const CACHE_NAME = "${DEFAULT_UI_CONFIG.offline_cache_version}"`);
-    expect(swSource).toContain('addEventListener("install"');
-    expect(swSource).toContain('addEventListener("activate"');
-    expect(swSource).toContain('addEventListener("fetch"');
-    expect(swSource).toContain('addEventListener("message"');
-    expect(swSource).toContain("clients.claim()");
-    expect(swSource).toContain("SKIP_WAITING");
-    expect(swSource).toContain("GET_CACHE_STATUS");
+describe("light theme contrast", () => {
+  const css = readFileSync(resolve(uiRoot, "src/styles/tokens.css"), "utf8");
+  // The first block of the file is the light theme.
+  const light = css.slice(css.indexOf('[data-theme="light"]'), css.indexOf('[data-theme="dark"]'));
+  const token = (name: string): string => {
+    const value = new RegExp(`--ll-${name}: (#[0-9a-f]{6});`).exec(light)?.[1];
+    expect(value, name).toBeDefined();
+    return value ?? "#000000";
+  };
+
+  it.each(["success", "warning"])("%s text reaches 4.5:1 on surface-elevated", (name) => {
+    const [low = 0, high = 0] = [
+      relativeLuminance(token(name)),
+      relativeLuminance(token("surface-elevated")),
+    ].sort((a, b) => a - b);
+
+    expect((high + 0.05) / (low + 0.05)).toBeGreaterThanOrEqual(4.5);
   });
 });

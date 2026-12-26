@@ -1,5 +1,6 @@
 #include "systems/config/config_system.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <nlohmann/json.hpp>
@@ -83,9 +84,11 @@ constexpr std::int64_t kMaxHistoryWindowX = 20;
   auto auth_mode = cfg.get_string("auth_mode");
   auto max_payload_bytes = cfg.get_int("max_payload_bytes");
   auto ui_config_path = cfg.get_string("ui_config_path");
+  auto allowed_hosts = cfg.get_array("allowed_hosts");
 
   if (!bind_address.has_value() || !port.has_value() || !static_dist_dir.has_value() ||
-      !auth_mode.has_value() || !max_payload_bytes.has_value() || !ui_config_path.has_value()) {
+      !auth_mode.has_value() || !max_payload_bytes.has_value() || !ui_config_path.has_value() ||
+      !allowed_hosts.has_value()) {
     return ws::unexpected_error(SystemErrorCode::InvalidConfig,
                                 "missing required fields in resolved app config", "config");
   }
@@ -97,6 +100,7 @@ constexpr std::int64_t kMaxHistoryWindowX = 20;
       .auth_mode = std::move(*auth_mode),
       .max_payload_bytes = static_cast<std::uint64_t>(*max_payload_bytes),
       .ui_config_path = std::move(*ui_config_path),
+      .allowed_hosts = allowed_hosts->get<std::vector<std::string>>(),
   };
 }
 
@@ -115,7 +119,8 @@ void apply_system_overrides(const ConfigSystemOptions& options,
                             std::optional<nlohmann::json>& system_json) {
   const bool has_override =
       options.bind_address_override.has_value() || options.port_override.has_value() ||
-      options.static_dist_dir_override.has_value() || options.ui_config_path_override.has_value();
+      options.static_dist_dir_override.has_value() || options.ui_config_path_override.has_value() ||
+      options.allowed_hosts_override.has_value();
   if (!has_override) {
     return;
   }
@@ -134,6 +139,9 @@ void apply_system_overrides(const ConfigSystemOptions& options,
   if (options.ui_config_path_override.has_value()) {
     (*system_json)["ui_config_path"] = *options.ui_config_path_override;
   }
+  if (options.allowed_hosts_override.has_value()) {
+    (*system_json)["allowed_hosts"] = *options.allowed_hosts_override;
+  }
 }
 
 [[nodiscard]] std::string resolve_error_source(
@@ -149,6 +157,27 @@ void apply_system_overrides(const ConfigSystemOptions& options,
 }
 
 }  // namespace
+
+std::filesystem::path app_root_for(const std::optional<std::filesystem::path>& config_path) {
+  if (!config_path.has_value()) {
+    return {};
+  }
+  std::error_code ec;
+  const auto absolute = std::filesystem::absolute(*config_path, ec);
+  if (ec) {
+    return {};
+  }
+  const auto directory = absolute.lexically_normal().parent_path();
+  return directory.filename() == "config" ? directory.parent_path() : std::filesystem::path{};
+}
+
+std::filesystem::path resolve_app_path(const std::filesystem::path& app_root,
+                                       const std::filesystem::path& path) {
+  if (app_root.empty() || path.empty() || path.is_absolute()) {
+    return path;
+  }
+  return app_root / path;
+}
 
 ws::ConfigSchema ConfigSystem::build_app_schema() {
   auto non_empty_string = ws::make_validator(
@@ -182,6 +211,14 @@ ws::ConfigSchema ConfigSystem::build_app_schema() {
         return bytes >= kMinPayloadBytes && bytes <= kMaxPayloadBytes;
       },
       "max_payload_bytes must be an integer in [1024, 16777216]");
+
+  auto valid_host_list = ws::make_validator(
+      [](const nlohmann::json& value) {
+        return value.is_array() && std::ranges::all_of(value, [](const nlohmann::json& entry) {
+                 return entry.is_string();
+               });
+      },
+      "allowed_hosts must be an array of host names");
 
   return ws::ConfigSchema({
       ws::FieldSpec{
@@ -232,6 +269,14 @@ ws::ConfigSchema ConfigSystem::build_app_schema() {
           .requires_restart = true,
           .validator = non_empty_string,
       },
+      ws::FieldSpec{
+          .key = "allowed_hosts",
+          .type = ws::ValueType::Array,
+          .default_value = nlohmann::json::array(),
+          .user_whitelisted = false,
+          .requires_restart = true,
+          .validator = valid_host_list,
+      },
   });
 }
 
@@ -261,7 +306,10 @@ ws::ConfigResult<void> ConfigSystem::validate_ui_config(nlohmann::json& doc) {
 }
 
 ConfigSystem::ConfigSystem(std::shared_ptr<ws::Bus> bus, ConfigSystemOptions options)
-    : bus_(std::move(bus)), options_(std::move(options)), schema_(build_app_schema()) {}
+    : bus_(std::move(bus)),
+      options_(std::move(options)),
+      app_root_(app_root_for(options_.system_config_path)),
+      schema_(build_app_schema()) {}
 
 ConfigSystem::~ConfigSystem() { [[maybe_unused]] const auto stopped = stop(); }
 
@@ -383,7 +431,7 @@ SystemResult<void> ConfigSystem::start() {
   }
 
   std::optional<std::filesystem::file_time_type> ui_mtime = std::nullopt;
-  const std::filesystem::path ui_path(snapshot_res->ui_config_path);
+  const std::filesystem::path ui_path = resolve_app_path(app_root_, snapshot_res->ui_config_path);
   auto ui_json_res = load_and_validate_ui_config(ui_path, ui_mtime);
   if (!ui_json_res.has_value()) {
     std::scoped_lock lock(mutex_);
@@ -600,7 +648,13 @@ void ConfigSystem::reload_app_section(const ReloadConfig& command) {
   std::vector<ConfigRestartRequired> restart_events;
   {
     std::scoped_lock lock(mutex_);
-    loaded_config_ = std::move(*next_cfg_res);
+    ws::Config::ValueMap values = next_cfg_res->values();
+    ws::Config::TierMap tiers = next_cfg_res->tiers();
+    for (const auto& change : diff_res->restart_required) {
+      values.insert_or_assign(change.key, previous_cfg.values().at(change.key));
+      tiers.insert_or_assign(change.key, previous_cfg.tiers().at(change.key));
+    }
+    loaded_config_ = ws::Config(std::move(values), std::move(tiers));
     for (const auto& change : diff_res->hot_updates) {
       if (change.key == "max_payload_bytes" && change.new_value.is_number_integer()) {
         snapshot_.max_payload_bytes =

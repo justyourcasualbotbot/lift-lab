@@ -12,6 +12,7 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -310,6 +311,49 @@ class TempDir {
   return "";
 }
 
+[[nodiscard]] std::vector<std::string> loaded_hosts(lift_lab::config::ConfigSystemOptions options) {
+  auto bus = std::make_shared<ws::Bus>();
+  lift_lab::config::ConfigSystem config_sys(bus, std::move(options));
+  if (!config_sys.start().has_value()) {
+    return {"<start failed>"};
+  }
+  return config_sys.snapshot().allowed_hosts;
+}
+
+// Changes the port and reloads twice; returns each restart event reported.
+[[nodiscard]] std::vector<lift_lab::config::ConfigRestartRequired> reload_port_change_twice() {
+  const TempDir dir;
+  const auto ui_path = dir.write_file("ui.json", valid_ui_json().dump(2));
+  const auto app_path = dir.write_file("app.json", valid_app_json(ui_path).dump(2));
+
+  auto bus = std::make_shared<ws::Bus>();
+  auto observer = bus->create_endpoint(ws::EndpointConfig{.name = "observer"});
+  std::vector<lift_lab::config::ConfigRestartRequired> restarts;
+  if (!observer.has_value()) {
+    return restarts;
+  }
+  auto sub = bus->subscribe<lift_lab::config::ConfigRestartRequired>(
+      *observer,
+      [&](const lift_lab::config::ConfigRestartRequired& ev) { restarts.push_back(ev); });
+  lift_lab::config::ConfigSystem config_sys(bus, {.system_config_path = app_path});
+  if (!sub.has_value() || !config_sys.start().has_value()) {
+    return restarts;
+  }
+
+  auto next = valid_app_json(ui_path);
+  next["port"] = 20601;
+  [[maybe_unused]] const auto rewritten = dir.write_file("app.json", next.dump(2));
+  for (std::size_t expected = 1; expected <= 2; ++expected) {
+    [[maybe_unused]] const auto sent = bus->send_command(lift_lab::config::ReloadConfig{});
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (restarts.size() < expected && std::chrono::steady_clock::now() < deadline) {
+      [[maybe_unused]] const auto drained = (*observer)->drain();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  }
+  return restarts;
+}
+
 }  // namespace
 
 TEST_CASE(
@@ -388,4 +432,55 @@ TEST_CASE("ConfigSystem serves GetUiRuntimeConfig over ws::Bus and detects disk 
 TEST_CASE("ConfigSystem ReloadConfig emits hot ConfigFieldUpdated and ConfigRestartRequired events",
           "[config]") {
   CHECK(run_reload_diff_scenario().empty());
+}
+
+TEST_CASE("ConfigSystem reads allowed_hosts from the file or the override", "[config][hosts]") {
+  const TempDir dir;
+  const auto ui_path = dir.write_file("ui.json", valid_ui_json().dump(2));
+  auto app_json = valid_app_json(ui_path);
+  const auto plain_path = dir.write_file("plain.json", app_json.dump(2));
+  app_json["allowed_hosts"] = {"lift-lab.local"};
+  const auto listed_path = dir.write_file("listed.json", app_json.dump(2));
+  app_json["allowed_hosts"] = {42};
+  const auto bad_path = dir.write_file("bad.json", app_json.dump(2));
+
+  CHECK(loaded_hosts({.system_config_path = plain_path}).empty());
+  CHECK(loaded_hosts({.system_config_path = listed_path}) ==
+        std::vector<std::string>{"lift-lab.local"});
+  CHECK(loaded_hosts({.system_config_path = listed_path,
+                      .allowed_hosts_override = std::vector<std::string>{"a.lan", "b.lan"}}) ==
+        std::vector<std::string>{"a.lan", "b.lan"});
+  CHECK(loaded_hosts({.system_config_path = bad_path}) ==
+        std::vector<std::string>{"<start failed>"});
+}
+
+TEST_CASE("The app root is the parent of a directory named config", "[config][app_root]") {
+  using lift_lab::config::app_root_for;
+  CHECK(app_root_for("/srv/app/config/app.json") == "/srv/app");
+  CHECK(app_root_for("/srv/app/settings/app.json").empty());
+  CHECK(app_root_for(std::nullopt).empty());
+  CHECK(app_root_for("config/app.json") == std::filesystem::current_path());
+}
+
+TEST_CASE("Relative config paths are taken from the app root", "[config][app_root]") {
+  using lift_lab::config::resolve_app_path;
+  CHECK(resolve_app_path("/srv/app", "ui/dist") == "/srv/app/ui/dist");
+  CHECK(resolve_app_path("/srv/app", "/opt/ui") == "/opt/ui");
+  CHECK(resolve_app_path({}, "ui/dist") == "ui/dist");
+
+  // ui_config_path does not exist relative to the working directory.
+  const TempDir dir;
+  const auto ui_path = dir.write_file("settings-ui.json", valid_ui_json().dump(2));
+  std::filesystem::create_directories(ui_path.parent_path() / "config");
+  const auto app_path =
+      dir.write_file("config/app.json", valid_app_json("settings-ui.json").dump(2));
+  CHECK(loaded_hosts({.system_config_path = app_path}).empty());
+}
+
+TEST_CASE("A pending restart stays reported across later reloads", "[config][reload]") {
+  const auto restarts = reload_port_change_twice();
+  REQUIRE(restarts.size() == 2);
+  CHECK(restarts[1].key == "port");
+  CHECK(restarts[1].previous_value_json == "20600");
+  CHECK(restarts[1].new_value_json == "20601");
 }

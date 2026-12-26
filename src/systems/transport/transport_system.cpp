@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <boost/asio/dispatch.hpp>
+#include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -12,13 +13,16 @@
 #include <boost/beast/http.hpp>
 #include <boost/beast/websocket.hpp>
 #include <cctype>
+#include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -33,6 +37,9 @@
 #include <vector>
 
 #include "systems/config/config_types.hpp"
+#include "systems/transport/request_guard.hpp"
+#include "systems/transport/routes_catalog.hpp"
+#include "systems/transport/worker_pool.hpp"
 
 namespace lift_lab::transport {
 
@@ -49,6 +56,60 @@ constexpr std::string_view kHtmlContentType = "text/html; charset=utf-8";
 constexpr std::string_view kCacheNoStore = "no-store";
 constexpr std::string_view kCacheNoCache = "no-cache";
 constexpr std::string_view kCacheImmutable = "public, max-age=31536000, immutable";
+constexpr std::string_view kCorrelationHeader = "X-Correlation-Id";
+
+struct ResolvedCorrelation {
+  std::string header_value;
+  ws::CorrelationId bus_id = ws::kNoCorrelationId;
+};
+
+[[nodiscard]] ResolvedCorrelation resolve_correlation(const http::request<http::string_body>& req) {
+  if (const auto it = req.find(kCorrelationHeader); it != req.end()) {
+    const std::string_view raw(it->value().data(), it->value().size());
+    // The value is echoed into headers, bodies and logs.
+    const bool printable = raw.size() <= 128 &&
+                           std::ranges::all_of(raw, [](char ch) { return ch >= ' ' && ch <= '~'; });
+    if (!raw.empty() && printable) {
+      std::uint64_t parsed = 0;
+      const auto [ptr, ec] = std::from_chars(raw.data(), raw.data() + raw.size(), parsed);
+      if (ec == std::errc{} && ptr == raw.data() + raw.size() && parsed != ws::kNoCorrelationId) {
+        return ResolvedCorrelation{.header_value = std::string(raw), .bus_id = parsed};
+      }
+      // Deterministic non-zero FNV-1a 64-bit hash for arbitrary string correlation IDs.
+      std::uint64_t hash = 14695981039346656037ULL;
+      for (const char ch : raw) {
+        hash ^= static_cast<std::uint8_t>(ch);
+        hash *= 1099511628211ULL;
+      }
+      if (hash == ws::kNoCorrelationId) {
+        hash = 1;
+      }
+      return ResolvedCorrelation{.header_value = std::string(raw), .bus_id = hash};
+    }
+  }
+  const ws::CorrelationId generated = ws::next_correlation_id();
+  return ResolvedCorrelation{.header_value = std::to_string(generated), .bus_id = generated};
+}
+
+[[nodiscard]] std::string_view extract_query_string(std::string_view target) noexcept {
+  const std::size_t q_pos = target.find('?');
+  if (q_pos == std::string_view::npos) {
+    return {};
+  }
+  const std::string_view after_q = target.substr(q_pos + 1);
+  const std::size_t hash_pos = after_q.find('#');
+  if (hash_pos == std::string_view::npos) {
+    return after_q;
+  }
+  return after_q.substr(0, hash_pos);
+}
+
+void ensure_correlation_header(http::response<http::string_body>& res,
+                               std::string_view correlation_id) {
+  if (!correlation_id.empty() && !res.contains(kCorrelationHeader)) {
+    res.set(kCorrelationHeader, correlation_id);
+  }
+}
 
 [[nodiscard]] int hex_digit_value(char ch) noexcept {
   if (ch >= '0' && ch <= '9') {
@@ -129,6 +190,47 @@ constexpr std::string_view kCacheImmutable = "public, max-age=31536000, immutabl
     return std::nullopt;
   }
   return decoded;
+}
+
+// Splits the raw path first and decodes each segment afterwards, so that an
+// encoded '/' stays inside the ID it belongs to.
+[[nodiscard]] std::optional<std::vector<std::string>> decode_path_segments(
+    std::string_view raw_path) {
+  if (raw_path.empty() || raw_path.front() != '/') {
+    return std::nullopt;
+  }
+  raw_path.remove_prefix(1);
+  std::vector<std::string> segments;
+  while (!raw_path.empty()) {
+    const std::size_t slash = raw_path.find('/');
+    auto decoded = percent_decode_path(raw_path.substr(0, slash));
+    if (!decoded.has_value() || *decoded == "..") {
+      return std::nullopt;
+    }
+    segments.push_back(std::move(*decoded));
+    if (slash == std::string_view::npos) {
+      break;
+    }
+    raw_path.remove_prefix(slash + 1);
+  }
+  return segments;
+}
+
+[[nodiscard]] bool is_api_v1(const std::vector<std::string>& segments) noexcept {
+  return segments.size() >= 2 && segments[0] == "api" && segments[1] == "v1";
+}
+
+[[nodiscard]] std::string_view header_value(const http::request<http::string_body>& req,
+                                            std::string_view name) noexcept {
+  if (const auto it = req.find(name); it != req.end()) {
+    return {it->value().data(), it->value().size()};
+  }
+  return {};
+}
+
+// Anything that can change state, or that a page can send without a preflight.
+[[nodiscard]] bool is_mutating(http::verb method) noexcept {
+  return method != http::verb::get && method != http::verb::head && method != http::verb::options;
 }
 
 [[nodiscard]] bool has_file_extension(std::string_view path) noexcept {
@@ -249,24 +351,51 @@ constexpr std::string_view kCacheImmutable = "public, max-age=31536000, immutabl
   return res;
 }
 
+// For a server fault the code and message go to stderr only: they may carry
+// SQLite text, paths or bus endpoint names.
 [[nodiscard]] http::response<http::string_body> make_error_response(
     http::status status, unsigned version, bool keep_alive, std::string_view code,
-    std::string_view message, bool head_only) {
-  const nlohmann::json body{
+    std::string_view message, bool head_only, std::string_view request_id = {}) {
+  if (http::to_status_class(status) == http::status_class::server_error) {
+    std::cerr << "transport: request " + std::string(request_id) + " failed with " +
+                     std::to_string(static_cast<unsigned>(status)) + ": " + std::string(code) +
+                     ": " + std::string(message) + '\n';
+    switch (status) {
+      case http::status::service_unavailable:
+        code = "ServiceUnavailable";
+        message = "service temporarily unavailable";
+        break;
+      case http::status::gateway_timeout:
+        code = "GatewayTimeout";
+        message = "request timed out";
+        break;
+      default:
+        code = "InternalError";
+        message = "internal server error";
+        break;
+    }
+  }
+  nlohmann::json body{
       {"error",
        {
            {"code", code},
            {"message", message},
        }},
   };
+  if (!request_id.empty()) {
+    body["error"]["request_id"] = request_id;
+  }
   return make_text_response(status, version, keep_alive, kJsonContentType, kCacheNoStore,
-                            body.dump(), head_only);
+                            body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                            head_only);
 }
 
 class SessionControl {
  public:
   virtual ~SessionControl() = default;
   virtual void force_close() = 0;
+  // Closes unless a request is being handled or answered.
+  virtual void close_if_idle() = 0;
 };
 
 class WsSender {
@@ -283,6 +412,31 @@ struct ServerRuntime {
   std::atomic<bool> stopping{false};
   std::atomic<std::uint64_t> next_session_id{0};
   std::atomic<std::uint64_t> next_ws_client_id{0};
+
+  // Owned by TransportSystem, which destroys it after the I/O threads are joined.
+  WorkerPool* workers = nullptr;
+  std::vector<std::string> allowed_hosts;
+
+  std::mutex in_flight_mutex;
+  std::condition_variable in_flight_cv;
+  std::size_t in_flight = 0;
+
+  void begin_request() {
+    std::scoped_lock lock(in_flight_mutex);
+    ++in_flight;
+  }
+
+  void end_request() {
+    std::scoped_lock lock(in_flight_mutex);
+    if (--in_flight == 0) {
+      in_flight_cv.notify_all();
+    }
+  }
+
+  void wait_for_requests(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(in_flight_mutex);
+    (void)in_flight_cv.wait_for(lock, timeout, [this]() { return in_flight == 0; });
+  }
 
   std::mutex sessions_mutex;
   std::unordered_map<std::uint64_t, std::weak_ptr<SessionControl>> sessions;
@@ -335,7 +489,7 @@ struct ServerRuntime {
     }
   }
 
-  void close_all_sessions() {
+  [[nodiscard]] std::vector<std::shared_ptr<SessionControl>> active_sessions() {
     std::vector<std::shared_ptr<SessionControl>> active;
     {
       std::scoped_lock lock(sessions_mutex);
@@ -347,8 +501,18 @@ struct ServerRuntime {
         }
       }
     }
-    for (const auto& session : active) {
+    return active;
+  }
+
+  void close_all_sessions() {
+    for (const auto& session : active_sessions()) {
       session->force_close();
+    }
+  }
+
+  void close_idle_sessions() {
+    for (const auto& session : active_sessions()) {
+      session->close_if_idle();
     }
   }
 
@@ -370,28 +534,33 @@ struct ServerRuntime {
                               kCacheNoStore, body.dump(), head_only);
   }
 
-  [[nodiscard]] http::response<http::string_body> handle_config_ui(unsigned version,
-                                                                   bool keep_alive,
-                                                                   bool head_only) const {
+  [[nodiscard]] http::response<http::string_body> handle_config_ui(
+      unsigned version, bool keep_alive, bool head_only, const ResolvedCorrelation& corr) const {
     if (bus == nullptr) {
       return make_error_response(http::status::service_unavailable, version, keep_alive,
-                                 "ServiceUnavailable", "config bus unavailable", head_only);
+                                 "ServiceUnavailable", "config bus unavailable", head_only,
+                                 corr.header_value);
     }
     auto reply = bus->send_request<config::UiRuntimeConfigReply>(
         config::GetUiRuntimeConfig{.check_disk_updates = true},
-        ws::CommandOptions{.source = "transport"},
+        ws::CommandOptions{.correlation_id = corr.bus_id, .source = "transport"},
         std::chrono::milliseconds(config.bus_request_timeout_ms));
     if (!reply.has_value()) {
-      return make_error_response(http::status::service_unavailable, version, keep_alive,
-                                 "ServiceUnavailable", ws::format_bus_error(reply.error()),
-                                 head_only);
+      const http::status st = (reply.error().code == ws::BusErrorCode::Timeout)
+                                  ? http::status::gateway_timeout
+                                  : http::status::service_unavailable;
+      const std::string_view code = (reply.error().code == ws::BusErrorCode::Timeout)
+                                        ? "GatewayTimeout"
+                                        : "ServiceUnavailable";
+      return make_error_response(st, version, keep_alive, code, ws::format_bus_error(reply.error()),
+                                 head_only, corr.header_value);
     }
     if (!reply->ok) {
       return make_error_response(
           http::status::internal_server_error, version, keep_alive,
           reply->error_code.empty() ? "ConfigError" : reply->error_code,
           reply->error_message.empty() ? "UI runtime config unavailable" : reply->error_message,
-          head_only);
+          head_only, corr.header_value);
     }
     return make_text_response(http::status::ok, version, keep_alive, kJsonContentType,
                               kCacheNoStore, reply->json_body, head_only);
@@ -405,6 +574,12 @@ struct ServerRuntime {
     const std::string_view effective_path = (path == "/") ? "/index.html" : path;
     const std::string rel = std::string(effective_path.substr(1));
     const std::filesystem::path target_file = dist_root / rel;
+
+    // Source maps are build output for developers, not for the network.
+    if (to_lower_ascii(path).ends_with(".map")) {
+      return make_error_response(http::status::not_found, version, keep_alive, "NotFound",
+                                 "resource not found", head_only);
+    }
 
     if (!is_path_within_root(target_file, dist_root)) {
       return make_error_response(http::status::forbidden, version, keep_alive, "Forbidden",
@@ -431,22 +606,84 @@ struct ServerRuntime {
                                "resource not found", head_only);
   }
 
-  [[nodiscard]] http::response<http::string_body> route_http_request(
-      const http::request<http::string_body>& req) const {
-    const unsigned version = req.version();
-    const bool keep_alive = req.keep_alive();
-    const bool head_only = (req.method() == http::verb::head);
-
-    if (req.method() != http::verb::get && req.method() != http::verb::head) {
-      return make_error_response(http::status::method_not_allowed, version, keep_alive,
-                                 "MethodNotAllowed", "only GET and HEAD are supported", head_only);
-    }
-
+  [[nodiscard]] AuthContext authenticate(const http::request<http::string_body>& req) const {
     std::optional<std::string_view> auth_header = std::nullopt;
     if (const auto it = req.find(http::field::authorization); it != req.end()) {
       auth_header = std::string_view(it->value().data(), it->value().size());
     }
-    const AuthContext auth = TransportSystem::authenticate_request(config.auth_mode, auth_header);
+    return TransportSystem::authenticate_request(config.auth_mode, auth_header);
+  }
+
+  // A rejection in the format of the route the request was aimed at.
+  [[nodiscard]] static http::response<http::string_body> reject(
+      const http::request<http::string_body>& req, const ResolvedCorrelation& corr,
+      http::status status, std::string_view code, std::string_view message) {
+    const std::string_view raw_target(req.target().data(), req.target().size());
+    const auto segments = decode_path_segments(strip_query_and_fragment(raw_target));
+    if (segments.has_value() && is_api_v1(*segments)) {
+      return make_catalog_rejection(req, corr.header_value, status, message);
+    }
+    auto res = make_error_response(status, req.version(), req.keep_alive(), code, message,
+                                   req.method() == http::verb::head, corr.header_value);
+    ensure_correlation_header(res, corr.header_value);
+    return res;
+  }
+
+  // Host, Origin and Content-Type rules. Returns the rejection, if any. No I/O, so
+  // it runs on the I/O thread and a rejected request never takes a worker.
+  [[nodiscard]] std::optional<http::response<http::string_body>> check_request_origin(
+      const http::request<http::string_body>& req, const ResolvedCorrelation& corr,
+      bool websocket_upgrade) const {
+    const auto host = req.count(http::field::host) == 1 ? parse_authority(header_value(req, "Host"))
+                                                        : std::nullopt;
+    if (!host.has_value()) {
+      return reject(req, corr, http::status::bad_request, "BadRequest",
+                    "a single valid Host header is required");
+    }
+    if (!is_host_allowed(*host, allowed_hosts)) {
+      return reject(req, corr, http::status::misdirected_request, "MisdirectedRequest",
+                    "host '" + host->host +
+                        "' is not allowed; add it to the LIFT_LAB_ALLOWED_HOSTS environment "
+                        "variable (or allowed_hosts in app.json) and restart the server");
+    }
+
+    if (!websocket_upgrade && !is_mutating(req.method())) {
+      return std::nullopt;
+    }
+    if (ascii_lower(header_value(req, "Sec-Fetch-Site")) == "cross-site") {
+      return reject(req, corr, http::status::forbidden, "Forbidden",
+                    "cross-site requests are not allowed");
+    }
+    if (req.count(http::field::origin) > 1 ||
+        (req.count(http::field::origin) == 1 &&
+         !origin_matches_host(header_value(req, "Origin"), *host))) {
+      return reject(req, corr, http::status::forbidden, "Forbidden", "Origin does not match Host");
+    }
+    if (websocket_upgrade) {
+      return std::nullopt;
+    }
+
+    // A page on another site can send text/plain, form data or no type at all
+    // without a preflight, so an explicit API type is required even without a body.
+    const std::string_view raw_target(req.target().data(), req.target().size());
+    const auto segments = decode_path_segments(strip_query_and_fragment(raw_target));
+    const std::string_view content_type = header_value(req, "Content-Type");
+    if (segments.has_value() && is_api_v1(*segments) &&
+        !is_supported_request_content_type(content_type)) {
+      return reject(req, corr, http::status::unsupported_media_type, "UnsupportedMediaType",
+                    "unsupported Content-Type '" + ascii_lower(content_type) +
+                        "'; expected application/x-protobuf or application/json");
+    }
+    return std::nullopt;
+  }
+
+  [[nodiscard]] http::response<http::string_body> route_http_request(
+      const http::request<http::string_body>& req, const ResolvedCorrelation& corr) const {
+    const unsigned version = req.version();
+    const bool keep_alive = req.keep_alive();
+    const bool head_only = (req.method() == http::verb::head);
+
+    const AuthContext auth = authenticate(req);
     if (!auth.authenticated) {
       return make_error_response(http::status::unauthorized, version, keep_alive, "Unauthorized",
                                  "authentication failed", head_only);
@@ -454,17 +691,43 @@ struct ServerRuntime {
 
     const std::string_view raw_target(req.target().data(), req.target().size());
     const std::string_view raw_path = strip_query_and_fragment(raw_target);
-    const auto sanitized = decode_and_sanitize_path(raw_path);
-    if (!sanitized.has_value()) {
+    const std::string_view raw_query = extract_query_string(raw_target);
+    const auto bad_path = [&]() {
       return make_error_response(http::status::bad_request, version, keep_alive, "BadRequest",
                                  "invalid request path", head_only);
+    };
+
+    const auto segments = decode_path_segments(raw_path);
+    if (!segments.has_value()) {
+      return bad_path();
+    }
+    if (is_api_v1(*segments)) {
+      const CatalogRouteContext ctx{
+          .bus = bus,
+          .auth = auth,
+          .bus_request_timeout_ms = config.bus_request_timeout_ms,
+          .correlation_id_header = corr.header_value,
+          .bus_correlation_id = corr.bus_id,
+      };
+      return handle_catalog_v1_request(req, *segments, raw_query, ctx);
+    }
+
+    // Everything else may name a file, so the whole decoded path is checked.
+    const auto sanitized = decode_and_sanitize_path(raw_path);
+    if (!sanitized.has_value()) {
+      return bad_path();
+    }
+
+    if (req.method() != http::verb::get && req.method() != http::verb::head) {
+      return make_error_response(http::status::method_not_allowed, version, keep_alive,
+                                 "MethodNotAllowed", "only GET and HEAD are supported", head_only);
     }
 
     if (*sanitized == "/health") {
       return handle_health(version, keep_alive, head_only);
     }
     if (*sanitized == "/config/ui") {
-      return handle_config_ui(version, keep_alive, head_only);
+      return handle_config_ui(version, keep_alive, head_only, corr);
     }
     if (*sanitized == "/api" || sanitized->starts_with("/api/")) {
       return make_error_response(http::status::not_found, version, keep_alive, "NotFound",
@@ -472,6 +735,22 @@ struct ServerRuntime {
     }
 
     return handle_static_or_spa(*sanitized, version, keep_alive, head_only);
+  }
+
+  // route_http_request with every handler exception turned into a 500.
+  [[nodiscard]] http::response<http::string_body> handle_request(
+      const http::request<http::string_body>& req, const ResolvedCorrelation& corr) const {
+    std::string failure;
+    try {
+      auto res = route_http_request(req, corr);
+      ensure_correlation_header(res, corr.header_value);
+      return res;
+    } catch (const std::exception& ex) {
+      failure = ex.what();
+    } catch (...) {
+      failure = "unknown exception";
+    }
+    return reject(req, corr, http::status::internal_server_error, "InternalError", failure);
   }
 };
 
@@ -498,6 +777,10 @@ class WsSession final : public SessionControl,
 
   void run(const http::request<http::string_body>& upgrade_req) {
     session_id_ = runtime_->register_session(shared_from_this());
+    // A stop that already collected the sessions must not be left waiting on us.
+    if (runtime_->stopping.load(std::memory_order_acquire)) {
+      return;
+    }
     client_id_ = "ws-" + std::to_string(++runtime_->next_ws_client_id);
     ws_.set_option(websocket::stream_base::timeout::suggested(beast::role_type::server));
     ws_.read_message_max(runtime_->max_payload_bytes.load(std::memory_order_acquire));
@@ -508,32 +791,49 @@ class WsSession final : public SessionControl,
   void send_text(std::string payload) override {
     asio::post(ws_.get_executor(),
                [self = shared_from_this(), text = std::move(payload)]() mutable {
-                 if (self->closed_) {
-                   return;
-                 }
-                 self->write_queue_.push_back(std::move(text));
-                 if (!self->writing_) {
-                   self->do_write();
-                 }
+                 self->enqueue(std::move(text));
                });
   }
 
   void force_close() override {
-    asio::post(ws_.get_executor(), [self = shared_from_this()]() {
-      if (self->closed_) {
-        return;
-      }
-      self->closed_ = true;
-      beast::error_code ec;
-      auto& tcp_layer = beast::get_lowest_layer(self->ws_);
-      tcp_layer.cancel();
-      [[maybe_unused]] const auto shutdown_ec =
-          tcp_layer.socket().shutdown(tcp::socket::shutdown_both, ec);
-      tcp_layer.close();
-    });
+    asio::post(ws_.get_executor(), [self = shared_from_this()]() { self->close_now(); });
   }
 
+  void close_if_idle() override { force_close(); }
+
  private:
+  void close_now() {
+    if (closed_) {
+      return;
+    }
+    closed_ = true;
+    beast::error_code ec;
+    auto& tcp_layer = beast::get_lowest_layer(ws_);
+    tcp_layer.cancel();
+    [[maybe_unused]] const auto shutdown_ec =
+        tcp_layer.socket().shutdown(tcp::socket::shutdown_both, ec);
+    tcp_layer.close();
+  }
+
+  // The queue is bounded; a client that does not keep up is disconnected. The
+  // socket is closed without a close frame, as a write may still be pending.
+  void enqueue(std::string text) {
+    if (closed_) {
+      return;
+    }
+    if (!write_queue_.empty() &&
+        (write_queue_.size() >= runtime_->config.max_ws_queued_messages ||
+         queued_bytes_ + text.size() > runtime_->config.max_ws_queued_bytes)) {
+      close_now();
+      return;
+    }
+    queued_bytes_ += text.size();
+    write_queue_.push_back(std::move(text));
+    if (!writing_) {
+      do_write();
+    }
+  }
+
   void on_accept(beast::error_code ec) {
     if (ec || runtime_->stopping.load(std::memory_order_acquire)) {
       closed_ = true;
@@ -569,10 +869,7 @@ class WsSession final : public SessionControl,
     buffer_.consume(buffer_.size());
 
     if (message == "ping") {
-      write_queue_.emplace_back("pong");
-      if (!writing_) {
-        do_write();
-      }
+      enqueue("pong");
     }
 
     do_read();
@@ -595,9 +892,11 @@ class WsSession final : public SessionControl,
       closed_ = true;
       writing_ = false;
       write_queue_.clear();
+      queued_bytes_ = 0;
       return;
     }
     if (!write_queue_.empty()) {
+      queued_bytes_ -= write_queue_.front().size();
       write_queue_.pop_front();
     }
     do_write();
@@ -613,6 +912,7 @@ class WsSession final : public SessionControl,
   bool closed_ = false;
   bool writing_ = false;
   std::deque<std::string> write_queue_;
+  std::size_t queued_bytes_ = 0;
 };
 
 class HttpSession final : public SessionControl, public std::enable_shared_from_this<HttpSession> {
@@ -621,6 +921,7 @@ class HttpSession final : public SessionControl, public std::enable_shared_from_
       : stream_(std::move(socket)), runtime_(std::move(runtime)) {}
 
   ~HttpSession() override {
+    finish_request();
     if (session_id_ != 0) {
       runtime_->unregister_session(session_id_);
     }
@@ -633,40 +934,70 @@ class HttpSession final : public SessionControl, public std::enable_shared_from_
   }
 
   void force_close() override {
+    asio::post(stream_.get_executor(), [self = shared_from_this()]() { self->close_now(); });
+  }
+
+  void close_if_idle() override {
+    // Counted as in flight so that stop() also waits for this check to run.
+    runtime_->begin_request();
     asio::post(stream_.get_executor(), [self = shared_from_this()]() {
-      if (self->closed_) {
-        return;
+      if (!self->busy_) {
+        self->close_now();
       }
-      self->closed_ = true;
-      beast::error_code ec;
-      self->stream_.cancel();
-      [[maybe_unused]] const auto shutdown_ec =
-          self->stream_.socket().shutdown(tcp::socket::shutdown_both, ec);
-      self->stream_.close();
+      self->runtime_->end_request();
     });
   }
 
  private:
+  void close_now() {
+    if (closed_) {
+      return;
+    }
+    closed_ = true;
+    beast::error_code ec;
+    stream_.cancel();
+    [[maybe_unused]] const auto shutdown_ec =
+        stream_.socket().shutdown(tcp::socket::shutdown_both, ec);
+    stream_.close();
+  }
+
+  void finish_request() {
+    if (busy_) {
+      busy_ = false;
+      runtime_->end_request();
+    }
+  }
+
   void do_read() {
     if (closed_ || runtime_->stopping.load(std::memory_order_acquire)) {
       return;
     }
     parser_.emplace();
     parser_->body_limit(runtime_->max_payload_bytes.load(std::memory_order_acquire));
-    stream_.expires_after(std::chrono::seconds(30));
+    stream_.expires_after(std::chrono::milliseconds(runtime_->config.read_timeout_ms));
     http::async_read(stream_, buffer_, *parser_,
                      beast::bind_front_handler(&HttpSession::on_read, shared_from_this()));
   }
 
   void on_read(beast::error_code ec, std::size_t bytes_transferred) {
     (void)bytes_transferred;
+    if (closed_) {
+      return;
+    }
     if (ec == http::error::end_of_stream) {
       do_close();
       return;
     }
     if (ec == http::error::body_limit) {
-      send_response(make_error_response(http::status::payload_too_large, 11, false,
-                                        "PayloadTooLarge", "request payload exceeds limit", false));
+      auto res = make_error_response(http::status::payload_too_large, 11, false, "PayloadTooLarge",
+                                     "request payload exceeds limit", false);
+      if (parser_.has_value() && parser_->is_header_done()) {
+        const auto corr = resolve_correlation(parser_->get());
+        ensure_correlation_header(res, corr.header_value);
+      } else {
+        ensure_correlation_header(res, std::to_string(ws::next_correlation_id()));
+      }
+      send_response(std::move(res));
       return;
     }
     if (ec || !parser_.has_value()) {
@@ -674,38 +1005,75 @@ class HttpSession final : public SessionControl, public std::enable_shared_from_
       return;
     }
 
-    http::request<http::string_body> req = parser_->release();
-    const std::string_view raw_target(req.target().data(), req.target().size());
+    auto req = std::make_shared<const http::request<http::string_body>>(parser_->release());
+    const std::string_view raw_target(req->target().data(), req->target().size());
     const std::string_view raw_path = strip_query_and_fragment(raw_target);
+    const ResolvedCorrelation corr = resolve_correlation(*req);
+    const bool upgrade = websocket::is_upgrade(*req) && raw_path == "/ws";
 
-    if (websocket::is_upgrade(req) && raw_path == "/ws") {
-      std::optional<std::string_view> auth_header = std::nullopt;
-      if (const auto it = req.find(http::field::authorization); it != req.end()) {
-        auth_header = std::string_view(it->value().data(), it->value().size());
-      }
-      const AuthContext auth =
-          TransportSystem::authenticate_request(runtime_->config.auth_mode, auth_header);
-      if (!auth.authenticated) {
-        send_response(make_error_response(http::status::unauthorized, req.version(), false,
-                                          "Unauthorized", "websocket authentication failed",
-                                          false));
-        return;
-      }
+    busy_ = true;
+    runtime_->begin_request();
 
-      runtime_->unregister_session(session_id_);
-      session_id_ = 0;
-      closed_ = true;
-      stream_.expires_never();
-      auto ws_session = std::make_shared<WsSession>(stream_.release_socket(), runtime_, auth);
-      ws_session->run(req);
+    if (auto rejected = runtime_->check_request_origin(*req, corr, upgrade); rejected.has_value()) {
+      send_response(std::move(*rejected));
+      return;
+    }
+    if (upgrade) {
+      upgrade_to_websocket(*req, corr);
+      return;
+    }
+    // Answered here so that it stays reachable while every worker is busy.
+    if (raw_path == "/health") {
+      send_response(runtime_->handle_request(*req, corr));
       return;
     }
 
-    send_response(runtime_->route_http_request(req));
+    // The job owns the session and posts the response back to its strand, so a
+    // client that leaves meanwhile cannot invalidate anything.
+    const bool queued = runtime_->workers->submit(
+        [self = shared_from_this(), req, corr, executor = stream_.get_executor()]() {
+          auto res = std::make_shared<http::response<http::string_body>>(
+              self->runtime_->handle_request(*req, corr));
+          asio::post(executor, [self, res]() { self->send_response(std::move(*res)); });
+        });
+    if (!queued) {
+      send_response(ServerRuntime::reject(*req, corr, http::status::service_unavailable,
+                                          "ServiceUnavailable", "request queue is full"));
+    }
+  }
+
+  void upgrade_to_websocket(const http::request<http::string_body>& req,
+                            const ResolvedCorrelation& corr) {
+    const AuthContext auth = runtime_->authenticate(req);
+    if (!auth.authenticated) {
+      auto res = make_error_response(http::status::unauthorized, req.version(), false,
+                                     "Unauthorized", "websocket authentication failed", false);
+      ensure_correlation_header(res, corr.header_value);
+      send_response(std::move(res));
+      return;
+    }
+
+    finish_request();
+    runtime_->unregister_session(session_id_);
+    session_id_ = 0;
+    closed_ = true;
+    stream_.expires_never();
+    auto ws_session = std::make_shared<WsSession>(stream_.release_socket(), runtime_, auth);
+    ws_session->run(req);
   }
 
   void send_response(http::response<http::string_body> response) {
+    if (closed_) {
+      finish_request();
+      return;
+    }
+    if (runtime_->stopping.load(std::memory_order_acquire)) {
+      response.keep_alive(false);
+    }
     response_ = std::make_shared<http::response<http::string_body>>(std::move(response));
+    // The read deadline may be all but used up, and the request may already have
+    // changed data: the response gets its own.
+    stream_.expires_after(std::chrono::milliseconds(runtime_->config.write_timeout_ms));
     http::async_write(stream_, *response_,
                       beast::bind_front_handler(&HttpSession::on_write, shared_from_this(),
                                                 response_->need_eof()));
@@ -714,6 +1082,7 @@ class HttpSession final : public SessionControl, public std::enable_shared_from_
   void on_write(bool close_connection, beast::error_code ec, std::size_t bytes_transferred) {
     (void)bytes_transferred;
     response_.reset();
+    finish_request();
     if (ec) {
       closed_ = true;
       return;
@@ -742,6 +1111,7 @@ class HttpSession final : public SessionControl, public std::enable_shared_from_
   std::shared_ptr<ServerRuntime> runtime_;
   std::uint64_t session_id_ = 0;
   bool closed_ = false;
+  bool busy_ = false;
 };
 
 class Listener final : public std::enable_shared_from_this<Listener> {
@@ -842,6 +1212,9 @@ struct TransportSystem::Impl {
   ws::SubscriptionHandle config_update_sub;
 
   std::unique_ptr<asio::io_context> ioc;
+  // Keeps run() alive while a worker still has a response to post back.
+  std::optional<asio::executor_work_guard<asio::io_context::executor_type>> work_guard;
+  std::unique_ptr<WorkerPool> workers;
   std::shared_ptr<ServerRuntime> runtime;
   std::shared_ptr<Listener> listener;
   std::vector<std::thread> io_threads;
@@ -888,6 +1261,11 @@ struct TransportSystem::Impl {
     next_runtime->health_provider = health_provider;
     next_runtime->max_payload_bytes.store(max_payload_bytes.load(std::memory_order_acquire),
                                           std::memory_order_release);
+    for (const auto& entry : active_config.allowed_hosts) {
+      if (std::string host = normalize_allowed_host(entry); !host.empty()) {
+        next_runtime->allowed_hosts.push_back(std::move(host));
+      }
+    }
 
     auto next_listener = std::make_shared<Listener>(*next_ioc, next_runtime);
     auto bind_res = next_listener->open_and_bind(active_config.bind_address, active_config.port);
@@ -896,19 +1274,27 @@ struct TransportSystem::Impl {
     }
 
     const std::uint16_t actual_port = *bind_res;
+    auto next_workers =
+        std::make_unique<WorkerPool>(std::max<std::uint32_t>(1, active_config.worker_threads),
+                                     active_config.max_queued_requests);
+    next_runtime->workers = next_workers.get();
+    auto next_guard = asio::make_work_guard(*next_ioc);
     next_listener->run();
 
     std::vector<std::thread> threads;
     threads.reserve(thread_count);
     for (std::uint32_t idx = 0; idx < thread_count; ++idx) {
       threads.emplace_back([ioc_ptr = next_ioc.get(), bus_ref = bus]() {
-        try {
-          ioc_ptr->run();
-        } catch (const std::exception& ex) {
-          if (bus_ref != nullptr && !bus_ref->is_stopped()) {
-            [[maybe_unused]] const auto published = bus_ref->publish(
-                TransportErrorOccurred{.code = "IoThreadException", .message = ex.what()},
-                ws::MessageContext{.source = "transport"});
+        while (true) {
+          try {
+            ioc_ptr->run();
+            return;
+          } catch (const std::exception& ex) {
+            if (bus_ref != nullptr && !bus_ref->is_stopped()) {
+              [[maybe_unused]] const auto published = bus_ref->publish(
+                  TransportErrorOccurred{.code = "IoThreadException", .message = ex.what()},
+                  ws::MessageContext{.source = "transport"});
+            }
           }
         }
       });
@@ -920,6 +1306,8 @@ struct TransportSystem::Impl {
       runtime = std::move(next_runtime);
       listener = std::move(next_listener);
       io_threads = std::move(threads);
+      work_guard.emplace(std::move(next_guard));
+      workers = std::move(next_workers);
       bound_port.store(actual_port, std::memory_order_release);
       running = true;
       health = Health{.status = HealthStatus::Healthy, .detail = "listening"};
@@ -938,6 +1326,8 @@ struct TransportSystem::Impl {
     std::shared_ptr<Listener> active_listener;
     std::vector<std::thread> threads_to_join;
     std::unique_ptr<asio::io_context> ioc_to_destroy;
+    std::optional<asio::executor_work_guard<asio::io_context::executor_type>> guard_to_release;
+    std::unique_ptr<WorkerPool> workers_to_stop;
     bool was_running = false;
 
     {
@@ -948,6 +1338,11 @@ struct TransportSystem::Impl {
       active_listener = listener;
       threads_to_join = std::move(io_threads);
       ioc_to_destroy = std::move(ioc);
+      if (work_guard.has_value()) {
+        guard_to_release.emplace(std::move(*work_guard));
+        work_guard.reset();
+      }
+      workers_to_stop = std::move(workers);
       runtime.reset();
       listener.reset();
       bound_port.store(0, std::memory_order_release);
@@ -960,8 +1355,18 @@ struct TransportSystem::Impl {
       active_listener->close();
     }
     if (active_runtime != nullptr) {
+      // Requests in flight get a bounded time to finish; idle connections and
+      // WebSockets are closed at once.
+      active_runtime->close_idle_sessions();
+      active_runtime->wait_for_requests(
+          std::chrono::milliseconds(active_runtime->config.shutdown_drain_timeout_ms));
       active_runtime->close_all_sessions();
     }
+    // Queued requests are dropped; running ones end with their bus timeouts.
+    if (workers_to_stop != nullptr) {
+      workers_to_stop->shutdown();
+    }
+    guard_to_release.reset();
 
     for (auto& worker : threads_to_join) {
       if (worker.joinable()) {
@@ -972,6 +1377,7 @@ struct TransportSystem::Impl {
     active_listener.reset();
     active_runtime.reset();
     ioc_to_destroy.reset();
+    workers_to_stop.reset();
 
     if (was_running) {
       {

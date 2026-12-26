@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from "dexie";
 import { err, makeError, ok, type Result, type WsError } from "ws-error-typescript";
+import type { CachedProgramDetail, CatalogSnapshot, Program } from "@/api/types";
 import {
   type ThemePreference,
   type UiRuntimeConfig,
@@ -58,6 +59,9 @@ export type StorageError = WsError<StorageErrorCode>;
 const STORAGE_SOURCE = "storage.db";
 const PREFS_META_KEY = "shell_preferences";
 const UI_CONFIG_CACHE_ID = "ui_runtime_config";
+export const CATALOG_SNAPSHOT_META_KEY = "catalog_snapshot_v1";
+export const PROGRAMS_SNAPSHOT_META_KEY = "programs_snapshot_v1";
+export const PROGRAM_DETAIL_META_KEY_PREFIX = "program_detail_v1:";
 
 export class LiftLabDb extends Dexie {
   appMeta!: EntityTable<AppMetaRecord, "key">;
@@ -289,6 +293,418 @@ export async function getStorageSummary(
       makeError(
         "STORAGE_READ_FAILED",
         `Failed to inspect storage summary: ${detail}`,
+        STORAGE_SOURCE,
+      ),
+    );
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringField(record: Record<string, unknown>, key: string): boolean {
+  return typeof record[key] === "string";
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isValidMuscleGroupEntry(value: unknown): boolean {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  return (
+    isStringField(value, "id") &&
+    isStringField(value, "name") &&
+    isStringField(value, "region") &&
+    isFiniteNumber(value["defaultRecoveryHours"]) &&
+    isFiniteNumber(value["defaultMinFreqPerWeek"]) &&
+    isFiniteNumber(value["defaultMaxFreqPerWeek"])
+  );
+}
+
+function isValidMasterExerciseEntry(value: unknown): boolean {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  return (
+    isStringField(value, "id") &&
+    isStringField(value, "canonicalName") &&
+    isStringField(value, "movementPattern") &&
+    isStringField(value, "equipmentCategory") &&
+    isStringField(value, "primaryMuscleGroupId") &&
+    Array.isArray(value["secondaryMuscles"]) &&
+    typeof value["isBenchmarkEligible"] === "boolean" &&
+    isStringField(value, "biomechanicalProfile") &&
+    isFiniteNumber(value["createdAtEpochMs"])
+  );
+}
+
+function isValidOverlayEntry(value: unknown): boolean {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  return (
+    isStringField(value, "exerciseRefId") &&
+    isStringField(value, "userId") &&
+    typeof value["isCustom"] === "boolean" &&
+    Array.isArray(value["customSecondaryMuscles"]) &&
+    typeof value["isArchived"] === "boolean" &&
+    isFiniteNumber(value["updatedAtEpochMs"]) &&
+    isFiniteNumber(value["version"])
+  );
+}
+
+function isValidEquipmentProfileEntry(value: unknown): boolean {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  return (
+    isStringField(value, "id") &&
+    isStringField(value, "userId") &&
+    isStringField(value, "exerciseRefId") &&
+    isStringField(value, "profileName") &&
+    typeof value["isDefault"] === "boolean" &&
+    isPlainRecord(value["attributes"]) &&
+    isPlainRecord(value["attributes"]["customKv"]) &&
+    isFiniteNumber(value["loadIncrementKg"]) &&
+    isFiniteNumber(value["updatedAtEpochMs"]) &&
+    isFiniteNumber(value["version"])
+  );
+}
+
+function isValidPinnedNoteEntry(value: unknown): boolean {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  return (
+    isStringField(value, "id") &&
+    isStringField(value, "userId") &&
+    isStringField(value, "exerciseRefId") &&
+    isStringField(value, "content") &&
+    isStringField(value, "status") &&
+    isFiniteNumber(value["updatedAtEpochMs"]) &&
+    isFiniteNumber(value["version"])
+  );
+}
+
+function isValidProgramEntry(value: unknown): boolean {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  return (
+    isStringField(value, "id") &&
+    isStringField(value, "userId") &&
+    isStringField(value, "name") &&
+    isStringField(value, "goal") &&
+    isStringField(value, "status") &&
+    isFiniteNumber(value["historyWindowX"]) &&
+    isFiniteNumber(value["createdAtEpochMs"]) &&
+    isFiniteNumber(value["updatedAtEpochMs"]) &&
+    Array.isArray(value["splitDays"])
+  );
+}
+
+function isValidMesocycleEntry(value: unknown): boolean {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  return (
+    isStringField(value, "id") &&
+    isStringField(value, "programId") &&
+    isStringField(value, "currentPhase") &&
+    isPlainRecord(value["phaseWeekPlan"]) &&
+    isFiniteNumber(value["cycleNumber"]) &&
+    isFiniteNumber(value["startDateEpochMs"])
+  );
+}
+
+/** Snapshots written before versions existed read as "unknown", never as 0 (create). */
+function withCachedVersion(program: Program): Program {
+  const version: unknown = program.version;
+  const known = typeof version === "number" && Number.isSafeInteger(version) && version > 0;
+  return { ...program, version: known ? version : undefined };
+}
+
+export function parseCachedProgramDetail(rawJson: string): CachedProgramDetail | null {
+  try {
+    const parsed = JSON.parse(rawJson) as unknown;
+    if (
+      !isPlainRecord(parsed) ||
+      !isValidProgramEntry(parsed["program"]) ||
+      !Array.isArray(parsed["mesocycles"]) ||
+      !parsed["mesocycles"].every(isValidMesocycleEntry)
+    ) {
+      return null;
+    }
+    return {
+      program: withCachedVersion(parsed["program"] as Program),
+      mesocycles: parsed["mesocycles"] as CachedProgramDetail["mesocycles"],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function parseCachedCatalogSnapshot(
+  rawJson: string,
+  fallbackCachedAt: number,
+): CatalogSnapshot | null {
+  try {
+    const parsed = JSON.parse(rawJson) as unknown;
+    if (!isPlainRecord(parsed)) {
+      return null;
+    }
+    const muscleGroups = parsed["muscleGroups"];
+    const masterExercises = parsed["masterExercises"];
+    const overlays = parsed["overlays"];
+    const equipmentProfiles = parsed["equipmentProfiles"];
+    const pinnedNotes = parsed["pinnedNotes"];
+    if (
+      !Array.isArray(muscleGroups) ||
+      !Array.isArray(masterExercises) ||
+      !Array.isArray(overlays) ||
+      !Array.isArray(equipmentProfiles) ||
+      !Array.isArray(pinnedNotes)
+    ) {
+      return null;
+    }
+    if (
+      !muscleGroups.every(isValidMuscleGroupEntry) ||
+      !masterExercises.every(isValidMasterExerciseEntry) ||
+      !overlays.every(isValidOverlayEntry) ||
+      !equipmentProfiles.every(isValidEquipmentProfileEntry) ||
+      !pinnedNotes.every(isValidPinnedNoteEntry)
+    ) {
+      return null;
+    }
+    const cachedAtEpochMs = isFiniteNumber(parsed["cachedAtEpochMs"])
+      ? parsed["cachedAtEpochMs"]
+      : fallbackCachedAt;
+    return {
+      muscleGroups: muscleGroups as CatalogSnapshot["muscleGroups"],
+      masterExercises: masterExercises as CatalogSnapshot["masterExercises"],
+      overlays: overlays as CatalogSnapshot["overlays"],
+      equipmentProfiles: equipmentProfiles as CatalogSnapshot["equipmentProfiles"],
+      pinnedNotes: pinnedNotes as CatalogSnapshot["pinnedNotes"],
+      cachedAtEpochMs,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function parseCachedProgramsSnapshot(rawJson: string): readonly Program[] | null {
+  try {
+    const parsed = JSON.parse(rawJson) as unknown;
+    const programsCandidate = Array.isArray(parsed)
+      ? parsed
+      : isPlainRecord(parsed) && Array.isArray(parsed["programs"])
+        ? parsed["programs"]
+        : null;
+    if (programsCandidate === null || !programsCandidate.every(isValidProgramEntry)) {
+      return null;
+    }
+    return (programsCandidate as readonly Program[]).map(withCachedVersion);
+  } catch {
+    return null;
+  }
+}
+
+export async function loadCachedCatalogSnapshot(
+  db?: LiftLabDb,
+): Promise<Result<CatalogSnapshot | null, StorageError>> {
+  const targetResult = resolveDb(db);
+  if (!targetResult.ok) {
+    return targetResult;
+  }
+
+  try {
+    const record = await targetResult.value.appMeta.get(CATALOG_SNAPSHOT_META_KEY);
+    if (!record) {
+      return ok(null);
+    }
+    return ok(parseCachedCatalogSnapshot(record.value, record.updatedAt));
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "Unknown IndexedDB read failure";
+    return err(
+      makeError(
+        "STORAGE_READ_FAILED",
+        `Failed to load cached catalog snapshot: ${detail}`,
+        STORAGE_SOURCE,
+      ),
+    );
+  }
+}
+
+export async function saveCachedCatalogSnapshot(
+  snapshot: CatalogSnapshot,
+  db?: LiftLabDb,
+): Promise<Result<CatalogSnapshot, StorageError>> {
+  const targetResult = resolveDb(db);
+  if (!targetResult.ok) {
+    return targetResult;
+  }
+
+  const updatedAt = isFiniteNumber(snapshot.cachedAtEpochMs)
+    ? snapshot.cachedAtEpochMs
+    : Date.now();
+  const payload: CatalogSnapshot = {
+    ...snapshot,
+    cachedAtEpochMs: updatedAt,
+  };
+
+  try {
+    await targetResult.value.appMeta.put({
+      key: CATALOG_SNAPSHOT_META_KEY,
+      value: JSON.stringify(payload),
+      updatedAt,
+    });
+    return ok(payload);
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "Unknown IndexedDB write failure";
+    return err(
+      makeError(
+        "STORAGE_WRITE_FAILED",
+        `Failed to save cached catalog snapshot: ${detail}`,
+        STORAGE_SOURCE,
+      ),
+    );
+  }
+}
+
+export async function loadCachedProgramsSnapshot(
+  db?: LiftLabDb,
+): Promise<Result<readonly Program[] | null, StorageError>> {
+  const targetResult = resolveDb(db);
+  if (!targetResult.ok) {
+    return targetResult;
+  }
+
+  try {
+    const record = await targetResult.value.appMeta.get(PROGRAMS_SNAPSHOT_META_KEY);
+    if (!record) {
+      return ok(null);
+    }
+    return ok(parseCachedProgramsSnapshot(record.value));
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "Unknown IndexedDB read failure";
+    return err(
+      makeError(
+        "STORAGE_READ_FAILED",
+        `Failed to load cached programs snapshot: ${detail}`,
+        STORAGE_SOURCE,
+      ),
+    );
+  }
+}
+
+export async function saveCachedProgramsSnapshot(
+  programs: readonly Program[],
+  db?: LiftLabDb,
+): Promise<Result<readonly Program[], StorageError>> {
+  const targetResult = resolveDb(db);
+  if (!targetResult.ok) {
+    return targetResult;
+  }
+
+  const updatedAt = Date.now();
+  try {
+    await targetResult.value.appMeta.put({
+      key: PROGRAMS_SNAPSHOT_META_KEY,
+      value: JSON.stringify({
+        programs,
+        cachedAtEpochMs: updatedAt,
+      }),
+      updatedAt,
+    });
+    return ok(programs);
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "Unknown IndexedDB write failure";
+    return err(
+      makeError(
+        "STORAGE_WRITE_FAILED",
+        `Failed to save cached programs snapshot: ${detail}`,
+        STORAGE_SOURCE,
+      ),
+    );
+  }
+}
+
+export async function loadCachedProgramDetail(
+  programId: string,
+  db?: LiftLabDb,
+): Promise<Result<CachedProgramDetail | null, StorageError>> {
+  const targetResult = resolveDb(db);
+  if (!targetResult.ok) {
+    return targetResult;
+  }
+
+  try {
+    const record = await targetResult.value.appMeta.get(
+      `${PROGRAM_DETAIL_META_KEY_PREFIX}${programId}`,
+    );
+    return ok(record ? parseCachedProgramDetail(record.value) : null);
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "Unknown IndexedDB read failure";
+    return err(
+      makeError(
+        "STORAGE_READ_FAILED",
+        `Failed to load cached program detail: ${detail}`,
+        STORAGE_SOURCE,
+      ),
+    );
+  }
+}
+
+export async function deleteCachedProgramDetail(
+  programId: string,
+  db?: LiftLabDb,
+): Promise<Result<string, StorageError>> {
+  const targetResult = resolveDb(db);
+  if (!targetResult.ok) {
+    return targetResult;
+  }
+
+  try {
+    await targetResult.value.appMeta.delete(`${PROGRAM_DETAIL_META_KEY_PREFIX}${programId}`);
+    return ok(programId);
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "Unknown IndexedDB write failure";
+    return err(
+      makeError(
+        "STORAGE_WRITE_FAILED",
+        `Failed to delete cached program detail: ${detail}`,
+        STORAGE_SOURCE,
+      ),
+    );
+  }
+}
+
+export async function saveCachedProgramDetail(
+  programDetail: CachedProgramDetail,
+  db?: LiftLabDb,
+): Promise<Result<CachedProgramDetail, StorageError>> {
+  const targetResult = resolveDb(db);
+  if (!targetResult.ok) {
+    return targetResult;
+  }
+
+  try {
+    await targetResult.value.appMeta.put({
+      key: `${PROGRAM_DETAIL_META_KEY_PREFIX}${programDetail.program.id}`,
+      value: JSON.stringify(programDetail),
+      updatedAt: Date.now(),
+    });
+    return ok(programDetail);
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "Unknown IndexedDB write failure";
+    return err(
+      makeError(
+        "STORAGE_WRITE_FAILED",
+        `Failed to save cached program detail: ${detail}`,
         STORAGE_SOURCE,
       ),
     );

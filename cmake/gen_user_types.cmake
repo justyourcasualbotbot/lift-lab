@@ -28,6 +28,13 @@ foreach(_input_path IN LISTS _input_list)
   endif()
   file(RELATIVE_PATH _rel_path "${SOURCE_DIR}" "${_input_path}")
   file(READ "${_input_path}" _header_body)
+  # Strip includes of headers already inlined earlier in user_types.h so
+  # generated user_types.h remains 100% self-contained with zero src/ includes.
+  string(REGEX REPLACE
+    "(^|\n)[ \t]*#[ \t]*include[ \t]*[<\"](lift_core/core_types\\.hpp)[>\"][ \t]*(\r?\n|$)"
+    "\\1// Inlined above in user_types.h: #include <\\2>\\3"
+    _header_body "${_header_body}"
+  )
   string(APPEND _out_content "\n// --- Begin re-export from ${_rel_path} ---\n")
   string(APPEND _out_content "${_header_body}")
   if(NOT _header_body MATCHES "\n$")

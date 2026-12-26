@@ -246,3 +246,251 @@
   - Pin hygiene: all 4 `ws-base-libs` pinned to exact tags + 40-char commit SHAs in `deps.json` (`ws-error-cpp23 v0.2.0`, `ws-bus-cpp23 v0.2.0`, `ws-config-cpp23 v0.2.0`, `ws-error-typescript v0.1.0`) and `ui/package.json` + `ui/pnpm-workspace.yaml` + `ui/pnpm-lock.yaml`; zero unmerged extension branches; `libs/base/` workshop empty; legacy pre-suffix repos (`ws-error`, `ws-eventbus`, `ws-config`) marked superseded for archival.
 - **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-09`).
 - **Stage `0.3` / Phase 0 Status:** **STAGE 0.3 CLOSED (Gates 1–4 PASS)** — opening Phase 0 PR (`dev → main`) for lead merge & `phase/0` annotated tag prior to starting **Phase 1 / Stage `1.1`**.
+
+---
+
+### Task `1.1.1` — Canonical Protobuf Domain & Catalog API Schemas
+- **Outcome:** Complete (Gates 1–2 passed).
+- **Changes:**
+  - Created `schemas/proto/domain.proto` (`liftlab.v1`) defining 19 domain enums and 25 messages covering the two-tier exercise registry, equipment setup profiles, two-tier notes, program/mesocycle/schedule models, muscle-group balance state, unified `PerformedSet` clusters, workout sessions, and HITL recommendations, with explicit proto3 `optional` presence on all nullable scalars.
+  - Created `schemas/proto/catalog_api.proto` (`liftlab.v1`) defining 26 request/response and validation error envelopes for registry and program/mesocycle CRUD.
+  - Deterministically regenerated C++/TS bindings and `docs/api_projection.md` offline via `WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh`.
+- **Verification:**
+  - `WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh` (x2 determinism check): PASS (3 C++ units, 3 TS modules, byte-identical outputs).
+  - `./scripts/build.sh debug && ./scripts/test.sh debug`: PASS (20/20 tests).
+  - `./scripts/lint_ui.sh && ./scripts/test_ui.sh unit`: PASS (Biome 22 files, `tsc --noEmit`, 13/13 Vitest unit tests).
+- **Handoff:** `tmp/handoff/1.1.1.md`
+
+---
+
+### Task `1.1.2` — Pure Zero-I/O `lift_core` Domain Library & Stage `1.1` User Test Checklist (2026-12-09)
+- **Implemented:** Created `src/core/lift_core/` (`lift_core` / `lift_lab::core`, C++23 static library linking `PUBLIC ws::error` only) with `core_types.hpp`, `validators.hpp`/`.cpp`, `metrics.hpp`/`.cpp`, and `balance.hpp`/`.cpp`, wired into `CMakeLists.txt` for both native and Emscripten WASM presets.
+- **Coverage:** Added `tests/cpp/lift_core_domain_test.cpp` (12 new Catch2 test cases covering append-only `MasterExercise`, all structural types, benchmark eligibility & optional starting weight, unified `PerformedSet` / `SetClusterEntry` intensifier rules, `ScheduleAdjustment` kinds/modes/calendar dates, e1RM, untimed `nullopt` vs timed `avg_rep_time_sec`, `kg`/`lb` load quantization, and rolling 7-day + planned program muscle-group balance guardrails) and `tests/stage_1_1_user_test.md`.
+- **Verification:** `debug` (32/32), `wasm` (`liblift_core.a` clean), `asan` (32/32), `tsan` (32/32), `clang-debug` (32/32), and `lint_cpp.sh` (`clang-format` + `clang-tidy --warnings-as-errors='*'`) all passed with 0 warnings, 0 leaks, and 0 races. Handoff: `tmp/handoff/1.1.2.md`.
+
+---
+
+## Stage `1.1` Gates 1–3 Closure (`2026-12-09`)
+
+- **Deliverables on `dev`:** `2c6cb48` (`1.1.1`: `domain.proto`, `catalog_api.proto`, deterministic `docs/api_projection.md`) and `1ef540d` (`1.1.2`: zero-I/O C++23/WASM `lift_core`, `lift_core_domain_test.cpp`, `tests/stage_1_1_user_test.md`).
+- **Gate 1 — Build & Lint:** **PASS** — Offline `gen_proto.sh` (`buf lint` + 3 C++ units + 3 TS modules + clean diff), GCC `debug`, Clang `clang-debug`, Emscripten `wasm` (`build/wasm/src/core/lift_core/liblift_core.a`, `373K`, 0 warnings), `scripts/lint_cpp.sh` (`clang-format` 23 files + `clang-tidy` 13 TUs `--warnings-as-errors='*'`), `scripts/lint_ui.sh` (Biome 22 files + strict `tsc --noEmit`), and `scripts/build_ui.sh` (`136.69 KiB` gzipped `≤ 500 KiB`) all green.
+- **Gate 2 — Domain Unit Tests:** **PASS** — `32/32` Catch2 tests (`12` new `lift_core` suites + `20` Phase 0 suites) and `13/13` Vitest unit tests passed.
+- **Gate 3 — Multi-Toolchain, Sanitizers & WASM Parity:** **PASS** — `debug` (`32/32`), `asan` (`32/32`, 0 leaks/UB), `tsan` (`32/32`, 0 races), `clang-debug` (`32/32`, `0.12 s`), `wasm` (`liblift_core.a`) + `scripts/test_wasm_parity.sh` all green.
+- **Stage `1.1` Status:** **Gates 1–3 PASS** — paused at **Stage `1.1` Gate-4 Token-Check Pause**, ready for Gate-4A cold-consumer sandbox & checklist execution (`tests/stage_1_1_user_test.md`) on lead go-ahead.
+
+---
+
+## Stage `1.1` Gate 4 Closure (`2026-12-09`)
+
+- **Gate 4A (Testing & Blind Cold-Consumer Sandbox Sub-Agent):** **PASS** across all checklist pillars (`P1`, `P2`, `P3`), native & Emscripten WASM standalone consumer builds, native-vs-WASM parity diff, and interactive REPL (`tmp/handoff/gate4_stage_1_1.md`):
+  - Offline double-run `./scripts/gen_proto.sh` (`--network=none`): `10/10` files + `docs/api_projection.md` byte-identical (`sha256sum -c` OK).
+  - Native `debug` (`0.12 s`), `asan` (`0.78 s`), `tsan` (`0.54 s`), `clang-debug` (`0.12 s`): `32/32` Catch2 tests passed (`0` warnings/leaks/UB/races); `wasm` `liblift_core.a` (`373K`, `0` warnings); `./scripts/lint_cpp.sh` clean.
+  - Blind Cold-Consumer Sandbox (`tmp/sandbox/stage_1_1/`): standalone C++23 CMake consumer linking ONLY `lift_lab::core` (`0` SQLite/Boost/Protobuf symbols via `ldd`/`nm -u`) compiled cleanly on native GCC 15.2 and Emscripten WASM (`lift_core_sandbox.wasm` `266K`), with **byte-for-byte identical** `--demo` output between native and Node WASM and passing interactive REPL across all 6 invariant/math/balance categories.
+  - Non-blocking polish items noted for future maintenance: `if(COMMAND lift_lab_enable_warnings)` guard in `src/core/lift_core/CMakeLists.txt`, two header doc notes (`validators.hpp`, `balance.hpp`), and future benchmark-slot `default_intensifier` confirmation.
+- **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-09`).
+- **Stage `1.1` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `1.2` — `persistence` & `catalog_program` C++23 Systems** (`1.2.1` → `1.2.2` → `1.2.3`).
+
+---
+
+### Task `1.2.1` — `persistence` C++23 System (SQLite WAL, Migrations, Repositories, Tenant Isolation) (`2026-12-09`)
+- **Handoff:** `tmp/handoff/1.2.1.md`
+- **Deliverables:**
+  - Pinned `SQLite3` (`3.46.1`, `min_version: 3.45.0`) in `deps.json` (validated against `schemas/deps.schema.json`) and resolved `SQLite::SQLite3` in `cmake/Dependencies.cmake` (host-only, skipped under Emscripten).
+  - Authored `migrations/0001_initial.sql` (16 tables: `schema_migrations`, global `muscle_groups` & `master_exercises` with DB-level `BEFORE UPDATE`/`BEFORE DELETE` `RAISE(ABORT)` append-only triggers, plus 13 `user_id`-scoped tables with covering `(user_id, ...)` indexes including normalized `performed_set_clusters`).
+  - Implemented `lift_lab::persistence` (`src/systems/persistence/{persistence_types.hpp, sqlite_store.{hpp,cpp}, persistence_system.{hpp,cpp}}`, target `lift_lab::persistence_system`) enforcing SQLite WAL + foreign keys + busy timeout, thread-safe mutex serialization, 21 `ws::Bus` request/reply handlers, WAL checkpointing, strict `user_id`-scoped JSON export, and bus events (`MigrationApplied`, `PersistenceStarted`, `WalCheckpointed`).
+  - Authored standalone Catch2 suite `tests/cpp/persistence_system_test.cpp` covering migration idempotency, append-only triggers & API enforcement, lossless round-trips, multi-user `user_id` isolation, concurrent TSan safety, and the 1-year volume/latency budget.
+- **Self-Verify (Gates 1–2):** **PASS** — `debug` (`38/38`, `0.26s`), `clang-debug` (`38/38`, `0.26s`), `asan` (`38/38`, `1.12s`, 0 leaks/UB), `tsan` (`38/38`, `1.15s`, 0 races), `wasm` (0 warnings), and `lint_cpp.sh` (`clang-format` 29 files + `clang-tidy` 16 TUs) all clean.
+- **1-Year Budget Measurements (200 sessions / 4,000 sets / 5,000 clusters):** SQLite footprint **1.45 MB** (`<= 30 MB` CI / `< 15 MB` target); analytics window query **2.92 ms** (90d) / **11.46 ms** (365d) in `debug` (`9.67 ms` / `36.36 ms` in `asan`; `20.42 ms` / `82.04 ms` in `tsan` — all `< 150 ms`).
+
+---
+
+### Task `1.2.2` — `catalog_program` C++23 System & Baseline Exercise Seed (`2026-12-09`)
+- **Handoff:** `tmp/handoff/1.2.2.md`
+- **Deliverables:**
+  - Authored deterministic baseline seed `config/master_exercises_seed.json` (`14` canonical muscle groups, `32` append-only master exercises: `15` benchmark-eligible, `17` non-benchmarkable; all validated via `lift_core::validate_master_exercise`).
+  - Implemented `lift_lab::catalog_program` (`src/systems/catalog_program/{catalog_program_types.hpp, catalog_program_system.{hpp,cpp}}`, target `lift_lab::catalog_program_system` — zero link to `persistence_system` or `SQLite3`, bus-only via `persistence_types.hpp`) with all 12 `ws::Bus` request/reply handlers, startup idempotent seeding, default `EquipmentSetupProfile` auto-population on program slots, benchmark eligibility & `default_intensifier == kNone` enforcement, mesocycle progression loop (`Initial → Intense → Deload → Benchmark → Initial`), `planned_balance` computation via `lift_core`, and 8 typed bus events.
+  - Authored standalone Catch2 suite `tests/cpp/catalog_program_system_test.cpp` (8 test suites against an in-process `ws::Bus` with simulated in-memory persistence handlers).
+- **Self-Verify (Gates 1–2):** **PASS** — `debug` (`46/46`, `0.29s`), `clang-debug` (`46/46`, `0.29s`), `asan` (`46/46`, `1.40s`, 0 leaks/UB), `tsan` (`46/46`, `1.44s`, 0 races), `wasm` (0 warnings), and `lint_cpp.sh` (`clang-format` 33 files + `clang-tidy` 18 TUs) all clean.
+
+---
+
+### Task `1.2.3` — App & Transport HTTP/Protobuf Wiring, Full-App Integration Tests & Stage `1.2` Checklist (`2026-12-09`)
+- **Handoff:** `tmp/handoff/1.2.3.md`
+- **Deliverables:**
+  - Pinned `Protobuf` (`3.21.12`, `min_version: 3.21.0`) in `deps.json` & `cmake/Dependencies.cmake`; added host-only `lift_lab::proto` library (`SYSTEM PUBLIC` `generated/cpp`) and updated `cmake/gen_user_types.cmake` so generated `user_types.h` re-exports `core_types`, `config_types`, `transport_types`, `persistence_types`, and `catalog_program_types` with zero `src/` include leakage.
+  - Wired `PersistenceSystem` & `CatalogProgramSystem` into `src/app/app_api.cpp` (start order: `config → persistence → catalog_program → transport`; strict reverse shutdown after `bus->stop_and_drain()`; `data_dir_override → LIFT_LAB_DATA_DIR → "data"`; 4-system `summarize_health`).
+  - Implemented all 12 `/api/v1/*` HTTP/Protobuf routes (`src/systems/transport/routes_catalog.{hpp,cpp}` + `transport_system.cpp`) with canonical `application/x-protobuf` + `application/json` ProtoJSON negotiation, `X-Correlation-Id` echo/bus propagation, cross-tenant `403` enforcement, `413` payload limits, `504` bus timeout mapping, and structured `CatalogApiErrorResponse` + `FieldValidationError[]`.
+  - Copied `/work/migrations` → `/app/migrations` in `deploy/Dockerfile.runtime`; added `./scripts/test.sh integration` shortcut; updated `tests/cpp/app_boundary_test.cpp`; authored `tests/cpp/phase1_integration_test.cpp` (2 full-app integration suites labeled `integration`) and `tests/stage_1_2_user_test.md`.
+- **Self-Verify (Gates 1–2):** **PASS** — `debug` (`48/48`, `0.34s`), `integration` (`2/2`, `0.05s`), `clang-debug` (`48/48`, `0.34s`), `asan` (`48/48`, `1.76s`, 0 leaks/UB), `tsan` (`48/48`, `1.54s`, 0 races), `wasm` (0 warnings), `lint_cpp.sh` (`clang-format` 36 files + `clang-tidy` 20 TUs), and live `deploy/Dockerfile.runtime` (`193 MB`, `/app/migrations`, `healthy_systems: 4`, 14 muscle groups / 32 master exercises) all clean.
+
+---
+
+## Stage `1.2` Gates 1–3 Closure (`2026-12-09`)
+
+- **Deliverables on `dev`:** `f69a580` (`1.2.1`: SQLite WAL `persistence` + 1-year volume/latency budget test), `8b7bb5c` (`1.2.2`: `catalog_program` + `14`/`32` baseline exercise seed), and `1.2.3` (`app_api.cpp`, 12 `/api/v1/*` HTTP/Protobuf+ProtoJSON routes, `Dockerfile.runtime` `/app/migrations`, `phase1_integration_test.cpp`, `tests/stage_1_2_user_test.md`).
+- **Gate 1 — Build & Lint:** **PASS** — Offline `gen_proto.sh` (`--network=none`, zero diff), `debug`, `clang-debug`, `wasm` (0 warnings), `scripts/lint_cpp.sh` (`clang-format` 36 files + `clang-tidy` 20 TUs `--warnings-as-errors='*'`), `scripts/lint_ui.sh` (Biome 22 files + strict `tsc --noEmit`), and `scripts/build_ui.sh` (`136.69 KiB` gzipped `≤ 500 KiB`) all green.
+- **Gate 2 — Unit & Budget Tests:** **PASS** — `48/48` Catch2 tests (`persistence` incl. 1-year **1.45 MB** SQLite footprint `≤ 30 MB` and **2.92 ms** 90d / **11.46 ms** 365d window queries `< 150 ms`; `catalog_program` standalone against simulated persistence; `lift_core`; `config`; `transport`; `app_boundary`) and `13/13` UI Vitest unit tests passed.
+- **Gate 3 — Full-App Integration, Multi-Toolchain, Sanitizers & Runtime Image:** **PASS** — `./scripts/test.sh integration` (`2/2`, `0.04s`), `asan` (`48/48`, `1.76s`, 0 leaks/UB), `tsan` (`48/48`, `1.54s`, 0 races), `clang-debug` (`48/48`, `0.34s`), `wasm` + `scripts/test_wasm_parity.sh` (`3/3`), and live `deploy/Dockerfile.runtime` (`193 MB` `< 250 MB`, non-root `liftlab`, serving `/health` + `/api/v1/registry/*`) all green.
+- **Stage `1.2` Status:** **Gates 1–3 PASS** — paused at **Stage `1.2` Gate-4 Token-Check Pause**, ready for Gate-4A execution of `tests/stage_1_2_user_test.md` + Blind Cold-Consumer HTTP/Protobuf CLI Sandbox on lead go-ahead.
+
+---
+
+## Stage `1.2` Gate 4 Closure (`2026-12-10`)
+
+- **Gate 4A (Testing & Blind Cold-Consumer HTTP/Protobuf Sandbox Sub-Agent):** **PASS** across all checklist pillars (`Prereqs`, `P1.1`, `P1.2`, `P2.1`, `P2.2`, `P3.1`) and blind cold-consumer cross-language sandbox tests (`tmp/handoff/gate4_stage_1_2.md`):
+  - `deps.json` valid (`Catch2`, `nlohmann_json`, `Boost`, `SQLite3`, `Protobuf`); offline `gen_proto.sh` clean (`6.11 s`, zero diff).
+  - Native `debug` (`0.34 s`), `clang-debug` (`0.34 s`), `asan` (`1.85 s`, 0 leaks/UB), `tsan` (`1.55 s`, 0 races): `48/48` Catch2 passed each; `wasm` `liblift_core.a` clean; `lint_cpp.sh` clean (`36` fmt + `20` tidy TUs); `./scripts/test.sh integration` `2/2` (`0.04 s`); 1-year persistence budget Test `#37` passed in `0.08 s` (`debug`) / `0.21 s` (`asan`) / `0.45 s` (`tsan`).
+  - Slim runtime container (`deploy/Dockerfile.runtime`): `193 MB` unpacked / `48.21 MiB` compressed (`< 250 MB`), `uid=999(liftlab)`, zero build toolchains, `/app/migrations/0001_initial.sql` present, all 4 live HTTP probes passed (`/health` `healthy_systems: 4`, `/api/v1/registry/muscle-groups` `14` items, `/api/v1/registry/exercises` `4371 B` binary Protobuf, `/api/v1/programs?user_id=other_user` `403`).
+  - Blind Cold-Consumer Sandbox (`tmp/sandbox/stage_1_2/`): Node 24 ESM + `@bufbuild/protobuf` v2 CLI passed `13/13` `--demo` checks (all 12 `/api/v1/*` routes over binary `application/x-protobuf` + ProtoJSON parity + `CatalogApiErrorResponse` on `403`/`404`/`409`/`422` + `SIGTERM` restart SQLite WAL persistence) and scripted interactive REPL; `~/.portmap/registry.json` untouched and working tree clean.
+  - Non-blocking polish items logged for future cleanup: `.dockerignore` build-context exclusions, `ListExercisesResponse.pinned_notes` active-only doc note, `kNone` / `,slot_index=` error-string wording, and case-insensitive `-R` filter in `tests/stage_1_2_user_test.md`.
+- **Gate 4B (Lead Verification):** **SIGNED OFF / PASSED** (`2026-12-10`).
+- **Stage `1.2` Status:** **FULLY CLOSED (Gates 1–4 PASS)**. Proceeding to **Stage `1.3` — Desktop Authoring UI (`/registry`, `/programs`)** (Phase 1 Final Stage).
+
+---
+
+### Task `1.3.1` — Shared TS Protobuf HTTP Client, Error Display Map, Dexie v1 Cache & `catalogStore` (`2026-12-10`)
+- **Handoff:** `tmp/handoff/1.3.1.md`
+- **Deliverables:**
+  - Created clean domain projection types (`ui/src/api/types.ts`, zero `generated/proto` imports), typed `ws-error-typescript` display map with mandatory fallback arm (`ui/src/api/errorMap.ts`), and canonical binary Protobuf HTTP client (`ui/src/api/client.ts` — sole module importing `@/generated/proto/*_pb`, covering all 12 `/api/v1/*` routes with `X-Correlation-Id`, `AbortController` timeout, and Protobuf + JSON/text error decoding).
+  - Extended Dexie v1 (`ui/src/storage/db.ts`, schema version `1` preserved) with defensive `appMeta` read-through snapshot cache helpers (`loadCachedCatalogSnapshot`/`saveCachedCatalogSnapshot`, `loadCachedProgramsSnapshot`/`saveCachedProgramsSnapshot`).
+  - Implemented pessimistic Zustand store (`ui/src/stores/catalogStore.ts`) with 4-state UX modeling, live/cache fallback on network/timeout errors, and pure selectors (`selectResolvedExercises`, `selectDefaultEquipmentProfile`, `selectMuscleGroupById`).
+  - Authored Vitest L1 contract suite (`ui/tests/catalog_contract.test.ts`, `9/9` suites testing real `@bufbuild/protobuf` binary wire payloads across all 12 routes, error decoding/fallback arm, pessimistic store mutations, and selectors).
+- **Self-Verify (Gates 1–2):** **PASS** — `gen_proto.sh` (`--network=none`) clean; `lint_ui.sh` (`biome` 27 files + strict `tsc --noEmit`) clean; `build_ui.sh` **`136.70 KiB`** gzipped (`≤ 500 KiB`); `test_ui.sh unit` `22/22` passed in `203 ms`.
+
+---
+
+### Task `1.3.2` — Desktop `/registry` View, Collapsed Equipment Setup Profiles & Vitest L2 Tests (`2026-12-10`)
+- **Handoff:** `tmp/handoff/1.3.2.md`
+- **Deliverables:**
+  - Implemented Desktop `/registry` route (`ui/src/routes/registry.tsx`), `ExerciseList` (`ui/src/components/registry/ExerciseList.tsx`), `EquipmentProfileAccordion` (`ui/src/components/registry/EquipmentProfileAccordion.tsx`), `CustomExerciseForm` (`ui/src/components/registry/CustomExerciseForm.tsx`), and `formatters.tsx`, wired `/registry` into `ui/src/main.tsx`.
+  - Enforced append-only master exercise invariant (Archive/Restore overlay toggle only, zero Delete controls), collapsed-by-default equipment setup profiles (`aria-expanded="false"` with default profile summary chip + inline setup profile & pinned note management), pessimistic mutations with inline `formatCatalogError()` alerts, all 4 UX states (`loading`/`empty`/`populated`/`error` + unknown error fallback), and semantic Light/Dark WCAG 2.2 AA tokens (`min-h-11`).
+  - Authored Vitest L2 accessibility & view suite (`ui/tests/registry_view.test.tsx`, `10/10` new tests).
+- **Self-Verify (Gates 1–2):** **PASS** — `lint_ui.sh` (`biome` 33 files + strict `tsc --noEmit`, zero proto boundary violations) clean; `build_ui.sh` **`179.73 KiB`** gzipped (`≤ 500 KiB`); `test_ui.sh unit` `32/32` passed in `201 ms`.
+
+---
+
+### Task `1.3.3` — Desktop `/programs` & `/programs/$programId` Builder, Live Muscle-Group Balance Preview, Playwright L3 E2E & Stage `1.3` Checklist (`2026-12-10`)
+- **Handoff:** `tmp/handoff/1.3.3.md`
+- **Deliverables:**
+  - Implemented `MuscleBalanceStrip` (`ui/src/components/programs/MuscleBalanceStrip.tsx`, custom Tailwind/SVG HTML bars with `computeLocalPlannedBalance` local fallback + authoritative server `previewProgramBalance`), `SplitDayEditor` (`ui/src/components/programs/SplitDayEditor.tsx`, muscle-group-first active exercise picker, auto-populated collapsed `EquipmentSetupProfile`, warm-ups, structural types/superset badges, rep range/pool, optional `startingWeightKg`, benchmark guardrail enforcing `standard + none + isBenchmarkEligible`), and `ProgramBuilder` (`ui/src/components/programs/ProgramBuilder.tsx`, pessimistic `createOrUpdateProgram` + `advanceMesocyclePhase` with inline `formatCatalogError()` alerts).
+  - Implemented `/programs` (`ui/src/routes/programs.tsx`) and `/programs/$programId` (`ui/src/routes/programs.$programId.tsx`) with all 4 UX states (`loading`/`empty`/`populated`/`error` + unknown error fallback), wired into `ui/src/main.tsx`.
+  - Authored Vitest L2 suite (`ui/tests/program_builder.test.tsx`, `11/11` new tests), live Playwright L3 Desktop/Mobile authoring & Light/Dark visual E2E suite (`ui/tests/e2e/phase1_desktop_authoring.spec.ts`, parallel-safe unique per-run tags), and `tests/stage_1_3_user_test.md`.
+- **Self-Verify (Gates 1–2 + Live L3 E2E):** **PASS** — `lint_ui.sh` (`biome` 40 files + strict `tsc --noEmit`, zero proto boundary violations) clean; `build_ui.sh` **`191.91 KiB`** gzipped (`≤ 500 KiB`); `test_ui.sh unit` **`43/43`** passed in `200 ms`; live Playwright L3 E2E **`12/12`** passed in `2.9 s` (`phase0_offline_boot` `6/6` + `phase1_desktop_authoring` `6/6`).
+
+---
+
+## Stage `1.3` / Phase 1 Gates 1–3 Closure (`2026-12-10`)
+
+- **Deliverables on `dev`:** `078a396` (`1.3.1`: TS binary Protobuf client, `errorMap`, Dexie v1 cache, `catalogStore`), `0d04776` (`1.3.2`: Desktop `/registry` view + collapsed setup profiles), and `1.3.3` (`/programs` & `/programs/$programId` builder, `MuscleBalanceStrip`, Playwright L3 E2E, `tests/stage_1_3_user_test.md`).
+- **Gate 1 — Build & Lint:** **PASS** — Offline `gen_proto.sh` (`--network=none`, zero diff), `scripts/lint_ui.sh` (`biome` 40 files + strict `tsc --noEmit`, zero `generated/proto` leakage), and `scripts/build_ui.sh` (**`191.91 KiB`** gzipped `≤ 500 KiB` budget; hidden sourcemaps) all green.
+- **Gate 2 — Unit & Contract Tests:** **PASS** — `43/43` Vitest L1/L2 tests (`5/5` files in `192 ms`) and `48/48` C++23 Catch2 tests (`0.37 s`) passed.
+- **Gate 3 — Full-Stack Integration & Live Playwright L3 E2E:** **PASS** — `./scripts/test.sh integration` (`2/2`, `0.04 s`), `scripts/test_wasm_parity.sh` (`3/3`), and live Playwright L3 E2E against real `lift-lab-server` (`12/12` passed in `2.9 s` across Desktop `1440×900` & Mobile `390×844` Light/Dark, zero console/page errors, zero horizontal overflow).
+- **Stage `1.3` / Phase 1 Status:** **Gates 1–3 PASS** — paused at **Stage `1.3` / Phase 1 Gate-4 Token-Check Pause**, ready for Gate-4A live browser + visual screenshot + Phase 1 regression verification (`tests/stage_1_3_user_test.md`) on lead go-ahead.
+
+---
+
+## Stage `1.3` / Phase 1 Gate 4A Pass & Spec Sync Reconciliation (`2026-12-10` / `2026-12-25`)
+
+- **Post-Stage-`1.1` Audit Polish Retroactive Log (`2026-12-09`, `ca3b8cc` on `dev`):** Landed the three Stage `1.1` cold-consumer audit items prior to Stage `1.2`: guarded `lift_lab_enable_warnings` in `src/core/lift_core/CMakeLists.txt` with a standalone `-Wall -Wextra -Werror` fallback, documented `validate_master_exercise_append_only` mismatched-ID and `compute_planned_program_balance` `kNeverHitDays` contracts, and restricted `is_benchmark == true` slots to `default_intensifier == kNone` (`docs/project_understanding.md`, `validators.cpp`, Catch2 & sandbox verified).
+- **Stage `1.3` / Phase 1 Gate 4A — PASS (`2026-12-10`, `dev @ 95030dc`, report `tmp/handoff/gate4_stage_1_3.md`):**
+  - Executed `tests/stage_1_3_user_test.md` across Pillars 1–3 with **zero blockers** and full host/repo/Docker hygiene (`~/.portmap/registry.json` SHA-256 unchanged, zero lingering containers/images, zero stray `*.db*`):
+    - C++23 / Protobuf full regression: offline `gen_proto.sh` (`0` diff), `debug` (`0.36 s`), `clang-debug` (`0.35 s`), `asan` (`1.88 s`, `0` leaks/UB), `tsan` (`1.58 s`, `0` races) all `48/48` Catch2; `wasm` clean; `lint_cpp.sh` (`36` fmt + `20` tidy TUs) clean; `test.sh integration` `2/2` (`0.05 s`).
+    - 1-year persistence budget (Test `#37`): `1.45 MB` footprint (`≤ 30 MB` CI / `< 15 MB` target), `4.34 ms` (90d) / `16.44 ms` (365d) queries (`< 150 ms` CI / `< 50 ms` target).
+    - Frontend & E2E: `lint_ui.sh` (`40` files, `@/generated/proto/*` confined to `ui/src/api/client.ts`); gzipped bundle **`191.91 KiB`** (`≤ 500 KiB`, hidden `.js.map` verified); Vitest **`43/43`** (`193 ms`); live Playwright L3 E2E **`12/12`** (`2.7 s`).
+    - Slim runtime container (`deploy/Dockerfile.runtime`): `194 MB` unpacked / `48.44 MiB` compressed (`< 250 MB`), non-root `uid=999(liftlab)`, zero build toolchains, live probes `/health` (`4/0`), `/api/v1/registry/*`, `/registry`, `/programs` all HTTP `200`.
+    - Visual walkthrough: all 6 Light/Dark screenshots (`1440×900` Desktop & `390×844` Mobile across `/registry` & `/programs/$programId`) visually inspected (`0` console/page errors, `0 px` overflow, `minControlHeightPx = 44 px`); 4 minor non-blocking UX polish items recorded in `tmp/handoff/gate4_stage_1_3.md`.
+    - Phase 1 Library Lifecycle & Pin Hygiene: all 4 `deps.json` `external_libs` exact-pinned by tag + 40-char SHA, all 20 `ui/package.json` deps exact-pinned, `libs/base/` empty.
+- **Canonical Spec Sync & Workflow/Memory-Guard Alignment (`2026-12-19` / `2026-12-25`):**
+  - Synced all 5 project tech specs in `docs/` (`base_tech_spec.md`, `cpp23_tech_spec.md`, `system_architecture_spec.md`, `typescript_tech_spec.md`, `web_ui_tech_spec.md`) and aligned `docs/testing_spec.md`, `docs/project_plan.md`, `docs/agent_workflow.md`, `README.md`, `tests/stage_*_user_test.md`, `.dockerignore`, `deploy/Dockerfile.runtime`, `deploy/compose.yaml`, and `.github/workflows/ci-deep.yml` for: (1) `~/skills/global/AGENTS.md` model routing & cross-model review rules; (2) `memory-guard` (`memguard`) + explicit Docker `--resource memory=...` / `--memory` / `mem_limit` / `CMAKE_BUILD_PARALLEL_LEVEL` caps + `.dockerignore`; (3) optional Gate 3.5 External Review (`external-code-review`) & Gate 4A/4B cold-reader deliverable-doc checks (without re-running automated Gate 1–3 suites); (4) `web_ui_tech_spec.md` §10.6 6-band D22 Multi-Display Contract & `/ui-design-blueprint` ahead of Phases 2–5 UI stages; and (5) `docs/git_workflow.md` §7 Lead-only `main` merge authority.
+- **Current Gate Status:** **Stage `1.3` / Phase 1 Gate 4A PASSED (`2026-12-10` pre-sync baseline) — awaiting Gate 4B lead sign-off** (and lead decision on whether to run the post-sync Gate-4A delta — optional Gate 3.5 `run`/`skip`, D22 Classes `1, 2, 3a, 3b, 5` resize spot-checks, and cold-reader doc check — or proceed directly to Gate 4B sign-off, Phase 1 PR `dev → main`, and `phase/1` tag).
+
+---
+
+## Stage `1.4` Opened — Pre-Phase-2 Audit Remediation (`2026-12-26`)
+
+- **Trigger:** Full read-only audit of `dev @ 95030dc` (main agent + two Neon `xhigh` auditors), with the main defects reproduced on scratch data. The lead instructed that every finding is fixed before Phase 2.
+- **Scope & briefs:** `docs/project_plan.md` Stage `1.4`, tasks `1.4.1`–`1.4.6`.
+- **Lead decisions:** new `Mesocycle` per cycle, linked by program and `cycle_number`; stale `Program` saves rejected, newest wins for notes, profiles, and overlays; a superset is 2+ consecutive exercises.
+- **Correction:** CI Deep Gate has never been green (4 of 4 runs failed): in the last three every listed job passed but the reusable Fast Gate never started.
+
+---
+
+### Task `1.4.1` — Deployment, CI & Dev Scripts (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.1.md`
+- **Deliverables:** LAN HTTPS works (certificate issued for the required `LIFT_LAB_LAN_HOST`, `default_sni` for clients that connect by IP); CSP, no HSTS; read-only containers without capabilities, root-owned `/app`, no source maps, pinned images; separate CI concurrency groups so the Fast Gate runs inside the Deep Gate; runtime image booted in CI; dev scripts joined by the `lift-lab-dev` network; `README.md` and `docs/services.md` corrected.
+- **Self-Verify:** **PASS** — TLS verified against the exported root by IP and hostname; zero CSP errors in Chromium; `actionlint` clean. The CI fix still needs a GitHub run.
+
+---
+
+### Task `1.4.2` — Data Integrity: Persistence, Catalog & Core (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.2.md` (error codes, field paths, contract)
+- **Deliverables:** `Program.version` compare-and-set (`409 version_conflict`, migration `0002`); new `Mesocycle` row per cycle with full history in the API and export; newest-wins writes with `kept_newer`; edited seed entries no longer stop startup (append-only row kept, conflict reported); archived and effective-name filtering; reference checks; superset rule and bounds in `lift_core`; WAL and migration-directory checks; sanitizer timeouts.
+- **Self-Verify:** **PASS** — `debug` `68/68`, `wasm` build, `lint_cpp`. Sanitizers run at Gate 3.
+- **Carried into `1.4.4`:** a save that omits or replaces the active mesocycle must be rejected.
+
+---
+
+### Task `1.4.3` — Service Worker & UI Test Foundation (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.3.md`
+- **Deliverables:** content-hashed cache per build with all-or-nothing install; live data never intercepted; "Update ready" banner with unsaved-changes guard (`ui/src/pwa/unsavedChanges.ts`); sticky header, `dvh`, contrast and preference fixes; Testing Library, `jsdom`, and `fake-indexeddb` pinned.
+- **Self-Verify:** **PASS** — unit `66/66`; E2E `20/20` including a two-build deploy test; bundle `193.38 KiB`.
+
+---
+
+### Task `1.4.4` — Transport, App & Config Hardening (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.4.md`
+- **Deliverables:** Host allow-list, Origin and `Sec-Fetch-Site` checks, and required `Content-Type` on writes; requests handled on a bounded worker pool with `/health` always answered; own deadline for response writes; bounded WebSocket queue; per-segment path decoding; generic `5xx` bodies with details on stderr; no `*.map`; transport stops before the bus; paths resolved from the app root; an active mesocycle can no longer be dropped or replaced by a save.
+- **Self-Verify:** **PASS** — `debug`, `clang-debug`, `asan`, `tsan` `91/91` each; `lint_cpp` clean.
+
+---
+
+### Task `1.4.5` — Store, Client & Offline Cache Correctness (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.5.md`
+- **Deliverables:** program versions, `VERSION_CONFLICT`, and `keptNewer` in the client; complete lists only in Dexie, single programs merged; stale responses dropped and committed writes kept; encoding errors release the form; cached data labelled as cache for catalog, list, and detail; `api_base_path` honoured; proto imports limited to `src/api/**`.
+- **Self-Verify:** **PASS** — unit `97/97`; bundle `195.34 KiB`; live store check against the real server.
+
+---
+
+### Task `1.4.6` — Program Builder & Registry UX (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.6.md`; hand test `tests/stage_1_4_user_test.md`
+- **Deliverables:** leave guard with in-page dialog and browser warning; Advance blocked while there are unsaved changes; version-conflict and newer-version messages that keep the draft; number fields that hold raw text and validate on blur; superset checks; "No setup profile" kept; cycle number and past cycles; kg/lb entry without drift; field-linked errors; cached and view-only states; unused placeholders removed.
+- **Self-Verify:** **PASS** — unit `132/132`; E2E `36/36` twice on one database; bundle `204.04 KiB`. The main agent replayed the audit reproductions in Chromium: all fixed.
+
+---
+
+## Stage `1.4` — Cross-Model Review Fixes & Gate 3 (`2026-12-26`)
+
+- **Reviews (Neon `xhigh`, read-only):** server half `418c364..d9e924e`: 2 minor findings. UI half `418c364..c50704b`: 3 major, 7 minor. No blockers. All fixed by the main agent, each UI finding with a regression test (11 of 12 new checks confirmed failing on the old code).
+- **Fixed:** benchmark flag restored onto an ineligible slot; a second tab's Advance now offers "Load latest"; muscle and exercise pickers after "Discard changes"; empty error summary and padded names; cached list preferred over a detail with an unknown version; a program load no longer undone by a slower list load; cached exercise list refreshed on "Try again"; dialog backdrop focus; pinned-note error linked to its input; unreadable week text without a mesocycle; stopped server behind Caddy now shows the offline state instead of "Config Error"; IPv4-only host documented; `mesocycle_closed` covered by a test.
+- **Gate 3 so far:** `debug`, `clang-debug`, `asan`, `tsan` `91/91` each (integration included); `lint_cpp`; WASM build and parity `3/3`; UI unit `143/143`; Playwright E2E `36/36`; bundle `204.25 KiB`.
+- **Runtime image behind Caddy:** **PASS** — image built from the finished checkout; TLS verified against the exported root by IPv4 and hostname; unknown host `421`, cross-site write `403`; both containers read-only without capabilities; program saved over HTTPS with zero console errors; with the server stopped the saved list is shown as cached.
+- **Gate 3.5:** covered by the two cross-model reviews above.
+- **CI Deep Gate on PR #2 (`dbe536b`):** 10 of 11 jobs passed, including all five Fast Gate jobs, which had never started inside it before. `tsan` failed only on the 1-year query ceiling (`185 ms` vs `150 ms` on the GitHub runner; `87 ms` locally), with no data race. Sanitizer builds now get `3×` (`docs/testing_spec.md` §4.2), other builds keep `150 ms`, and the test prints its reason. Local rerun: `debug`, `asan`, `tsan` `91/91` each; lint clean on the changed file.
+- **CI on `1109437`:** Fast Gate and Deep Gate green (11 of 11 jobs).
+- **Lead hand test (`tests/stage_1_4_user_test.md`):** went well, with nine notes, all addressed:
+  1. Enter leaves a field and never saves (builder, setup profile, custom exercise, pinned note).
+  2. A wrong field being edited has one blue border; the message stays; the border is red again after leaving.
+  3. Saving an open program returns to the programs page, with "Saved: …" in view and focused.
+  4. A setup profile changed in another tab is no longer replaced silently: the UI reads the stored one first and asks. The old message only appeared when the other tab had saved more often.
+  5. Splitting a superset asks first, and then marks its group fields red at once.
+  6. Giant Set selects Total Rep Pool; leaving Giant Set restores the rep range.
+  7. Everything clickable shows the hand cursor.
+  8. Save, Try again and similar actions sit on the right on phones.
+  9. Disabled buttons are darker, not faded.
+- **Setup docs:** `README.md` and the hand test now find the LAN address, and explain copying the certificate to phones (including `ufw`) and to other computers over SSH, and SSH tunnels.
+- **Cross-model review (Neon `high`, read-only):** no blockers, 4 major, 6 minor; all fixed. Mainly: a setup profile that cannot be checked is not saved; one save per double click; Back closes an open question instead of leaving it over the next page; a save that ends after the user left does not pull them back.
+- **Checks after these changes:** `lint_ui`; UI unit `152/152`; Playwright E2E `40/40`; bundle `205.34 KiB`. No server code changed.
+- **CI on `686795d`:** Deep Gate green.
+- **Second round of lead notes:**
+  1. Programs can be archived, restored, and deleted from the programs page. Archived ones are hidden unless "Show archived" is ticked. Delete is offered for archived programs only, asks first, and is refused for a program with logged workouts (new `POST /api/v1/programs/{id}/delete`, contract in `docs/project_plan.md`).
+  2. Supersets move as one, and other exercises jump over them, so a move can no longer split a superset (replaces the question asked on moves). Changing the structure of a middle exercise still asks.
+- **Cross-model review (Neon `high`, read-only):** no server or superset findings; 3 major and 5 minor in the UI, all fixed. Mainly: a deleted program cannot come back from a late response or the offline copy; the "has logged workouts" refusal has its own message; one action per double click.
+- **Checks:** `debug`, `asan`, `tsan` `97/97` each; `lint_cpp`; `lint_ui`; UI unit `168/168`; Playwright E2E `42/42`; bundle `206.64 KiB`.
+- **CI on `c45f198`:** Fast Gate and Deep Gate green.
+- **Third round of lead notes:**
+  1. The header said "Online" on a phone that could not reach the server (it was on another Wi-Fi band), because it only used `navigator.onLine`. It now follows the server's answers (`ui/src/pwa/serverConnection.ts`): "Offline • Not connected to server" or "Offline • No network" with a red dot. `/health` is checked every 30 s, every 5 s while offline, and never while the page is hidden. After a reconnect, saved copies are replaced by live data without a tap.
+  2. Exercises are numbered `1`, `2.1`, `2.2`, `3`. Only the first exercise of a superset has the up arrow and only the last the down arrow. "Order in Superset" changes the order inside it. Messages use the same numbers.
+- **Cross-model review (Neon `high`, read-only):** 1 blocker, 4 major, 4 minor. Eight fixed by the main agent: mainly, a reconnect after a failed "Load latest" could have replaced an unsaved draft (regression test confirmed failing without the fix); a check cut off by sleep or a network change no longer counts as offline; only replies marked by the server count as answers; `/health` is proxied in `vite dev`. One not confirmed: the order dropdown keeps keyboard focus in Chromium, now covered by E2E.
+- **Checks:** `lint_ui`; UI unit `183/183`; Playwright E2E `44/44`. No server code changed.
+- **Carried into Phase 2:** the workout sync route must refuse a session whose mesocycle does not exist, or a late upload could leave history for a deleted program.
+- **Status:** merge waits for lead sign-off.

@@ -7,7 +7,7 @@ import {
   type UiRuntimeConfig,
   type WeightUnit,
 } from "@/config/uiConfig";
-import type { SwStatus } from "@/pwa/registerSw";
+import type { SwStatus, SwUpdatePhase } from "@/pwa/registerSw";
 import {
   getStorageSummary,
   type ShellPreferences,
@@ -21,10 +21,19 @@ export interface ShellState {
   readonly theme: ThemePreference;
   readonly resolvedTheme: ResolvedTheme;
   readonly weightUnit: WeightUnit;
+  /** The device has some network. Says nothing about the server: see `selectConnection`. */
   readonly online: boolean;
+  /** Whether the server answered last time; null until the first answer or failure. */
+  readonly serverReachable: boolean | null;
+  /** Grows with every check the server answers: a chance to retry what failed. */
+  readonly serverAnswers: number;
   readonly swStatus: SwStatus;
   readonly swCacheVersion: string | null;
   readonly swCachedAssetCount: number;
+  readonly swUpdate: SwUpdatePhase;
+  /** True once the user picked or saved this preference; config defaults then keep off it. */
+  readonly themeChosen: boolean;
+  readonly weightUnitChosen: boolean;
   readonly uiConfig: UiRuntimeConfig;
   readonly configSource: UiConfigSource;
   readonly configError: UiConfigError | null;
@@ -38,11 +47,15 @@ export interface ShellActions {
   setWeightUnit: (unit: WeightUnit, options?: { readonly persist?: boolean }) => void;
   toggleWeightUnit: () => void;
   setOnline: (online: boolean) => void;
+  setServerReachable: (serverReachable: boolean) => void;
+  countServerAnswer: () => void;
   setSwState: (update: {
     readonly status: SwStatus;
     readonly cacheVersion?: string | null;
     readonly cachedAssetCount?: number;
+    readonly update?: SwUpdatePhase;
   }) => void;
+  applyConfigDefaults: (config: UiRuntimeConfig) => void;
   applyLiveConfig: (config: UiRuntimeConfig) => void;
   applyFallbackConfig: (config: UiRuntimeConfig, source: "cached" | "default") => void;
   setConfigError: (error: UiConfigError | null) => void;
@@ -86,6 +99,33 @@ function getInitialOnlineState(): boolean {
   return true;
 }
 
+export type ConnectionState = "connecting" | "online" | "no_network" | "no_server";
+
+/** "online" only while the server answers, whatever the device says about its network. */
+export function selectConnection(
+  state: Pick<ShellState, "online" | "serverReachable">,
+): ConnectionState {
+  if (state.serverReachable === true) {
+    return "online";
+  }
+  if (!state.online) {
+    return "no_network";
+  }
+  return state.serverReachable === null ? "connecting" : "no_server";
+}
+
+export const OFFLINE_TEXT = {
+  no_network: "Offline • No network",
+  no_server: "Offline • Not connected to server",
+} as const;
+
+export const CONNECTION_DOT_CLASS: Readonly<Record<ConnectionState, string>> = {
+  connecting: "bg-info",
+  online: "bg-success",
+  no_network: "bg-danger",
+  no_server: "bg-danger",
+};
+
 function createInitialState(): ShellState {
   const defaultTheme = DEFAULT_UI_CONFIG.default_theme;
   return {
@@ -93,9 +133,14 @@ function createInitialState(): ShellState {
     resolvedTheme: resolveTheme(defaultTheme),
     weightUnit: DEFAULT_UI_CONFIG.default_weight_unit,
     online: getInitialOnlineState(),
+    serverReachable: null,
+    serverAnswers: 0,
     swStatus: "registering",
     swCacheVersion: null,
     swCachedAssetCount: 0,
+    swUpdate: "none",
+    themeChosen: false,
+    weightUnitChosen: false,
     uiConfig: DEFAULT_UI_CONFIG,
     configSource: "default",
     configError: null,
@@ -125,6 +170,7 @@ export const useShellStore = create<ShellStore>((set, get) => ({
     applyThemeToDocument(resolvedTheme);
     set({ theme, resolvedTheme });
     if (options?.persist !== false) {
+      set({ themeChosen: true });
       persistPreferencesAsync(theme, get().weightUnit);
     }
   },
@@ -137,6 +183,7 @@ export const useShellStore = create<ShellStore>((set, get) => ({
   setWeightUnit: (weightUnit, options) => {
     set({ weightUnit });
     if (options?.persist !== false) {
+      set({ weightUnitChosen: true });
       persistPreferencesAsync(get().theme, weightUnit);
     }
   },
@@ -147,7 +194,15 @@ export const useShellStore = create<ShellStore>((set, get) => ({
   },
 
   setOnline: (online) => {
-    set({ online });
+    set(online ? { online } : { online, serverReachable: false });
+  },
+
+  setServerReachable: (serverReachable) => {
+    set({ serverReachable });
+  },
+
+  countServerAnswer: () => {
+    set((state) => ({ serverAnswers: state.serverAnswers + 1 }));
   },
 
   setSwState: (update) => {
@@ -157,7 +212,23 @@ export const useShellStore = create<ShellStore>((set, get) => ({
         update.cacheVersion !== undefined ? update.cacheVersion : state.swCacheVersion,
       swCachedAssetCount:
         update.cachedAssetCount !== undefined ? update.cachedAssetCount : state.swCachedAssetCount,
+      swUpdate: update.update ?? state.swUpdate,
     }));
+  },
+
+  applyConfigDefaults: (config) => {
+    const { themeChosen, weightUnitChosen } = get();
+    if (!themeChosen) {
+      get().setTheme(config.default_theme, { persist: false });
+    }
+    if (!weightUnitChosen) {
+      get().setWeightUnit(config.default_weight_unit, { persist: false });
+    }
+    // A choice made before the config arrived was saved with the built-in value
+    // of the other preference; save again with the server default.
+    if (themeChosen !== weightUnitChosen) {
+      persistPreferencesAsync(get().theme, get().weightUnit);
+    }
   },
 
   applyLiveConfig: (uiConfig) => {
@@ -185,18 +256,27 @@ export const useShellStore = create<ShellStore>((set, get) => ({
   },
 
   markHydrated: (prefs) => {
-    if (prefs) {
-      const resolvedTheme = resolveTheme(prefs.theme);
-      applyThemeToDocument(resolvedTheme);
-      set({
-        theme: prefs.theme,
-        resolvedTheme,
-        weightUnit: prefs.weightUnit,
-        hydrated: true,
-      });
+    if (!prefs) {
+      set({ hydrated: true });
       return;
     }
-    set({ hydrated: true });
+    // A choice made while the saved preferences were loading wins over them.
+    const { themeChosen, weightUnitChosen } = get();
+    const theme = themeChosen ? get().theme : prefs.theme;
+    const weightUnit = weightUnitChosen ? get().weightUnit : prefs.weightUnit;
+    const resolvedTheme = resolveTheme(theme);
+    applyThemeToDocument(resolvedTheme);
+    set({
+      theme,
+      resolvedTheme,
+      weightUnit,
+      themeChosen: true,
+      weightUnitChosen: true,
+      hydrated: true,
+    });
+    if (themeChosen || weightUnitChosen) {
+      persistPreferencesAsync(theme, weightUnit);
+    }
   },
 
   reset: () => {
