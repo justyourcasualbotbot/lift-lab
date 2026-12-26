@@ -21,7 +21,12 @@ export interface ShellState {
   readonly theme: ThemePreference;
   readonly resolvedTheme: ResolvedTheme;
   readonly weightUnit: WeightUnit;
+  /** The device has some network. Says nothing about the server: see `selectConnection`. */
   readonly online: boolean;
+  /** Whether the server answered last time; null until the first answer or failure. */
+  readonly serverReachable: boolean | null;
+  /** Grows with every check the server answers: a chance to retry what failed. */
+  readonly serverAnswers: number;
   readonly swStatus: SwStatus;
   readonly swCacheVersion: string | null;
   readonly swCachedAssetCount: number;
@@ -42,6 +47,8 @@ export interface ShellActions {
   setWeightUnit: (unit: WeightUnit, options?: { readonly persist?: boolean }) => void;
   toggleWeightUnit: () => void;
   setOnline: (online: boolean) => void;
+  setServerReachable: (serverReachable: boolean) => void;
+  countServerAnswer: () => void;
   setSwState: (update: {
     readonly status: SwStatus;
     readonly cacheVersion?: string | null;
@@ -92,6 +99,33 @@ function getInitialOnlineState(): boolean {
   return true;
 }
 
+export type ConnectionState = "connecting" | "online" | "no_network" | "no_server";
+
+/** "online" only while the server answers, whatever the device says about its network. */
+export function selectConnection(
+  state: Pick<ShellState, "online" | "serverReachable">,
+): ConnectionState {
+  if (state.serverReachable === true) {
+    return "online";
+  }
+  if (!state.online) {
+    return "no_network";
+  }
+  return state.serverReachable === null ? "connecting" : "no_server";
+}
+
+export const OFFLINE_TEXT = {
+  no_network: "Offline • No network",
+  no_server: "Offline • Not connected to server",
+} as const;
+
+export const CONNECTION_DOT_CLASS: Readonly<Record<ConnectionState, string>> = {
+  connecting: "bg-info",
+  online: "bg-success",
+  no_network: "bg-danger",
+  no_server: "bg-danger",
+};
+
 function createInitialState(): ShellState {
   const defaultTheme = DEFAULT_UI_CONFIG.default_theme;
   return {
@@ -99,6 +133,8 @@ function createInitialState(): ShellState {
     resolvedTheme: resolveTheme(defaultTheme),
     weightUnit: DEFAULT_UI_CONFIG.default_weight_unit,
     online: getInitialOnlineState(),
+    serverReachable: null,
+    serverAnswers: 0,
     swStatus: "registering",
     swCacheVersion: null,
     swCachedAssetCount: 0,
@@ -158,7 +194,15 @@ export const useShellStore = create<ShellStore>((set, get) => ({
   },
 
   setOnline: (online) => {
-    set({ online });
+    set(online ? { online } : { online, serverReachable: false });
+  },
+
+  setServerReachable: (serverReachable) => {
+    set({ serverReachable });
+  },
+
+  countServerAnswer: () => {
+    set((state) => ({ serverAnswers: state.serverAnswers + 1 }));
   },
 
   setSwState: (update) => {

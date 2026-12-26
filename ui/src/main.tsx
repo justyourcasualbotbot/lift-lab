@@ -3,6 +3,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { DEFAULT_UI_CONFIG, fetchUiRuntimeConfig } from "@/config/uiConfig";
 import { registerServiceWorker } from "@/pwa/registerSw";
+import {
+  SERVER_CHECK_TIMEOUT_MS,
+  serverFetch,
+  watchServerConnection,
+} from "@/pwa/serverConnection";
 import { allowUnload } from "@/pwa/unsavedChanges";
 import { RootShellLayout } from "@/routes/__root";
 import {
@@ -21,6 +26,7 @@ import {
   loadShellPreferences,
   saveCachedUiConfig,
 } from "@/storage/db";
+import { reloadAfterReconnect } from "@/stores/catalogStore";
 import { applyThemeToDocument, useShellStore } from "@/stores/shellStore";
 import "./styles/tokens.css";
 
@@ -96,14 +102,7 @@ export async function bootstrapShell(): Promise<void> {
   const store = useShellStore.getState();
   applyThemeToDocument(store.resolvedTheme);
 
-  if (typeof window !== "undefined") {
-    window.addEventListener("online", () => {
-      useShellStore.getState().setOnline(true);
-    });
-    window.addEventListener("offline", () => {
-      useShellStore.getState().setOnline(false);
-    });
-  }
+  watchServerConnection(reloadAfterReconnect);
 
   // 1. Hydrate local user preferences and last known validated /config/ui from Dexie v1.
   const [prefsResult, cachedConfigResult] = await Promise.all([
@@ -128,7 +127,9 @@ export async function bootstrapShell(): Promise<void> {
       useShellStore.getState().applyFallbackConfig(DEFAULT_UI_CONFIG, "default");
     }
   } else {
-    const liveConfigResult = await fetchUiRuntimeConfig("/config/ui");
+    const liveConfigResult = await fetchUiRuntimeConfig("/config/ui", (input, init) =>
+      serverFetch(input, { ...init, signal: AbortSignal.timeout(SERVER_CHECK_TIMEOUT_MS) }),
+    );
     if (liveConfigResult.ok) {
       const liveConfig = liveConfigResult.value;
       useShellStore.getState().applyLiveConfig(liveConfig);

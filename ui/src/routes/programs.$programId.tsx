@@ -9,7 +9,8 @@ import {
   formatEnumLabel,
   useCatalogSelector,
 } from "@/components/registry/formatters";
-import { useCatalogStore } from "@/stores/catalogStore";
+import { isCacheFallbackEligible, useCatalogStore } from "@/stores/catalogStore";
+import { useShellStore } from "@/stores/shellStore";
 
 const BACK_LINK_CLASS =
   "inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3.5 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent";
@@ -100,6 +101,31 @@ export function ProgramDetailView({
   };
 
   const builderProgram = opened?.detail.program.id === programId ? opened : null;
+
+  // Each time the server answers, retry what could not be loaded. A live program is
+  // never touched: it may hold unsaved changes. A saved copy is view-only.
+  const serverAnswers = useShellStore((state) => state.serverAnswers);
+  const handledAnswers = useRef(serverAnswers);
+  const retryKind =
+    builderProgram === null ? "error" : builderProgram.cached ? "saved copy" : "none";
+  useEffect(() => {
+    if (handledAnswers.current === serverAnswers) {
+      return;
+    }
+    handledAnswers.current = serverAnswers;
+    const { programDetailError, programDetailStatus } = useCatalogStore.getState();
+    if (retryKind === "saved copy") {
+      void open(true);
+    } else if (
+      retryKind === "error" &&
+      programDetailStatus === "error" &&
+      programDetailError !== null &&
+      isCacheFallbackEligible(programDetailError)
+    ) {
+      void open(false);
+    }
+  }, [open, retryKind, serverAnswers]);
+
   // The store follows saves and advances made here.
   const current =
     activeProgramDetail?.program.id === programId ? activeProgramDetail : builderProgram?.detail;

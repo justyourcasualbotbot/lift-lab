@@ -45,6 +45,10 @@ export default defineConfig({
         ws: true,
         changeOrigin: false,
       },
+      "/health": {
+        target: apiOrigin,
+        changeOrigin: false,
+      },
       "/config/ui": {
         target: apiOrigin,
         changeOrigin: false,

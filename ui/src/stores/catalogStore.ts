@@ -20,6 +20,7 @@ import type {
   ResolvedExercise,
   UserExerciseOverlay,
 } from "@/api/types";
+import { serverFetch } from "@/pwa/serverConnection";
 import {
   deleteCachedProgramDetail,
   loadCachedCatalogSnapshot,
@@ -131,6 +132,7 @@ const DEFAULT_CACHE_ADAPTER: CatalogCacheAdapter = {
 };
 
 const DEFAULT_API_CLIENT: CatalogApiClient = createCatalogApiClient({
+  fetchFn: serverFetch,
   apiBasePath: () => useShellStore.getState().uiConfig.api_base_path,
 });
 
@@ -537,7 +539,7 @@ async function refreshEquipmentProfiles(): Promise<
 // =============================================================================
 
 /** Network failures, timeouts and gateway errors: the server is not reachable. */
-function isCacheFallbackEligible(error: CatalogApiError): boolean {
+export function isCacheFallbackEligible(error: CatalogApiError): boolean {
   return (
     error.code === "NETWORK_ERROR" ||
     error.code === "TIMEOUT" ||
@@ -968,6 +970,24 @@ export const useCatalogStore = create<CatalogStore>((set, get) => ({
     return res;
   },
 }));
+
+/** Once the server answers: replaces saved copies and "cannot connect" errors with live data. */
+export function reloadAfterReconnect(): void {
+  const state = useCatalogStore.getState();
+  const isStale = (
+    status: CatalogState["catalogStatus"],
+    source: CatalogState["catalogSource"],
+    error: CatalogApiError | null,
+  ): boolean =>
+    (status === "ready" && source === "cache") ||
+    (status === "error" && error !== null && isCacheFallbackEligible(error));
+  if (isStale(state.catalogStatus, state.catalogSource, state.catalogError)) {
+    void state.loadCatalog({ includeArchived: true });
+  }
+  if (isStale(state.programsStatus, state.programsSource, state.programsError)) {
+    void state.loadPrograms({ includeArchived: true });
+  }
+}
 
 export function resetCatalogStore(): void {
   useCatalogStore.getState().resetCatalogStore();

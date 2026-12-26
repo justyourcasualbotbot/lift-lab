@@ -149,7 +149,7 @@ export function supersetMessage(problem: SupersetProblem): string {
 }
 
 /** First and last position of what moves together: a whole superset, or one exercise. */
-function moveBlock(
+export function moveBlock(
   slots: readonly ProgramExerciseSlot[],
   index: number,
 ): readonly [number, number] {
@@ -194,6 +194,37 @@ export function moveSlot(
     ...(direction === -1 ? [...moved, ...passed] : [...passed, ...moved]),
     ...slots.slice(Math.max(last, otherLast) + 1),
   ].map((slot, orderIndex) => ({ ...slot, orderIndex }));
+}
+
+/** Puts an exercise at another place (0 = first) of its own superset. Nothing else moves. */
+export function moveWithinSuperset(
+  slots: readonly ProgramExerciseSlot[],
+  index: number,
+  place: number,
+): readonly ProgramExerciseSlot[] {
+  const [first, last] = moveBlock(slots, index);
+  const block = slots.slice(first, last + 1);
+  const [moved] = block.splice(index - first, 1);
+  if (moved === undefined || place < 0 || place > block.length) {
+    return slots;
+  }
+  block.splice(place, 0, moved);
+  return [...slots.slice(0, first), ...block, ...slots.slice(last + 1)].map((slot, orderIndex) => ({
+    ...slot,
+    orderIndex,
+  }));
+}
+
+/** What each slot is called: "1", then "2.1" and "2.2" for a superset, then "3". */
+export function slotNumbers(slots: readonly ProgramExerciseSlot[]): readonly string[] {
+  const numbers: string[] = [];
+  for (let step = 1; numbers.length < slots.length; step += 1) {
+    const [first, last] = moveBlock(slots, numbers.length);
+    for (let index = first; index <= last; index += 1) {
+      numbers.push(first === last ? `${step}` : `${step}.${index - first + 1}`);
+    }
+  }
+  return numbers;
 }
 
 /** The group a slot gets when it becomes a superset: a neighbour's, else a free letter. */
@@ -327,8 +358,9 @@ export function validateProgram(
       add(fieldKeys.daySlots(day.id), dayWhere, "Add at least one exercise.");
     }
     const supersets = supersetProblems(day);
+    const numbers = slotNumbers(day.slots);
     day.slots.forEach((slot, slotIndex) => {
-      const where = `${dayWhere}, exercise ${slotIndex + 1}`;
+      const where = `${dayWhere}, exercise ${numbers[slotIndex]}`;
       const key = (field: string): string => fieldKeys.slot(slot.id, field);
       if (slot.exerciseRefId.trim().length === 0) {
         add(key("exercise_ref_id"), where, "Pick a muscle group and an exercise.");
@@ -502,12 +534,14 @@ export function serverFormIssues(
     // lift_core may append context in parentheses.
     const message = error.message.replace(/\s*\([^()]*=[^()]*\)$/, "");
     const dayMatch = /split_days\[(\d+)\](?:\.slots\[(\d+)\])?/.exec(error.fieldPath);
+    const dayIndex = Number(dayMatch?.[1]);
+    const slotIndex = Number(dayMatch?.[2]);
+    const slotNumber =
+      slotNumbers(program.splitDays[dayIndex]?.slots ?? [])[slotIndex] ?? slotIndex + 1;
     const where =
       dayMatch === null
         ? ""
-        : `Day ${Number(dayMatch[1]) + 1}${
-            dayMatch[2] === undefined ? "" : `, exercise ${Number(dayMatch[2]) + 1}`
-          }: `;
+        : `Day ${dayIndex + 1}${dayMatch[2] === undefined ? "" : `, exercise ${slotNumber}`}: `;
     return {
       key,
       message,

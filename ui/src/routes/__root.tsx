@@ -3,7 +3,12 @@ import type { ReactElement } from "react";
 import { LeaveGuard } from "@/components/guard/LeaveGuard";
 import { uiConfigErrorDisplayMap } from "@/config/uiConfig";
 import { UpdateBanner } from "@/pwa/UpdateBanner";
-import { useShellStore } from "@/stores/shellStore";
+import {
+  CONNECTION_DOT_CLASS,
+  OFFLINE_TEXT,
+  selectConnection,
+  useShellStore,
+} from "@/stores/shellStore";
 
 interface NavItem {
   readonly to: "/" | "/workout/today" | "/programs" | "/registry" | "/analytics" | "/sync";
@@ -121,30 +126,24 @@ export function RootShellLayout(): ReactElement {
   const appName = useShellStore((state) => state.uiConfig.app_name);
   const resolvedTheme = useShellStore((state) => state.resolvedTheme);
   const weightUnit = useShellStore((state) => state.weightUnit);
-  const online = useShellStore((state) => state.online);
+  const connection = useShellStore(selectConnection);
   const swStatus = useShellStore((state) => state.swStatus);
-  const configSource = useShellStore((state) => state.configSource);
   const configError = useShellStore((state) => state.configError);
   const toggleTheme = useShellStore((state) => state.toggleTheme);
   const toggleWeightUnit = useShellStore((state) => state.toggleWeightUnit);
 
-  const statusText = !online
-    ? configSource === "cached"
-      ? "Offline • Cached Config"
-      : "Offline • Default Shell Config"
-    : swStatus === "ready"
-      ? "Online • Offline Ready"
-      : swStatus === "update_available"
-        ? "Online • Update Ready"
-        : swStatus === "registering"
-          ? "Online • Preparing Offline"
-          : "Online";
-
-  const statusDotClass = !online
-    ? "bg-warning"
-    : swStatus === "ready" || swStatus === "update_available"
-      ? "bg-success"
-      : "bg-info";
+  const statusText =
+    connection === "connecting"
+      ? "Connecting…"
+      : connection !== "online"
+        ? OFFLINE_TEXT[connection]
+        : swStatus === "ready"
+          ? "Online • Offline Ready"
+          : swStatus === "update_available"
+            ? "Online • Update Ready"
+            : swStatus === "registering"
+              ? "Online • Preparing Offline"
+              : "Online";
 
   const resolvedErrorDisplay =
     configError !== null ? uiConfigErrorDisplayMap.resolve(configError) : null;
@@ -217,7 +216,7 @@ export function RootShellLayout(): ReactElement {
               className="inline-flex max-w-full items-center gap-2 rounded-full border border-border bg-surface-elevated px-3 py-1 text-xs font-medium text-text"
             >
               <span
-                className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass}`}
+                className={`h-2 w-2 shrink-0 rounded-full ${CONNECTION_DOT_CLASS[connection]}`}
                 aria-hidden="true"
               />
               <span className="truncate">{statusText}</span>

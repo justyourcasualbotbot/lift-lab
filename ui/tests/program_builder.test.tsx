@@ -23,7 +23,13 @@ import {
   MuscleBalanceStrip,
 } from "@/components/programs/MuscleBalanceStrip";
 import { getNextMesocyclePhase, ProgramBuilder } from "@/components/programs/ProgramBuilder";
-import { moveSlot } from "@/components/programs/programForm";
+import {
+  moveSlot,
+  moveWithinSuperset,
+  serverFormIssues,
+  slotNumbers,
+  validateProgram,
+} from "@/components/programs/programForm";
 import { getBenchmarkEligibilityState } from "@/components/programs/SplitDayEditor";
 import { setJustSavedProgram } from "@/components/programs/savedProgram";
 import { hasUnsavedChanges } from "@/pwa/unsavedChanges";
@@ -742,6 +748,29 @@ describe("stale saves and view-only copies", () => {
     await user.click(await screen.findByTestId("discard-confirm-btn"));
     await screen.findByTestId("load-latest-failed");
     expect(input("program-name-input").value).toBe(`${PLAIN_PROGRAM.name} mine`);
+
+    // Nor does the server coming back replace it.
+    const calls = api.getProgram.mock.calls.length;
+    api.getProgram.mockResolvedValue(ok(detail({ ...PLAIN_PROGRAM, name: "Saved elsewhere" })));
+    act(() => useShellStore.getState().countServerAnswer());
+    await wait(50);
+    expect(api.getProgram).toHaveBeenCalledTimes(calls);
+    expect(input("program-name-input").value).toBe(`${PLAIN_PROGRAM.name} mine`);
+  });
+
+  it("opens a program that could not be loaded once the server answers", async () => {
+    api.getProgram.mockResolvedValue(failure("NETWORK_ERROR"));
+    render(<ProgramDetailView programId={PLAIN_PROGRAM.id} />);
+    await screen.findByTestId("program-detail-error");
+    // Still failing: one try for each answer, no loop.
+    act(() => useShellStore.getState().countServerAnswer());
+    await wait(50);
+    expect(api.getProgram).toHaveBeenCalledTimes(2);
+
+    api.getProgram.mockResolvedValue(ok(detail(PLAIN_PROGRAM)));
+    act(() => useShellStore.getState().countServerAnswer());
+    await screen.findByTestId("program-builder");
+    expect(api.getProgram).toHaveBeenCalledTimes(3);
   });
 
   it("says a new program already exists and links to it", async () => {
@@ -1132,11 +1161,17 @@ describe("hand test follow-ups", () => {
       user.click(button(`move-slot-${direction}-0-${order().split(",").indexOf(id)}`));
     expect(order()).toBe("1,2,3,4");
 
-    // Either half moves both.
+    const numbers = () =>
+      [0, 1, 2, 3].map((index) => screen.getByTestId(`slot-number-0-${index}`).textContent).join();
+    expect(numbers()).toBe("#1,#2.1,#2.2,#3");
+    // Only the first can go up and only the last can go down.
+    expect(screen.queryByTestId("move-slot-down-0-1")).toBeNull();
+    expect(screen.queryByTestId("move-slot-up-0-2")).toBeNull();
+
     await move("up", "2");
     expect(order()).toBe("2,3,1,4");
+    expect(numbers()).toBe("#1.1,#1.2,#2,#3");
     expect(button("move-slot-up-0-0").disabled).toBe(true);
-    expect(button("move-slot-up-0-1").disabled).toBe(true);
     await move("down", "3");
     expect(order()).toBe("1,2,3,4");
     expect(hasUnsavedChanges()).toBe(false);
@@ -1148,10 +1183,10 @@ describe("hand test follow-ups", () => {
     expect(order()).toBe("2,3,4,1");
     await move("up", "4");
     expect(order()).toBe("4,2,3,1");
-    await move("down", "2");
+    await move("down", "3");
     expect(order()).toBe("4,1,2,3");
-    expect(button("move-slot-down-0-2").disabled).toBe(true);
-    expect(button("move-slot-down-0-2").getAttribute("aria-label")).toBe("Move superset A down");
+    expect(button("move-slot-down-0-3").disabled).toBe(true);
+    expect(button("move-slot-down-0-3").getAttribute("aria-label")).toBe("Move superset A down");
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getByTestId("slot-superset-badge-0-2").textContent).toContain("Paired (2)");
   });
@@ -1180,10 +1215,93 @@ describe("hand test follow-ups", () => {
     expect(ids(3, 1)).toBeNull();
     expect(moveSlot(slots, 0, 1)?.map((item) => item.orderIndex)).toEqual([0, 1, 2, 3, 4]);
 
+    expect(slotNumbers(slots)).toEqual(["1.1", "1.2", "1.3", "2.1", "2.2"]);
+    const placed = (index: number, place: number) =>
+      moveWithinSuperset(slots, index, place)
+        .map((item) => item.id)
+        .join();
+    expect(placed(0, 2)).toBe("a2,a3,a1,b1,b2");
+    expect(placed(2, 0)).toBe("a3,a1,a2,b1,b2");
+    expect(placed(4, 0)).toBe("a1,a2,a3,b2,b1");
+    expect(placed(1, 1)).toBe("a1,a2,a3,b1,b2");
+    // A place outside its own superset changes nothing.
+    expect(moveWithinSuperset(slots, 3, 2)).toBe(slots);
+    expect(moveWithinSuperset(slots, 9, 0)).toBe(slots);
+    expect(moveWithinSuperset(slots, 0, 1).map((item) => item.orderIndex)).toEqual([0, 1, 2, 3, 4]);
+
     // A superset that is already split comes together again.
     const split = [slot("a1", "A"), slot("x"), slot("a2", "A")];
     expect(moveSlot(split, 0, 1)?.map((item) => item.id)).toEqual(["x", "a1", "a2"]);
     expect(moveSlot(split, 2, -1)?.map((item) => item.id)).toEqual(["a1", "a2", "x"]);
+  });
+
+  it("uses the same numbers in messages", () => {
+    const [day] = PLAIN_PROGRAM.splitDays;
+    const slots = ["1", "2.1", "2.2", "3"].map((id, orderIndex) => ({
+      ...firstSlot(PLAIN_PROGRAM),
+      id,
+      orderIndex,
+      targetSets: 99,
+      ...(id.startsWith("2.") ? { structuralType: "superset" as const, supersetGroupId: "A" } : {}),
+    }));
+    const program = { ...PLAIN_PROGRAM, splitDays: day === undefined ? [] : [{ ...day, slots }] };
+    const names = validateProgram(program, {}, "kg").map((issue) => issue.summary.split(",")[1]);
+    expect(names).toEqual([" exercise 1", " exercise 2.1", " exercise 2.2", " exercise 3"]);
+
+    const server = serverFormIssues(
+      program,
+      [2, 3, 9].map((index) => ({
+        fieldPath: `program.split_days[0].slots[${index}].target_sets`,
+        code: "invalid_field",
+        message: "Refused.",
+      })),
+    );
+    expect(server.map((issue) => issue.summary)).toEqual([
+      "Day 1, exercise 2.2: Refused.",
+      "Day 1, exercise 3: Refused.",
+      "Day 1, exercise 10: Refused.",
+    ]);
+  });
+
+  it("changes the order inside a superset and saves it", async () => {
+    const [day] = PLAIN_PROGRAM.splitDays;
+    const slots = ["w", "x", "y", "z"].map((id, orderIndex) => ({
+      ...firstSlot(PLAIN_PROGRAM),
+      id,
+      orderIndex,
+      isBenchmark: false,
+      programComments: id,
+      ...(id === "w" ? {} : { structuralType: "superset" as const, supersetGroupId: "A" }),
+    }));
+    const { user } = renderEdit({
+      ...PLAIN_PROGRAM,
+      splitDays: day === undefined ? [] : [{ ...day, slots }],
+    });
+    // A regular exercise has no superset order.
+    expect(screen.queryByTestId("slot-superset-order-0-0")).toBeNull();
+    const last = select("slot-superset-order-0-3");
+    expect([...last.options].map((option) => option.text)).toEqual(["2.1", "2.2", "2.3"]);
+    expect(last.selectedOptions[0]?.text).toBe("2.3");
+
+    await user.selectOptions(last, "2.1");
+    expect([0, 1, 2, 3].map((index) => input(`slot-comments-0-${index}`).value).join()).toBe(
+      "w,z,x,y",
+    );
+    // The same box, now on the first exercise.
+    expect(select("slot-superset-order-0-1")).toBe(last);
+    expect(last.selectedOptions[0]?.text).toBe("2.1");
+    expect(screen.getByTestId("move-slot-up-0-1").getAttribute("aria-label")).toBe(
+      "Move superset A up",
+    );
+
+    await user.click(screen.getByTestId("save-program-btn"));
+    await waitFor(() => expect(api.createOrUpdateProgram).toHaveBeenCalledTimes(1));
+    expect(sentProgram().splitDays[0]?.slots.map((slot) => [slot.id, slot.orderIndex])).toEqual([
+      ["w", 0],
+      ["z", 1],
+      ["x", 2],
+      ["y", 3],
+    ]);
   });
 
   it("asks when a structure change splits a superset of three", async () => {

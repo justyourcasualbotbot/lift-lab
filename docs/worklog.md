@@ -486,5 +486,11 @@
   2. Supersets move as one, and other exercises jump over them, so a move can no longer split a superset (replaces the question asked on moves). Changing the structure of a middle exercise still asks.
 - **Cross-model review (Neon `high`, read-only):** no server or superset findings; 3 major and 5 minor in the UI, all fixed. Mainly: a deleted program cannot come back from a late response or the offline copy; the "has logged workouts" refusal has its own message; one action per double click.
 - **Checks:** `debug`, `asan`, `tsan` `97/97` each; `lint_cpp`; `lint_ui`; UI unit `168/168`; Playwright E2E `42/42`; bundle `206.64 KiB`.
+- **CI on `c45f198`:** Fast Gate and Deep Gate green.
+- **Third round of lead notes:**
+  1. The header said "Online" on a phone that could not reach the server (it was on another Wi-Fi band), because it only used `navigator.onLine`. It now follows the server's answers (`ui/src/pwa/serverConnection.ts`): "Offline • Not connected to server" or "Offline • No network" with a red dot. `/health` is checked every 30 s, every 5 s while offline, and never while the page is hidden. After a reconnect, saved copies are replaced by live data without a tap.
+  2. Exercises are numbered `1`, `2.1`, `2.2`, `3`. Only the first exercise of a superset has the up arrow and only the last the down arrow. "Order in Superset" changes the order inside it. Messages use the same numbers.
+- **Cross-model review (Neon `high`, read-only):** 1 blocker, 4 major, 4 minor. Eight fixed by the main agent: mainly, a reconnect after a failed "Load latest" could have replaced an unsaved draft (regression test confirmed failing without the fix); a check cut off by sleep or a network change no longer counts as offline; only replies marked by the server count as answers; `/health` is proxied in `vite dev`. One not confirmed: the order dropdown keeps keyboard focus in Chromium, now covered by E2E.
+- **Checks:** `lint_ui`; UI unit `183/183`; Playwright E2E `44/44`. No server code changed.
 - **Carried into Phase 2:** the workout sync route must refuse a session whose mesocycle does not exist, or a late upload could leave history for a deleted program.
 - **Status:** merge waits for lead sign-off.

@@ -537,6 +537,19 @@ test.describe("Stage 1.4 authoring fixes", () => {
     await expect(page.getByTestId("slot-starting-weight-0-0")).toHaveValue("102.058");
     // Changing the unit is not a change to the program.
     await expect(page.getByTestId("advance-mesocycle-phase-btn")).toBeEnabled();
+
+    // The order inside the superset is picked, and kept by a save.
+    await expect(page.getByTestId("slot-number-0-1")).toHaveText("#1.2");
+    const order = page.getByTestId("slot-superset-order-0-0");
+    await order.focus();
+    await order.selectOption({ label: "1.2" });
+    // The dropdown moves down with its exercise and keeps the keyboard focus.
+    await expect(page.getByTestId("slot-superset-order-0-1")).toBeFocused();
+    await expect(page.getByTestId("slot-exercise-select-0-0")).toHaveValue("ex-barbell-back-squat");
+    expect(await layoutProblems(page)).toEqual([]);
+    await save(page);
+    await expect(page.getByTestId("slot-exercise-select-0-0")).toHaveValue("ex-barbell-back-squat");
+    await expect(page.getByTestId("slot-superset-badge-0-0")).toContainText("Paired (2)");
   });
 
   test("asks before a link, Back or reload drops unsaved changes", async ({ page }) => {
@@ -713,9 +726,13 @@ test.describe("Stage 1.4 authoring fixes", () => {
     await page.getByTestId("reload-program-btn").click();
     await expect(page.getByTestId("reload-program-failed")).toBeVisible();
 
+    await expect(page.getByTestId("connection-status-badge")).toHaveText("Offline • No network");
+
+    // Back online, the live program replaces the saved copy without a click.
     await context.setOffline(false);
-    await page.getByTestId("reload-program-btn").click();
     await expect(page.getByTestId("detail-cached-badge")).toHaveCount(0);
+    await expect(page.getByTestId("builder-catalog-cached")).toHaveCount(0);
+    await expect(page.getByTestId("connection-status-badge")).toContainText("Online");
     await expect(page.getByTestId("save-program-btn")).toBeEnabled();
   });
 
@@ -749,9 +766,30 @@ test.describe("Stage 1.4 authoring fixes", () => {
   });
 });
 
-test.describe("Stage 1.4 rejected saves", () => {
+test.describe("Stage 1.4 rejected saves and a lost server", () => {
   // Routed requests are only seen reliably without a service worker.
   test.use({ serviceWorkers: "block" });
+
+  test("says offline while the server cannot be reached, then recovers alone", async ({ page }) => {
+    const toServer = /\/(health|api)(\/|$)/;
+    await page.goto("/programs", { waitUntil: "domcontentloaded" });
+    const badge = page.getByTestId("connection-status-badge");
+    const source = page.getByTestId("programs-source-badge");
+    await expect(source).toContainText("Live Programs");
+    await expect(badge).toContainText("Online");
+
+    // The device keeps its network: only the server is out of reach.
+    await page.route(toServer, (route) => route.abort("connectionfailed"));
+    await page.getByTestId("programs-refresh-btn").click();
+    await expect(source).toContainText("Cached Snapshot");
+    await expect(badge).toHaveText("Offline • Not connected to server");
+    expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+    expect(await layoutProblems(page)).toEqual([]);
+
+    await page.unroute(toServer);
+    await expect(badge).toContainText("Online");
+    await expect(source).toContainText("Live Programs");
+  });
 
   test("keeps the draft and points at the field when a save is rejected", async ({
     page,

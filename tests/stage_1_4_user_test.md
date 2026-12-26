@@ -51,7 +51,7 @@ Run every command from the `lift-lab` project root (the folder with `CMakeLists.
 1. [ ] On the phone, online: tap **Plans** → **+ New Program**. Enter the name `Offline check`, tap **+ Add Split Day**, choose a **Muscle Group** and an **Exercise**, tap **Save Program**, then **Open Saved Program →**.
 2. [ ] Tap **Lifts** and wait for the list. Tap **Plans** and wait for the list.
 3. [ ] Switch on **airplane mode**. Reload the page.
-   **Expected:** the app loads. The header shows **Offline • Cached Config**.
+   **Expected:** the app loads. The header shows **Offline • No network** with a red dot.
 4. [ ] Tap **Lifts**.
    **Expected:** badge **Cached Snapshot**, and the exercises are listed.
 5. [ ] Tap **Plans**.
@@ -60,8 +60,10 @@ Run every command from the `lift-lab` project root (the folder with `CMakeLists.
    **Expected:** badge **Cached Snapshot**; the notice "This is a saved copy from this device. You can read it, but not change it."; the line "Cached exercise list. It is a saved copy and may be out of date."; **Save Changes** and **Advance to Intense** are greyed out, each with its reason written beside or under it.
 7. [ ] Tap **Try again**.
    **Expected:** "The server could not be reached." The program stays on screen.
-8. [ ] Switch airplane mode off. Tap **Try again**.
-   **Expected:** the cached badge and notice disappear and **Save Changes** can be tapped.
+8. [ ] Switch airplane mode off and wait for the Wi-Fi.
+   **Expected:** within about 10 seconds, without a tap, the header says **Online**, the cached badge and notice disappear, and **Save Changes** can be tapped.
+9. [ ] Switch Wi-Fi off and leave mobile data on.
+   **Expected:** within about half a minute the header shows **Offline • Not connected to server** with a red dot. Switch Wi-Fi on again: it returns to **Online** by itself.
 
 ## 3. Update banner
 
@@ -183,9 +185,9 @@ Do these on the computer, at `https://192.168.1.50:20643` (or `./scripts/dev_ser
 3. [ ] Click **+ Add Exercise Slot**, pick an exercise, set it to **Superset**.
    **Expected:** it also gets `A`; both show **Superset A · Paired (2)**; the error is gone.
 4. [ ] Add a third exercise, pick it, leave it **Standard**, and click its **↑** arrow once.
-   **Expected:** it jumps over the whole superset to the top. It never lands between the two.
-5. [ ] Click **↑** on either superset exercise.
-   **Expected:** both move up together. Click **Save Changes**, then **Open Saved Program →**: the pair and the order are kept.
+   **Expected:** it jumps over the whole superset to the top. It never lands between the two. The numbers read **#1**, **#2.1**, **#2.2**.
+5. [ ] Look at the arrows of the superset: only **#2.1** has **↑** and only **#2.2** has **↓**. Click **↑** on **#2.1**.
+   **Expected:** both move up together and become **#1.1** and **#1.2**. On **#1.2**, set **Order in Superset** to **1.1**: the two swap places. Click **Save Changes**, then **Open Saved Program →**: the pair and the order are kept.
 6. [ ] Set the third exercise's **Structure** to **Giant Set**.
    **Expected:** **Rep Target Mode** changes to **Total Rep Pool**. Changing back to **Standard** brings the rep range back.
 

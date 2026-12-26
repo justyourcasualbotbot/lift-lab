@@ -21,7 +21,10 @@ import {
   type DraftWarmup,
   fieldDomId,
   fieldKeys,
+  moveBlock,
   moveSlot,
+  moveWithinSuperset,
+  slotNumbers,
   suggestSupersetGroup,
   supersetGroup,
   supersetMessage,
@@ -220,6 +223,7 @@ export function SplitDayEditor({
   const weightUnit = form.unit;
 
   const supersets = supersetProblems(day);
+  const numbers = slotNumbers(day.slots);
   const dayRef = useRef<WorkoutSplitDay>(day);
   dayRef.current = day;
   const dayNameKey = fieldKeys.dayName(day.id);
@@ -488,10 +492,11 @@ export function SplitDayEditor({
                 group.length > 0
                   ? day.slots.filter((item) => supersetGroup(item) === group).length
                   : 0;
-              const moveLabel =
-                supersetPairCount > 1 && supersetProblem === undefined
-                  ? `superset ${group}`
-                  : `slot ${slotIdx + 1}`;
+              // A superset moves as one: up from its first exercise, down from its last.
+              const [blockFirst, blockLast] = moveBlock(day.slots, slotIdx);
+              const inSuperset = blockFirst !== blockLast;
+              const moveLabel = inSuperset ? `superset ${group}` : `slot ${numbers[slotIdx]}`;
+              const supersetOrderId = `slot-superset-order-${day.id}-${slot.id}`;
               const intensifierKey = slotKey("default_intensifier");
               const intensifierError = form.error(intensifierKey);
               const repModeKey = slotKey("rep_mode");
@@ -555,8 +560,11 @@ export function SplitDayEditor({
                   {/* Slot Top Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-surface-elevated px-2 py-0.5 font-mono text-xs font-semibold text-text tabular-nums-metric">
-                        #{slotIdx + 1}
+                      <span
+                        data-testid={`slot-number-${dayIndex}-${slotIdx}`}
+                        className="rounded bg-surface-elevated px-2 py-0.5 font-mono text-xs font-semibold text-text tabular-nums-metric"
+                      >
+                        #{numbers[slotIdx]}
                       </span>
                       <span className="text-sm font-bold text-text">
                         {resolvedExercise?.displayName ?? "Unassigned Exercise Slot"}
@@ -578,26 +586,30 @@ export function SplitDayEditor({
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        data-testid={`move-slot-up-${dayIndex}-${slotIdx}`}
-                        disabled={disabled || moveSlot(day.slots, slotIdx, -1) === null}
-                        onClick={() => handleMoveSlot(slotIdx, -1)}
-                        aria-label={`Move ${moveLabel} up`}
-                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-2 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`move-slot-down-${dayIndex}-${slotIdx}`}
-                        disabled={disabled || moveSlot(day.slots, slotIdx, 1) === null}
-                        onClick={() => handleMoveSlot(slotIdx, 1)}
-                        aria-label={`Move ${moveLabel} down`}
-                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-2 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
-                      >
-                        ↓
-                      </button>
+                      {slotIdx === blockFirst ? (
+                        <button
+                          type="button"
+                          data-testid={`move-slot-up-${dayIndex}-${slotIdx}`}
+                          disabled={disabled || moveSlot(day.slots, slotIdx, -1) === null}
+                          onClick={() => handleMoveSlot(slotIdx, -1)}
+                          aria-label={`Move ${moveLabel} up`}
+                          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-2 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                        >
+                          ↑
+                        </button>
+                      ) : null}
+                      {slotIdx === blockLast ? (
+                        <button
+                          type="button"
+                          data-testid={`move-slot-down-${dayIndex}-${slotIdx}`}
+                          disabled={disabled || moveSlot(day.slots, slotIdx, 1) === null}
+                          onClick={() => handleMoveSlot(slotIdx, 1)}
+                          aria-label={`Move ${moveLabel} down`}
+                          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-2 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                        >
+                          ↓
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         data-testid={`remove-slot-btn-${dayIndex}-${slotIdx}`}
@@ -891,6 +903,40 @@ export function SplitDayEditor({
                       </select>
                       <FieldError id={`${structuralSelectId}-error`} message={structuralError} />
                     </div>
+
+                    {inSuperset ? (
+                      <div className="flex min-w-0 flex-col gap-1">
+                        <label
+                          htmlFor={supersetOrderId}
+                          className="text-xs font-semibold text-text"
+                        >
+                          Order in Superset
+                        </label>
+                        <select
+                          id={supersetOrderId}
+                          data-testid={`slot-superset-order-${dayIndex}-${slotIdx}`}
+                          value={slotIdx - blockFirst}
+                          disabled={disabled}
+                          onChange={(event) =>
+                            onChange({
+                              ...day,
+                              slots: moveWithinSuperset(
+                                day.slots,
+                                slotIdx,
+                                Number(event.target.value),
+                              ),
+                            })
+                          }
+                          className={controlClass(false, "bg-surface")}
+                        >
+                          {numbers.slice(blockFirst, blockLast + 1).map((number, place) => (
+                            <option key={number} value={place}>
+                              {number}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : null}
 
                     {slot.structuralType === "superset" ? (
                       <TextField
