@@ -63,6 +63,7 @@ class CatalogProgramSystem final : public ISystem {
   [[nodiscard]] GetProgramReply handle_get_program(const GetProgramRequest& request);
   [[nodiscard]] CreateOrUpdateProgramReply handle_create_or_update_program(
       const CreateOrUpdateProgramRequest& request);
+  [[nodiscard]] DeleteProgramReply handle_delete_program(const DeleteProgramRequest& request);
   [[nodiscard]] AdvanceMesocyclePhaseReply handle_advance_mesocycle_phase(
       const AdvanceMesocyclePhaseRequest& request);
   [[nodiscard]] PreviewProgramBalanceReply handle_preview_program_balance(

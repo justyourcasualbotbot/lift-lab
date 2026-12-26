@@ -1270,6 +1270,7 @@ describe("useCatalogStore pessimistic writes, selectors, and offline cache fallb
       },
       loadProgramDetail: async () => ok(null),
       saveProgramDetail: async (detail) => ok(detail),
+      deleteProgramDetail: async (programId) => ok(programId),
     };
     useCatalogStore.getState().setCacheAdapter(memoryCache);
 
@@ -1359,6 +1360,7 @@ describe("useCatalogStore pessimistic writes, selectors, and offline cache fallb
       },
       loadProgramDetail: async () => ok(null),
       saveProgramDetail: async (detail) => ok(detail),
+      deleteProgramDetail: async (programId) => ok(programId),
     });
 
     let offline = false;

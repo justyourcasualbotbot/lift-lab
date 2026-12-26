@@ -4094,6 +4094,101 @@ ListProgramsReply SqliteStore::list_programs(const ListProgramsRequest& request)
   };
 }
 
+// Children go with the programs row through ON DELETE CASCADE. Logged history has
+// no foreign key to it, so a program with any is refused.
+DeleteProgramReply SqliteStore::delete_program(const DeleteProgramRequest& request) {
+  std::scoped_lock lock(mutex_);
+  if (db_ == nullptr) {
+    return make_error_reply<DeleteProgramReply>(PersistenceErrorCode::kNotRunning,
+                                                "database is not open");
+  }
+  if (request.user_id.empty() || request.program_id.empty()) {
+    return make_error_reply<DeleteProgramReply>(PersistenceErrorCode::kInvalidArgument,
+                                                "user_id and program_id must not be empty");
+  }
+
+  TransactionGuard tx(db_);
+  if (auto beg = tx.begin(); !beg.has_value()) {
+    return make_error_reply<DeleteProgramReply>(beg.error());
+  }
+
+  auto ver_stmt = prepare_stmt(db_, "SELECT version FROM programs WHERE user_id = ? AND id = ?;");
+  if (!ver_stmt.has_value()) {
+    return make_error_reply<DeleteProgramReply>(ver_stmt.error());
+  }
+  if (auto r =
+          StmtBinder(db_, ver_stmt->get()).text(request.user_id).text(request.program_id).status();
+      !r.has_value()) {
+    return make_error_reply<DeleteProgramReply>(r.error());
+  }
+  int rc = sqlite3_step(ver_stmt->get());
+  if (rc == SQLITE_DONE) {
+    return make_error_reply<DeleteProgramReply>(PersistenceErrorCode::kNotFound,
+                                                "program '" + request.program_id + "' not found");
+  }
+  if (rc != SQLITE_ROW) {
+    return make_error_reply<DeleteProgramReply>(
+        make_sqlite_error(db_, rc, "reading program version failed"));
+  }
+  const std::int64_t stored_version = sqlite3_column_int64(ver_stmt->get(), 0);
+  if (stored_version != request.version) {
+    return make_error_reply<DeleteProgramReply>(
+        PersistenceErrorCode::kVersionConflict,
+        "program '" + request.program_id + "' was changed since it was loaded (stored version " +
+            std::to_string(stored_version) + ", request version " +
+            std::to_string(request.version) + ")");
+  }
+
+  auto hist_stmt =
+      prepare_stmt(db_,
+                   "SELECT 1 FROM mesocycles m WHERE m.user_id = ?1 AND m.program_id = ?2 AND ("
+                   "  EXISTS (SELECT 1 FROM workout_sessions s"
+                   "          WHERE s.user_id = m.user_id AND s.mesocycle_id = m.id)"
+                   "  OR EXISTS (SELECT 1 FROM schedule_adjustments a"
+                   "             WHERE a.user_id = m.user_id AND a.mesocycle_id = m.id)) "
+                   "LIMIT 1;");
+  if (!hist_stmt.has_value()) {
+    return make_error_reply<DeleteProgramReply>(hist_stmt.error());
+  }
+  if (auto r =
+          StmtBinder(db_, hist_stmt->get()).text(request.user_id).text(request.program_id).status();
+      !r.has_value()) {
+    return make_error_reply<DeleteProgramReply>(r.error());
+  }
+  rc = sqlite3_step(hist_stmt->get());
+  if (rc == SQLITE_ROW) {
+    return make_error_reply<DeleteProgramReply>(
+        PersistenceErrorCode::kProgramHasHistory,
+        "This program has logged workouts, so it cannot be deleted. Archive it instead.");
+  }
+  if (rc != SQLITE_DONE) {
+    return make_error_reply<DeleteProgramReply>(
+        make_sqlite_error(db_, rc, "checking program history failed"));
+  }
+
+  auto del_stmt = prepare_stmt(db_, "DELETE FROM programs WHERE user_id = ? AND id = ?;");
+  if (!del_stmt.has_value()) {
+    return make_error_reply<DeleteProgramReply>(del_stmt.error());
+  }
+  if (auto r = StmtBinder(db_, del_stmt->get())
+                   .text(request.user_id)
+                   .text(request.program_id)
+                   .finish_step("delete program failed");
+      !r.has_value()) {
+    return make_error_reply<DeleteProgramReply>(r.error());
+  }
+  if (auto com = tx.commit(); !com.has_value()) {
+    return make_error_reply<DeleteProgramReply>(com.error());
+  }
+
+  return DeleteProgramReply{
+      .ok = true,
+      .error_code = PersistenceErrorCode::kNone,
+      .error_message = {},
+      .program_id = request.program_id,
+  };
+}
+
 MesocycleReply SqliteStore::advance_mesocycle_phase(const AdvanceMesocyclePhaseRequest& request) {
   std::scoped_lock lock(mutex_);
   if (db_ == nullptr) {

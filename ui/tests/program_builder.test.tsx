@@ -23,6 +23,7 @@ import {
   MuscleBalanceStrip,
 } from "@/components/programs/MuscleBalanceStrip";
 import { getNextMesocyclePhase, ProgramBuilder } from "@/components/programs/ProgramBuilder";
+import { moveSlot } from "@/components/programs/programForm";
 import { getBenchmarkEligibilityState } from "@/components/programs/SplitDayEditor";
 import { setJustSavedProgram } from "@/components/programs/savedProgram";
 import { hasUnsavedChanges } from "@/pwa/unsavedChanges";
@@ -521,6 +522,7 @@ function fakeApi() {
       ok(detail({ ...program, version: (program.version ?? 0) + 1 })),
     ),
     advanceMesocyclePhase: vi.fn<CatalogApiClient["advanceMesocyclePhase"]>(),
+    deleteProgram: vi.fn<CatalogApiClient["deleteProgram"]>(async (programId) => ok(programId)),
     previewProgramBalance: vi.fn<CatalogApiClient["previewProgramBalance"]>(async () => ok([])),
     appendMasterExercise: vi.fn(),
     upsertUserExerciseOverlay: vi.fn(),
@@ -545,6 +547,7 @@ function installFakes(): void {
     savePrograms: async (value) => ok(value),
     loadProgramDetail: async () => ok(null),
     saveProgramDetail: async (value) => ok(value),
+    deleteProgramDetail: async (programId) => ok(programId),
   });
 }
 
@@ -902,6 +905,7 @@ describe("review regressions", () => {
       savePrograms: async (value) => ok(value),
       loadProgramDetail: async () => ok(null),
       saveProgramDetail: async (value) => ok(value),
+      deleteProgramDetail: async (programId) => ok(programId),
     });
     render(<ProgramDetailView programId={PLAIN_PROGRAM.id} />);
     await screen.findByTestId("builder-catalog-cached");
@@ -1039,25 +1043,22 @@ describe("supersets", () => {
 
   it("requires superset exercises to be next to each other and clears the group on a type change", async () => {
     const { user } = renderEdit(SAMPLE_PROGRAM);
-    // Slots 2 and 3 are group A; moving slot 1 between them splits the group.
-    await user.click(screen.getByTestId("move-slot-down-0-0"));
+    // Slots 2 and 3 are group A. A second exercise between them splits the group.
+    await user.selectOptions(select("slot-structural-select-0-0"), "superset");
+    expect(input("slot-superset-group-0-0").value).toBe("A");
+    await user.selectOptions(select("slot-structural-select-0-1"), "standard");
     expect((await screen.findByRole("alertdialog")).textContent).toContain("Split superset A?");
-    await user.click(button("discard-cancel-btn"));
-    expect(screen.queryByTestId("slot-superset-group-0-0")).toBeNull();
-    expect(hasUnsavedChanges()).toBe(false);
-
-    await user.click(screen.getByTestId("move-slot-down-0-0"));
-    await user.click(await screen.findByTestId("discard-confirm-btn"));
-    // Both halves are marked at once, without a save attempt.
+    await user.click(button("discard-confirm-btn"));
     for (const id of ["slot-superset-group-0-0", "slot-superset-group-0-2"]) {
       await waitFor(() => expect(input(id).getAttribute("aria-invalid")).toBe("true"));
       expect(description(input(id))).toContain("next to each other");
     }
-    // Putting them together again asks nothing and clears the marks.
-    await user.click(screen.getByTestId("move-slot-up-0-1"));
+    // Joining them again asks nothing and clears the marks.
+    await user.selectOptions(select("slot-structural-select-0-1"), "superset");
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(input("slot-superset-group-0-1").getAttribute("aria-invalid")).toBe("false");
+    expect(input("slot-superset-group-0-0").getAttribute("aria-invalid")).toBe("false");
 
+    await user.selectOptions(select("slot-structural-select-0-0"), "standard");
     await user.selectOptions(select("slot-structural-select-0-1"), "standard");
     await user.selectOptions(select("slot-structural-select-0-2"), "standard");
     await user.click(button("save-program-btn"));
@@ -1108,6 +1109,81 @@ describe("hand test follow-ups", () => {
       kind: "total_rep_pool",
       totalRepPool: 40,
     });
+  });
+
+  it("moves a superset as one and never puts an exercise inside it", async () => {
+    const [day] = PLAIN_PROGRAM.splitDays;
+    const slots = ["1", "2", "3", "4"].map((id, orderIndex) => ({
+      ...firstSlot(PLAIN_PROGRAM),
+      id,
+      orderIndex,
+      isBenchmark: false,
+      programComments: id,
+      ...(id === "2" || id === "3"
+        ? { structuralType: "superset" as const, supersetGroupId: "A" }
+        : {}),
+    }));
+    const { user } = renderEdit({
+      ...PLAIN_PROGRAM,
+      splitDays: day === undefined ? [] : [{ ...day, slots }],
+    });
+    const order = () => [0, 1, 2, 3].map((index) => input(`slot-comments-0-${index}`).value).join();
+    const move = (direction: "up" | "down", id: string) =>
+      user.click(button(`move-slot-${direction}-0-${order().split(",").indexOf(id)}`));
+    expect(order()).toBe("1,2,3,4");
+
+    // Either half moves both.
+    await move("up", "2");
+    expect(order()).toBe("2,3,1,4");
+    expect(button("move-slot-up-0-0").disabled).toBe(true);
+    expect(button("move-slot-up-0-1").disabled).toBe(true);
+    await move("down", "3");
+    expect(order()).toBe("1,2,3,4");
+    expect(hasUnsavedChanges()).toBe(false);
+
+    // A regular exercise passes the whole superset.
+    await move("down", "1");
+    expect(order()).toBe("2,3,1,4");
+    await move("up", "4");
+    expect(order()).toBe("2,3,4,1");
+    await move("up", "4");
+    expect(order()).toBe("4,2,3,1");
+    await move("down", "2");
+    expect(order()).toBe("4,1,2,3");
+    expect(button("move-slot-down-0-2").disabled).toBe(true);
+    expect(button("move-slot-down-0-2").getAttribute("aria-label")).toBe("Move superset A down");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByTestId("slot-superset-badge-0-2").textContent).toContain("Paired (2)");
+  });
+
+  it("passes supersets of three and another superset", () => {
+    const slot = (id: string, group?: string) => ({
+      ...firstSlot(PLAIN_PROGRAM),
+      id,
+      structuralType: group === undefined ? ("standard" as const) : ("superset" as const),
+      supersetGroupId: group,
+    });
+    const slots = [
+      slot("a1", "A"),
+      slot("a2", "A"),
+      slot("a3", "A"),
+      slot("b1", "B"),
+      slot("b2", "B"),
+    ];
+    const ids = (index: number, direction: -1 | 1) =>
+      moveSlot(slots, index, direction)
+        ?.map((item) => item.id)
+        .join() ?? null;
+    expect(ids(1, 1)).toBe("b1,b2,a1,a2,a3");
+    expect(ids(4, -1)).toBe("b1,b2,a1,a2,a3");
+    expect(ids(2, -1)).toBeNull();
+    expect(ids(3, 1)).toBeNull();
+    expect(moveSlot(slots, 0, 1)?.map((item) => item.orderIndex)).toEqual([0, 1, 2, 3, 4]);
+
+    // A superset that is already split comes together again.
+    const split = [slot("a1", "A"), slot("x"), slot("a2", "A")];
+    expect(moveSlot(split, 0, 1)?.map((item) => item.id)).toEqual(["x", "a1", "a2"]);
+    expect(moveSlot(split, 2, -1)?.map((item) => item.id)).toEqual(["a1", "a2", "x"]);
   });
 
   it("asks when a structure change splits a superset of three", async () => {
@@ -1181,6 +1257,140 @@ describe("hand test follow-ups", () => {
     view.unmount();
     render(<ProgramsView />);
     expect(screen.queryByTestId("program-created-banner")).toBeNull();
+  });
+});
+
+describe("archive and delete on the programs page", () => {
+  const ARCHIVED: Program = {
+    ...PLAIN_PROGRAM,
+    id: "old",
+    name: "Old plan",
+    status: "archived",
+    version: 4,
+  };
+
+  beforeEach(() => {
+    installFakes();
+    useCatalogStore.setState({
+      programs: [PLAIN_PROGRAM, ARCHIVED],
+      programsStatus: "ready",
+      programsSource: "live",
+    });
+  });
+
+  function renderPrograms() {
+    const user = userEvent.setup();
+    render(
+      <>
+        <ProgramsView />
+        <DiscardDialog />
+      </>,
+    );
+    return user;
+  }
+
+  it("hides archived programs, archives without opening, and restores", async () => {
+    const user = renderPrograms();
+    expect(screen.queryByTestId("program-card-old")).toBeNull();
+    expect(screen.queryByTestId(`delete-program-${PLAIN_PROGRAM.id}`)).toBeNull();
+
+    await user.click(button(`archive-program-${PLAIN_PROGRAM.id}`));
+    const notice = await screen.findByTestId("program-action-notice");
+    expect(notice.textContent).toContain(`Archived: ${PLAIN_PROGRAM.name}`);
+    expect(document.activeElement).toBe(notice.parentElement);
+    expect(sentProgram().status).toBe("archived");
+    expect(sentProgram().splitDays).toEqual(PLAIN_PROGRAM.splitDays);
+    expect(screen.getByTestId("programs-all-archived")).toBeTruthy();
+
+    await user.click(screen.getByTestId("programs-show-archived"));
+    await user.click(button("archive-program-old"));
+    await waitFor(() => expect(api.createOrUpdateProgram).toHaveBeenCalledTimes(2));
+    expect(sentProgram(1)).toMatchObject({ id: "old", status: "active", version: 4 });
+  });
+
+  it("deletes an archived program only after a confirmation", async () => {
+    const user = renderPrograms();
+    await user.click(screen.getByTestId("programs-show-archived"));
+    await user.click(button("delete-program-old"));
+    expect((await screen.findByRole("alertdialog")).textContent).toContain('Delete "Old plan"?');
+    await user.click(button("discard-cancel-btn"));
+    expect(api.deleteProgram).not.toHaveBeenCalled();
+
+    await user.click(button("delete-program-old"));
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    expect((await screen.findByTestId("program-action-notice")).textContent).toContain(
+      "Deleted: Old plan",
+    );
+    expect(api.deleteProgram).toHaveBeenCalledExactlyOnceWith("old", 4);
+    expect(screen.queryByTestId("program-card-old")).toBeNull();
+  });
+
+  it("keeps the program and says why when the server refuses", async () => {
+    api.deleteProgram.mockResolvedValue(
+      err(
+        makeCatalogApiError({
+          code: "PROGRAM_HAS_HISTORY",
+          message: "This program has logged workouts, so it cannot be deleted. Archive it instead.",
+        }),
+      ),
+    );
+    const user = renderPrograms();
+    await user.click(screen.getByTestId("programs-show-archived"));
+    await user.click(button("delete-program-old"));
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    expect((await screen.findByTestId("program-action-error")).textContent).toContain(
+      "has logged workouts",
+    );
+    expect(screen.getByTestId("program-action-error").textContent).toContain("Cannot Be Deleted");
+    expect(screen.getByTestId("program-card-old")).toBeTruthy();
+    expect(api.listPrograms).not.toHaveBeenCalled();
+  });
+
+  it("reloads the list when the program was changed elsewhere", async () => {
+    api.createOrUpdateProgram.mockResolvedValue(failure("VERSION_CONFLICT"));
+    const user = renderPrograms();
+    await user.click(button(`archive-program-${PLAIN_PROGRAM.id}`));
+    expect((await screen.findByTestId("program-action-error")).textContent).toContain(
+      "changed or deleted somewhere else",
+    );
+    await waitFor(() => expect(api.listPrograms).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not claim a current list when the reload fails", async () => {
+    api.createOrUpdateProgram.mockResolvedValue(failure("VERSION_CONFLICT"));
+    api.listPrograms.mockResolvedValue(failure("INTERNAL") as never);
+    const user = renderPrograms();
+    await user.click(button(`archive-program-${PLAIN_PROGRAM.id}`));
+    const alert = await screen.findByTestId("program-action-error");
+    expect(alert.textContent).toContain("Refresh the list");
+    expect(document.activeElement).toBe(alert.parentElement);
+  });
+
+  it("runs one action for a double click", async () => {
+    renderPrograms();
+    const archive = button(`archive-program-${PLAIN_PROGRAM.id}`);
+    act(() => {
+      archive.click();
+      archive.click();
+    });
+    await screen.findByTestId("program-action-notice");
+    expect(api.createOrUpdateProgram).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains disabled buttons when the version is not known", () => {
+    useCatalogStore.setState({ programs: [{ ...PLAIN_PROGRAM, version: undefined }] });
+    renderPrograms();
+    expect(button(`archive-program-${PLAIN_PROGRAM.id}`).disabled).toBe(true);
+    expect(screen.getByTestId("programs-list").textContent).toContain("Refresh to archive");
+  });
+
+  it("offers neither on a saved copy", async () => {
+    useCatalogStore.setState({ programsSource: "cache" });
+    const user = renderPrograms();
+    await user.click(screen.getByTestId("programs-show-archived"));
+    expect(button("delete-program-old").disabled).toBe(true);
+    expect(button(`archive-program-${PLAIN_PROGRAM.id}`).disabled).toBe(true);
+    expect(screen.getByTestId("programs-list").textContent).toContain("Connect to the server");
   });
 });
 

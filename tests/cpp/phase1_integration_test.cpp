@@ -1,6 +1,7 @@
 #include <google/protobuf/message.h>
 #include <google/protobuf/stubs/stringpiece.h>
 #include <google/protobuf/util/json_util.h>
+#include <sqlite3.h>
 #include <user/user_api.h>
 
 #include <atomic>
@@ -751,6 +752,160 @@ TEST_CASE("Phase 1 HTTP contract: version conflict, new cycle, mesocycle history
   const auto kept = decode_proto<pb::SaveEquipmentSetupProfileResponse>(older);
   CHECK(kept.kept_newer());
   CHECK(kept.profile().profile_name() == "Newest");
+
+  REQUIRE(app.stop().has_value());
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("Phase 1 HTTP contract: permanent program deletion", "[integration][phase1][delete]") {
+  const TempAppDir dir;
+  lift_lab::App app(dir.make_app_config());
+  REQUIRE(app.start().has_value());
+  const std::uint16_t port = app.bound_port();
+
+  const auto create_program = [port](const std::string& prog_id, const std::string& meso_id) {
+    pb::CreateOrUpdateProgramRequest create;
+    *create.mutable_program() =
+        build_valid_program(prog_id, meso_id, "ex-barbell-bench-press", false);
+    REQUIRE(post_proto(port, "/api/v1/programs", create).result() == http::status::ok);
+  };
+  create_program("prog-del", "meso-del");
+  create_program("prog-json", "meso-json");
+  create_program("prog-hist", "meso-hist");
+
+  const auto error_of = [](const http::response<http::string_body>& res) {
+    return decode_proto<pb::CatalogApiErrorResponse>(res);
+  };
+  const auto status_of = [port](const std::string& prog_id) {
+    return send_http(port, {.method = http::verb::get,
+                            .target = "/api/v1/programs/" + prog_id,
+                            .accept = std::string(kProtoMime)})
+        .result();
+  };
+
+  pb::DeleteProgramRequest del;
+  del.set_program_id("prog-del");
+  del.set_version(1);
+  const std::string target = "/api/v1/programs/prog-del/delete";
+
+  {
+    pb::DeleteProgramRequest stale = del;
+    stale.set_version(5);
+    const auto res = post_proto(port, target, stale);
+    REQUIRE(res.result() == http::status::conflict);
+    CHECK(error_of(res).error().code() == pb::ERROR_CODE_CONFLICT);
+    CHECK(error_of(res).error().details().at("catalog_error_code") == "version_conflict");
+  }
+  {
+    pb::DeleteProgramRequest no_version;
+    const auto res = post_proto(port, target, no_version);
+    REQUIRE(res.result() == http::status::unprocessable_entity);
+    REQUIRE(error_of(res).field_errors_size() == 1);
+    CHECK(error_of(res).field_errors(0).field_path() == "version");
+  }
+  {
+    pb::DeleteProgramRequest other = del;
+    other.set_program_id("prog-json");
+    const auto res = post_proto(port, target, other);
+    REQUIRE(res.result() == http::status::bad_request);
+    REQUIRE(error_of(res).field_errors_size() == 1);
+    CHECK(error_of(res).field_errors(0).code() == "path_mismatch");
+  }
+  {
+    pb::DeleteProgramRequest spoofed = del;
+    spoofed.set_user_id("other_tenant");
+    CHECK(post_proto(port, target, spoofed).result() == http::status::forbidden);
+  }
+  {
+    pb::DeleteProgramRequest unknown;
+    unknown.set_version(1);
+    const auto res = post_proto(port, "/api/v1/programs/prog-nope/delete", unknown);
+    REQUIRE(res.result() == http::status::not_found);
+    CHECK(error_of(res).error().details().at("catalog_error_code") == "not_found");
+  }
+  for (const auto method : {http::verb::get, http::verb::put, http::verb::delete_}) {
+    const auto res = send_http(port, {.method = method,
+                                      .target = target,
+                                      .content_type = std::string(kProtoMime),
+                                      .accept = std::string(kProtoMime)});
+    CHECK(res.result() == http::status::method_not_allowed);
+    CHECK(res[http::field::allow] == "POST");
+  }
+
+  // Cross-site and foreign-Origin requests never reach the handler.
+  for (const auto& [name, value] :
+       {std::pair<std::string, std::string>{"Sec-Fetch-Site", "cross-site"},
+        std::pair<std::string, std::string>{"Origin", "http://evil.example"}}) {
+    asio::io_context ioc;
+    beast::tcp_stream stream(ioc);
+    stream.connect(tcp::endpoint(asio::ip::make_address("127.0.0.1"), port));
+    http::request<http::string_body> req{http::verb::post, target, 11};
+    req.set(http::field::host, "127.0.0.1");
+    req.set(http::field::connection, "close");
+    req.set(http::field::content_type, kProtoMime);
+    req.set(name, value);
+    req.body() = encode_proto(del);
+    req.prepare_payload();
+    http::write(stream, req);
+    beast::flat_buffer buffer;
+    http::response<http::string_body> res;
+    http::read(stream, buffer, res);
+    CHECK(res.result() == http::status::forbidden);
+  }
+  CHECK(status_of("prog-del") == http::status::ok);
+
+  {
+    const auto res = post_proto(port, target, del);
+    REQUIRE(res.result() == http::status::ok);
+    CHECK(decode_proto<pb::DeleteProgramResponse>(res).program_id() == "prog-del");
+    CHECK(status_of("prog-del") == http::status::not_found);
+    const auto listed_res = send_http(port, {.method = http::verb::get,
+                                             .target = "/api/v1/programs?include_archived=true",
+                                             .accept = std::string(kProtoMime)});
+    REQUIRE(listed_res.result() == http::status::ok);
+    const auto listed = decode_proto<pb::ListProgramsResponse>(listed_res);
+    CHECK(listed.programs_size() == 2);
+    for (const auto& program : listed.programs()) {
+      CHECK(program.id() != "prog-del");
+    }
+    CHECK(post_proto(port, target, del).result() == http::status::not_found);
+  }
+  {
+    const auto res = send_http(port, {.method = http::verb::post,
+                                      .target = "/api/v1/programs/prog-json/delete",
+                                      .body = R"({"version": "1"})",
+                                      .content_type = std::string(kJsonMime),
+                                      .accept = std::string(kJsonMime)});
+    REQUIRE(res.result() == http::status::ok);
+    CHECK(decode_json<pb::DeleteProgramResponse>(res).program_id() == "prog-json");
+  }
+  {
+    // No route logs workouts yet, so the history row goes straight into the database.
+    sqlite3* db = nullptr;
+    const auto db_path = dir.data_dir() / "lift_lab.db";
+    REQUIRE(sqlite3_open_v2(db_path.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+    sqlite3_busy_timeout(db, 5000);
+    const int rc = sqlite3_exec(
+        db,
+        "INSERT INTO workout_sessions(user_id, id, mesocycle_id, split_day_id, phase_tag,"
+        " started_at_epoch_ms, sync_status)"
+        " SELECT user_id, 'sess-1', id, 'day', 1, 1, 1 FROM mesocycles WHERE id = 'meso-hist';",
+        nullptr, nullptr, nullptr);
+    const int inserted = sqlite3_changes(db);
+    sqlite3_close_v2(db);
+    REQUIRE(rc == SQLITE_OK);
+    REQUIRE(inserted == 1);
+
+    pb::DeleteProgramRequest hist;
+    hist.set_version(1);
+    const auto res = post_proto(port, "/api/v1/programs/prog-hist/delete", hist);
+    REQUIRE(res.result() == http::status::conflict);
+    CHECK(error_of(res).error().code() == pb::ERROR_CODE_CONFLICT);
+    CHECK(error_of(res).error().details().at("catalog_error_code") == "program_has_history");
+    CHECK(error_of(res).error().message() ==
+          "This program has logged workouts, so it cannot be deleted. Archive it instead.");
+    CHECK(status_of("prog-hist") == http::status::ok);
+  }
 
   REQUIRE(app.stop().has_value());
 }

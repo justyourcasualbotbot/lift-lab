@@ -564,6 +564,32 @@ class FakePersistenceBus {
     return reply;
   }
 
+  [[nodiscard]] persistence::DeleteProgramReply on_delete_program(
+      const persistence::DeleteProgramRequest& req) {
+    std::scoped_lock lock(mutex_);
+    if (auto err = check_forced_error_locked<persistence::DeleteProgramReply>()) {
+      return *err;
+    }
+    const auto it = programs_.find(std::make_pair(req.user_id, req.program_id));
+    if (it == programs_.end()) {
+      return persistence::DeleteProgramReply{
+          .ok = false,
+          .error_code = persistence::PersistenceErrorCode::kNotFound,
+          .error_message = "program not found",
+      };
+    }
+    if (it->second.version != req.version) {
+      return persistence::DeleteProgramReply{
+          .ok = false,
+          .error_code = persistence::PersistenceErrorCode::kVersionConflict,
+          .error_message = "program was changed since it was loaded",
+      };
+    }
+    cycles_.erase(it->first);
+    programs_.erase(it);
+    return persistence::DeleteProgramReply{.ok = true, .program_id = req.program_id};
+  }
+
   [[nodiscard]] persistence::MesocycleReply on_advance_mesocycle(
       const persistence::AdvanceMesocyclePhaseRequest& req) {
     std::scoped_lock lock(mutex_);
@@ -708,6 +734,8 @@ class FakePersistenceBus {
         [this](const persistence::GetProgramRequest& req) { return on_get_program(req); });
     reg<persistence::ListProgramsRequest>(
         [this](const persistence::ListProgramsRequest& req) { return on_list_programs(req); });
+    reg<persistence::DeleteProgramRequest>(
+        [this](const persistence::DeleteProgramRequest& req) { return on_delete_program(req); });
     reg<persistence::AdvanceMesocyclePhaseRequest>(
         [this](const persistence::AdvanceMesocyclePhaseRequest& req) {
           return on_advance_mesocycle(req);
@@ -744,6 +772,7 @@ struct EventRecorder {
     subscribe<PinnedNoteUpdated>(note_updated);
     subscribe<ProgramUpdated>(program_updated);
     subscribe<MesocyclePhaseAdvanced>(mesocycle_advanced);
+    subscribe<ProgramDeleted>(program_deleted);
     subscribe<CatalogValidationFailed>(validation_failed);
   }
 
@@ -770,6 +799,7 @@ struct EventRecorder {
   std::vector<PinnedNoteUpdated> note_updated;
   std::vector<ProgramUpdated> program_updated;
   std::vector<MesocyclePhaseAdvanced> mesocycle_advanced;
+  std::vector<ProgramDeleted> program_deleted;
   std::vector<CatalogValidationFailed> validation_failed;
 
  private:
@@ -1833,4 +1863,59 @@ TEST_CASE("CatalogProgramSystem starts when a seeded master exercise was edited"
   events.drain();
   REQUIRE(events.seeded.size() == 2);
   CHECK(events.seeded[1].conflicting_exercise_ids == std::vector<std::string>{edited_id});
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("CatalogProgramSystem DeleteProgram validates, maps store errors, and publishes",
+          "[catalog_program][program][delete]") {
+  TestHarness h;
+  REQUIRE(must_request<CreateOrUpdateProgramReply>(
+              *h.bus,
+              CreateOrUpdateProgramRequest{.program = make_sample_program("user-a", "prog-del")})
+              .ok);
+  const auto remove = [&h](std::string user_id, std::string program_id, std::int64_t version) {
+    return must_request<DeleteProgramReply>(
+        *h.bus, DeleteProgramRequest{.user_id = std::move(user_id),
+                                     .program_id = std::move(program_id),
+                                     .version = version});
+  };
+
+  const auto blank = remove(" ", "", 0);
+  CHECK(!blank.ok);
+  CHECK(blank.error_code == CatalogErrorCode::kValidationFailed);
+  REQUIRE(blank.field_errors.size() == 3);
+  CHECK(blank.field_errors[0].field_path == "user_id");
+  CHECK(blank.field_errors[1].field_path == "program_id");
+  CHECK(blank.field_errors[2].field_path == "version");
+
+  const auto negative = remove("user-a", "prog-del", -1);
+  CHECK(negative.error_code == CatalogErrorCode::kValidationFailed);
+  REQUIRE(negative.field_errors.size() == 1);
+  CHECK(negative.field_errors[0].field_path == "version");
+
+  CHECK(remove("user-a", "prog-nope", 1).error_code == CatalogErrorCode::kNotFound);
+  CHECK(remove("user-b", "prog-del", 1).error_code == CatalogErrorCode::kNotFound);
+  CHECK(remove("user-a", "prog-del", 7).error_code == CatalogErrorCode::kVersionConflict);
+
+  h.persistence.set_forced_error(persistence::PersistenceErrorCode::kProgramHasHistory,
+                                 "has logged workouts");
+  const auto history = remove("user-a", "prog-del", 1);
+  CHECK(history.error_code == CatalogErrorCode::kProgramHasHistory);
+  CHECK(history.error_message.find("has logged workouts") != std::string::npos);
+  CHECK(to_string(history.error_code) == "program_has_history");
+
+  h.persistence.set_forced_error(persistence::PersistenceErrorCode::kDatabaseError);
+  CHECK(remove("user-a", "prog-del", 1).error_code == CatalogErrorCode::kPersistenceError);
+  h.persistence.set_forced_error(std::nullopt);
+
+  h.events.drain();
+  CHECK(h.events.program_deleted.empty());
+
+  const auto ok = remove("user-a", "prog-del", 1);
+  REQUIRE(ok.ok);
+  CHECK(ok.program_id == "prog-del");
+  h.events.drain();
+  REQUIRE(h.events.program_deleted.size() == 1);
+  CHECK(h.events.program_deleted[0] ==
+        ProgramDeleted{.user_id = "user-a", .program_id = "prog-del"});
 }

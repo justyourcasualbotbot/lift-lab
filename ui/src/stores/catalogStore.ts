@@ -21,6 +21,7 @@ import type {
   UserExerciseOverlay,
 } from "@/api/types";
 import {
+  deleteCachedProgramDetail,
   loadCachedCatalogSnapshot,
   loadCachedProgramDetail,
   loadCachedProgramsSnapshot,
@@ -43,6 +44,7 @@ export interface CatalogCacheAdapter {
   saveProgramDetail(
     detail: CachedProgramDetail,
   ): Promise<Result<CachedProgramDetail, StorageError>>;
+  deleteProgramDetail(programId: string): Promise<Result<string, StorageError>>;
 }
 
 export interface ResolvedExercisesFilterOptions {
@@ -101,6 +103,11 @@ export interface CatalogActions {
   upsertPinnedNote: (note: PinnedNote) => Promise<NewestWinsResult<PinnedNote>>;
   dismissPinnedNote: (noteId: string) => Promise<Result<PinnedNote, CatalogApiError>>;
   createOrUpdateProgram: (program: Program) => Promise<Result<ProgramWithBalance, CatalogApiError>>;
+  setProgramArchived: (
+    program: Program,
+    archived: boolean,
+  ) => Promise<Result<ProgramWithBalance, CatalogApiError>>;
+  deleteProgram: (program: Program) => Promise<Result<string, CatalogApiError>>;
   advanceMesocyclePhase: (
     programId: string,
     mesocycleId: string,
@@ -120,6 +127,7 @@ const DEFAULT_CACHE_ADAPTER: CatalogCacheAdapter = {
   savePrograms: (programs) => saveCachedProgramsSnapshot(programs),
   loadProgramDetail: (programId) => loadCachedProgramDetail(programId),
   saveProgramDetail: (detail) => saveCachedProgramDetail(detail),
+  deleteProgramDetail: (programId) => deleteCachedProgramDetail(programId),
 };
 
 const DEFAULT_API_CLIENT: CatalogApiClient = createCatalogApiClient({
@@ -213,6 +221,8 @@ const programDetailLoads = createLoadTracker<ProgramWithBalance>();
 let previewSequence = 0;
 /** The program the detail view asked for last. */
 let detailTargetId: string | null = null;
+/** Programs deleted here. A response that was already under way must not bring one back. */
+const deletedProgramIds = new Set<string>();
 let pendingMutations = 0;
 let storeGeneration = 0;
 
@@ -437,6 +447,33 @@ function commitProgram(saved: ProgramWithBalance): Promise<void> {
   });
 }
 
+/** The API itself says the program does not exist, not a proxy or a wrong path. */
+function isProgramGone(error: CatalogApiError): boolean {
+  return error.code === "NOT_FOUND" && error.catalogErrorCode === "not_found";
+}
+
+function commitDelete(programId: string): Promise<void> {
+  deletedProgramIds.add(programId);
+  return evictProgram(programId);
+}
+
+/** Forgets a program the server no longer has, here and in the offline copy. */
+function evictProgram(programId: string): Promise<void> {
+  const listPatch: Patch<readonly Program[]> = (programs) =>
+    programs.filter((program) => program.id !== programId);
+  programListLoads.commit(listPatch);
+  useCatalogStore.setState((state) => ({
+    programs: listPatch(state.programs),
+    ...(state.activeProgramDetail?.program.id === programId
+      ? { activeProgramDetail: null, programDetailStatus: "idle", programDetailSource: null }
+      : {}),
+  }));
+  return writeCache(async (cache) => {
+    await patchCachedPrograms(cache, listPatch);
+    await cache.deleteProgramDetail(programId);
+  });
+}
+
 function commitAdvance(
   programId: string,
   advancedId: string,
@@ -561,6 +598,7 @@ export const useCatalogStore = create<CatalogStore>((set, get) => ({
     programDetailLoads.invalidate();
     previewSequence += 1;
     detailTargetId = null;
+    deletedProgramIds.clear();
     pendingMutations = 0;
     storeGeneration += 1;
     set(createInitialState());
@@ -691,7 +729,16 @@ export const useCatalogStore = create<CatalogStore>((set, get) => ({
     detailTargetId = programId;
     set({ programDetailStatus: "loading", programDetailError: null, programDetailSource: null });
     try {
-      const res = await activeApiClient.getProgram(programId);
+      const loaded = await activeApiClient.getProgram(programId);
+      const res = deletedProgramIds.has(programId)
+        ? err(
+            makeCatalogApiError({
+              code: "NOT_FOUND",
+              catalogErrorCode: "not_found",
+              message: "This program was deleted.",
+            }),
+          )
+        : loaded;
       if (res.ok) {
         const detail = handle.apply(res.value);
         if (!handle.isCurrent()) {
@@ -717,6 +764,10 @@ export const useCatalogStore = create<CatalogStore>((set, get) => ({
           });
         });
         return ok(detail);
+      }
+
+      if (isProgramGone(res.error)) {
+        await evictProgram(programId);
       }
 
       if (isCacheFallbackEligible(res.error)) {
@@ -822,6 +873,9 @@ export const useCatalogStore = create<CatalogStore>((set, get) => ({
     runMutation(async () => {
       const res = await activeApiClient.createOrUpdateProgram(program);
       if (!res.ok) {
+        if (isProgramGone(res.error)) {
+          await evictProgram(program.id);
+        }
         return res;
       }
       const saved = res.value;
@@ -840,6 +894,25 @@ export const useCatalogStore = create<CatalogStore>((set, get) => ({
         });
       }
       await written;
+      return res;
+    }),
+
+  setProgramArchived: (program, archived) =>
+    get().createOrUpdateProgram({
+      ...program,
+      status: archived ? "archived" : "active",
+      updatedAtEpochMs: Date.now(),
+    }),
+
+  deleteProgram: (program) =>
+    runMutation(async () => {
+      if (program.version === undefined) {
+        return err(makeVersionUnknownError());
+      }
+      const res = await activeApiClient.deleteProgram(program.id, program.version);
+      if (res.ok || isProgramGone(res.error)) {
+        await commitDelete(program.id);
+      }
       return res;
     }),
 

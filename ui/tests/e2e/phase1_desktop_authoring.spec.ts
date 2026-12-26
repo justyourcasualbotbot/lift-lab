@@ -415,6 +415,35 @@ test.describe("Stage 1.4 authoring fixes", () => {
     await save(other);
   });
 
+  test("archives, restores and deletes a program", async ({ page }, testInfo) => {
+    const name = `Retire ${makeRunTag(testInfo.project.name)}`;
+    const path = await createProgram(page, name);
+    const id = path.split("/").at(-1) ?? "";
+    await page.goto("/programs", { waitUntil: "domcontentloaded" });
+    const card = page.getByTestId(`program-card-${id}`);
+    const archive = page.getByTestId(`archive-program-${id}`);
+
+    await archive.click();
+    await expect(page.getByTestId("program-action-notice")).toContainText(`Archived: ${name}`);
+    await expect(card).toHaveCount(0);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(card).toHaveCount(0);
+    await page.getByTestId("programs-show-archived").check();
+    await expect(archive).toHaveText("Restore");
+    await archive.click();
+    await expect(archive).toHaveText("Archive");
+    await archive.click();
+    await expect(archive).toHaveText("Restore");
+    expect(await layoutProblems(page)).toEqual([]);
+
+    await page.getByTestId(`delete-program-${id}`).click();
+    await page.getByTestId("discard-confirm-btn").click();
+    await expect(page.getByTestId("program-action-notice")).toContainText(`Deleted: ${name}`);
+    await expect(card).toHaveCount(0);
+    await page.goto(path, { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("program-detail-not-found")).toBeVisible();
+  });
+
   test("runs a full mesocycle into cycle 2", async ({ page }, testInfo) => {
     await createProgram(page, `Loop ${makeRunTag(testInfo.project.name)}`);
     const advance = page.getByTestId("advance-mesocycle-phase-btn");

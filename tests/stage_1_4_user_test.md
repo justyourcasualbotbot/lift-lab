@@ -142,10 +142,14 @@ Do these on the computer, at `https://192.168.1.50:20643` (or `./scripts/dev_ser
 15. [ ] Click **Setup profile ▾**, choose **No setup profile**, click **Save Changes**, then **Open Saved Program →**.
     **Expected:** the slot says **Setup: No setup profile**. The default does not come back.
 
-### Archive and restore
+### Archive, restore and delete
 
 16. [ ] **Registry**: click **Archive** on any exercise, then tick **Show archived** and click **Restore**.
     **Expected:** it is hidden while archived (with the box unticked) and returns after Restore.
+17. [ ] **Programs**: make a program named `Old`. On its card click **Archive**, then tick **Show archived** and click **Restore**.
+    **Expected:** it is hidden while archived and returns after Restore.
+18. [ ] Archive `Old` again and click **Delete**.
+    **Expected:** a box asks first. **Keep it** changes nothing; **Delete program** removes it for good. Delete is only offered for archived programs.
 
 ## 5. Two-tab conflict
 
@@ -178,10 +182,10 @@ Do these on the computer, at `https://192.168.1.50:20643` (or `./scripts/dev_ser
    **Expected:** not saved; the hint turns into a red error on **Superset Group ID**.
 3. [ ] Click **+ Add Exercise Slot**, pick an exercise, set it to **Superset**.
    **Expected:** it also gets `A`; both show **Superset A · Paired (2)**; the error is gone.
-4. [ ] Add a third exercise, pick it, leave it **Standard**, and click its **↑** arrow once so it sits between the two.
-   **Expected:** a box "Split superset A?". **Keep together** changes nothing. Do it again with **Split it**: both superset exercises turn red with "Exercises in one superset group must be next to each other."
-5. [ ] Move it back to the end, click **Save Changes**, then **Open Saved Program →**.
-   **Expected:** saved; the pair is still shown.
+4. [ ] Add a third exercise, pick it, leave it **Standard**, and click its **↑** arrow once.
+   **Expected:** it jumps over the whole superset to the top. It never lands between the two.
+5. [ ] Click **↑** on either superset exercise.
+   **Expected:** both move up together. Click **Save Changes**, then **Open Saved Program →**: the pair and the order are kept.
 6. [ ] Set the third exercise's **Structure** to **Giant Set**.
    **Expected:** **Rep Target Mode** changes to **Total Rep Pool**. Changing back to **Standard** brings the rep range back.
 

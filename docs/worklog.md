@@ -480,4 +480,11 @@
 - **Setup docs:** `README.md` and the hand test now find the LAN address, and explain copying the certificate to phones (including `ufw`) and to other computers over SSH, and SSH tunnels.
 - **Cross-model review (Neon `high`, read-only):** no blockers, 4 major, 6 minor; all fixed. Mainly: a setup profile that cannot be checked is not saved; one save per double click; Back closes an open question instead of leaving it over the next page; a save that ends after the user left does not pull them back.
 - **Checks after these changes:** `lint_ui`; UI unit `152/152`; Playwright E2E `40/40`; bundle `205.34 KiB`. No server code changed.
+- **CI on `686795d`:** Deep Gate green.
+- **Second round of lead notes:**
+  1. Programs can be archived, restored, and deleted from the programs page. Archived ones are hidden unless "Show archived" is ticked. Delete is offered for archived programs only, asks first, and is refused for a program with logged workouts (new `POST /api/v1/programs/{id}/delete`, contract in `docs/project_plan.md`).
+  2. Supersets move as one, and other exercises jump over them, so a move can no longer split a superset (replaces the question asked on moves). Changing the structure of a middle exercise still asks.
+- **Cross-model review (Neon `high`, read-only):** no server or superset findings; 3 major and 5 minor in the UI, all fixed. Mainly: a deleted program cannot come back from a late response or the offline copy; the "has logged workouts" refusal has its own message; one action per double click.
+- **Checks:** `debug`, `asan`, `tsan` `97/97` each; `lint_cpp`; `lint_ui`; UI unit `168/168`; Playwright E2E `42/42`; bundle `206.64 KiB`.
+- **Carried into Phase 2:** the workout sync route must refuse a session whose mesocycle does not exist, or a late upload could leave history for a deleted program.
 - **Status:** merge waits for lead sign-off.

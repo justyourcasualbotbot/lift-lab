@@ -25,6 +25,7 @@ enum class CatalogErrorCode : std::uint8_t {
   kPersistenceError = 7,
   kNotRunning = 8,
   kVersionConflict = 9,
+  kProgramHasHistory = 10,
 };
 
 using CatalogError = ws::Error<CatalogErrorCode>;
@@ -54,6 +55,8 @@ using CatalogResult = ws::Result<T, CatalogErrorCode>;
       return "not_running";
     case CatalogErrorCode::kVersionConflict:
       return "version_conflict";
+    case CatalogErrorCode::kProgramHasHistory:
+      return "program_has_history";
   }
   return "unknown_catalog_error";
 }
@@ -260,6 +263,25 @@ struct CreateOrUpdateProgramReply {
   [[nodiscard]] bool operator==(const CreateOrUpdateProgramReply&) const = default;
 };
 
+struct DeleteProgramRequest {
+  std::string user_id{};
+  std::string program_id{};
+  // The stored version the user saw.
+  std::int64_t version = 0;
+
+  [[nodiscard]] bool operator==(const DeleteProgramRequest&) const = default;
+};
+
+struct DeleteProgramReply {
+  bool ok = false;
+  CatalogErrorCode error_code = CatalogErrorCode::kNone;
+  std::string error_message{};
+  std::vector<FieldValidationIssue> field_errors{};
+  std::string program_id{};
+
+  [[nodiscard]] bool operator==(const DeleteProgramReply&) const = default;
+};
+
 struct AdvanceMesocyclePhaseRequest {
   std::string user_id{};
   std::string program_id{};
@@ -362,6 +384,13 @@ struct ProgramUpdated {
   std::size_t split_day_count = 0;
 
   [[nodiscard]] bool operator==(const ProgramUpdated&) const = default;
+};
+
+struct ProgramDeleted {
+  std::string user_id{};
+  std::string program_id{};
+
+  [[nodiscard]] bool operator==(const ProgramDeleted&) const = default;
 };
 
 struct MesocyclePhaseAdvanced {

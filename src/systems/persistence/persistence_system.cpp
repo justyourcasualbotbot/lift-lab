@@ -27,6 +27,7 @@ constexpr std::size_t kPersistenceEndpointQueueCapacity = 512;
     case PersistenceErrorCode::kDatabaseError:
     case PersistenceErrorCode::kVersionConflict:
     case PersistenceErrorCode::kValidationFailed:
+    case PersistenceErrorCode::kProgramHasHistory:
       return SystemErrorCode::StartupFailed;
   }
   return SystemErrorCode::InternalError;
@@ -230,6 +231,15 @@ SystemResult<void> PersistenceSystem::register_program_handlers() {
                                                   return invoke_noexcept_reply<ListProgramsReply>(
                                                       [&] { return store_.list_programs(req); });
                                                 });
+      !r.has_value()) {
+    return r;
+  }
+  if (auto r =
+          register_handler<DeleteProgramRequest>("DeleteProgramRequest",
+                                                 [this](const DeleteProgramRequest& req) {
+                                                   return invoke_noexcept_reply<DeleteProgramReply>(
+                                                       [&] { return store_.delete_program(req); });
+                                                 });
       !r.has_value()) {
     return r;
   }

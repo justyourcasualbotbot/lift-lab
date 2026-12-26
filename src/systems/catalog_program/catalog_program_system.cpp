@@ -70,6 +70,8 @@ constexpr double kMaxSecondaryWeight = 1.0;
       return CatalogErrorCode::kVersionConflict;
     case persistence::PersistenceErrorCode::kValidationFailed:
       return CatalogErrorCode::kValidationFailed;
+    case persistence::PersistenceErrorCode::kProgramHasHistory:
+      return CatalogErrorCode::kProgramHasHistory;
     case persistence::PersistenceErrorCode::kConstraintViolation:
     case persistence::PersistenceErrorCode::kIoError:
     case persistence::PersistenceErrorCode::kDatabaseError:
@@ -1226,6 +1228,15 @@ SystemResult<void> CatalogProgramSystem::register_program_handlers() {
       !r.has_value()) {
     return r;
   }
+  if (auto r =
+          register_handler<DeleteProgramRequest>("DeleteProgramRequest",
+                                                 [this](const DeleteProgramRequest& req) {
+                                                   return invoke_noexcept_reply<DeleteProgramReply>(
+                                                       [&] { return handle_delete_program(req); });
+                                                 });
+      !r.has_value()) {
+    return r;
+  }
   if (auto r = register_handler<AdvanceMesocyclePhaseRequest>(
           "AdvanceMesocyclePhaseRequest",
           [this](const AdvanceMesocyclePhaseRequest& req) {
@@ -2104,6 +2115,62 @@ CreateOrUpdateProgramReply CatalogProgramSystem::handle_create_or_update_program
       .program = std::move(save_res->program),
       .planned_balance = std::move(*balance_res),
       .mesocycles = std::move(save_res->mesocycles),
+  };
+}
+
+DeleteProgramReply CatalogProgramSystem::handle_delete_program(
+    const DeleteProgramRequest& request) {
+  std::vector<FieldValidationIssue> issues;
+  if (is_blank(request.user_id)) {
+    issues.push_back(FieldValidationIssue{
+        .field_path = "user_id",
+        .code = "invalid_field",
+        .message = "user_id must be non-empty",
+    });
+  }
+  if (is_blank(request.program_id)) {
+    issues.push_back(FieldValidationIssue{
+        .field_path = "program_id",
+        .code = "invalid_field",
+        .message = "program_id must be non-empty",
+    });
+  }
+  if (request.version < 1) {
+    issues.push_back(FieldValidationIssue{
+        .field_path = "version",
+        .code = "invalid_field",
+        .message = "version must be at least 1",
+    });
+  }
+  if (!issues.empty()) {
+    std::string msg = issues.front().message;
+    publish_validation_failed("DeleteProgram", request.user_id, CatalogErrorCode::kValidationFailed,
+                              msg, issues);
+    return make_error_reply<DeleteProgramReply>(CatalogErrorCode::kValidationFailed, std::move(msg),
+                                                std::move(issues));
+  }
+
+  auto del_res = send_persistence_request<persistence::DeleteProgramReply>(
+      *bus_, options_.bus_request_timeout_ms,
+      persistence::DeleteProgramRequest{
+          .user_id = request.user_id,
+          .program_id = request.program_id,
+          .version = request.version,
+      });
+  if (!del_res.has_value()) {
+    return make_error_reply<DeleteProgramReply>(
+        del_res.error().code,
+        del_res.error().message.value_or(std::string(to_string(del_res.error().code))));
+  }
+
+  publish_event(ProgramDeleted{.user_id = request.user_id, .program_id = request.program_id});
+
+  return DeleteProgramReply{
+      .ok = true,
+      .error_code = CatalogErrorCode::kNone,
+      .error_message = {},
+      .field_errors = {},
+      .program_id = std::move(del_res->program_id),
   };
 }
 

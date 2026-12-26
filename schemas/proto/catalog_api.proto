@@ -124,6 +124,19 @@ message CreateOrUpdateProgramResponse {
   repeated Mesocycle mesocycles = 3;
 }
 
+// Request to permanently delete a training program that has no logged workouts.
+message DeleteProgramRequest {
+  string user_id = 1;
+  string program_id = 2;
+  // The stored version the user saw; a mismatch is a version conflict.
+  int64 version = 3;
+}
+
+// Response naming the deleted training program.
+message DeleteProgramResponse {
+  string program_id = 1;
+}
+
 // Request to transition an active mesocycle to the next periodization phase.
 message AdvanceMesocyclePhaseRequest {
   string user_id = 1;

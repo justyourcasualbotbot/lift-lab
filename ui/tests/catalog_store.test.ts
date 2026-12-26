@@ -9,6 +9,8 @@ import {
   CatalogApiErrorResponseSchema,
   CreateOrUpdateProgramRequestSchema,
   CreateOrUpdateProgramResponseSchema,
+  DeleteProgramRequestSchema,
+  DeleteProgramResponseSchema,
   GetProgramResponseSchema,
   ListExercisesResponseSchema,
   ListMuscleGroupsResponseSchema,
@@ -134,21 +136,30 @@ function wireProfile(id: string, version: bigint, isDefault: boolean, updatedAt 
   };
 }
 
-function conflictReply(): Response {
+function errorReply(status: number, code: ErrorCode, detail: string, message: string): Response {
   return proto(
     toBinary(
       CatalogApiErrorResponseSchema,
       create(CatalogApiErrorResponseSchema, {
         error: {
-          code: ErrorCode.CONFLICT,
-          message: "program 'p1' was changed since it was loaded",
-          details: { catalog_error_code: "version_conflict" },
+          code,
+          message,
+          details: { catalog_error_code: detail },
         },
       }),
     ),
-    409,
+    status,
   );
 }
+
+const conflictReply = () =>
+  errorReply(
+    409,
+    ErrorCode.CONFLICT,
+    "version_conflict",
+    "program 'p1' was changed since it was loaded",
+  );
+const goneReply = () => errorReply(404, ErrorCode.NOT_FOUND, "not_found", "program not found");
 
 let calls: Call[] = [];
 let routes: Record<string, Route> = {};
@@ -485,6 +496,92 @@ describe("partial data never replaces complete caches", () => {
       ["p1", "Saved"],
       ["p2", "p2"],
     ]);
+  });
+
+  it("removes a deleted program from the store and from this device", async () => {
+    await store().loadPrograms();
+    await store().loadProgram("p1");
+    const program = store().programs.find((item) => item.id === "p1") as Program;
+    let sent: Call | undefined;
+    routes["POST /api/v1/programs/p1/delete"] = (call) => {
+      sent = call;
+      return proto(
+        toBinary(
+          DeleteProgramResponseSchema,
+          create(DeleteProgramResponseSchema, { programId: "p1" }),
+        ),
+      );
+    };
+
+    expect((await store().deleteProgram({ ...program, version: undefined })).ok).toBe(false);
+    expect(sent).toBeUndefined();
+
+    expect((await store().deleteProgram(program)).ok).toBe(true);
+    const request = fromBinary(DeleteProgramRequestSchema, sent?.body ?? new Uint8Array());
+    expect(request.version).toBe(BigInt(program.version ?? 0));
+    expect(store().programs.map((item) => item.id)).toEqual(["p2"]);
+    expect(store().activeProgramDetail).toBeNull();
+    expect((await cachedProgramList())?.map((item) => item.id)).toEqual(["p2"]);
+    const cached = await loadCachedProgramDetail("p1");
+    expect(cached.ok && cached.value).toBeNull();
+  });
+
+  it("never brings a deleted program back from responses already under way", async () => {
+    await store().loadPrograms();
+    const program = store().programs.find((item) => item.id === "p1") as Program;
+    const slowDetail = deferred<Response>();
+    const slowList = deferred<Response>();
+    routes[GET_P1] = () => slowDetail.promise;
+    routes[LIST] = () => slowList.promise;
+    routes["POST /api/v1/programs/p1/delete"] = () =>
+      proto(toBinary(DeleteProgramResponseSchema, create(DeleteProgramResponseSchema)));
+
+    const detail = store().loadProgram("p1");
+    const list = store().loadPrograms();
+    expect((await store().deleteProgram(program)).ok).toBe(true);
+    slowDetail.resolve(getReply(wireProgram("p1", 3n)));
+    slowList.resolve(listReply(wireProgram("p1", 3n), wireProgram("p2", 1n)));
+    expect((await detail).ok).toBe(false);
+    await list;
+
+    expect(store().programs.map((item) => item.id)).toEqual(["p2"]);
+    expect(store().activeProgramDetail).toBeNull();
+    expect(store().programDetailError?.code).toBe("NOT_FOUND");
+    expect((await cachedProgramList())?.map((item) => item.id)).toEqual(["p2"]);
+    const cached = await loadCachedProgramDetail("p1");
+    expect(cached.ok && cached.value).toBeNull();
+  });
+
+  it.each(["load", "delete", "save"])(
+    "forgets the offline copy when a %s finds the program gone",
+    async (action) => {
+      await store().loadPrograms();
+      await store().loadProgram("p1");
+      const program = store().programs.find((item) => item.id === "p1") as Program;
+      routes[GET_P1] = goneReply;
+      routes[SAVE] = goneReply;
+      routes["POST /api/v1/programs/p1/delete"] = goneReply;
+      const res =
+        action === "load"
+          ? await store().loadProgram("p1")
+          : action === "delete"
+            ? await store().deleteProgram(program)
+            : await store().createOrUpdateProgram(program);
+      expect(!res.ok && res.error.code).toBe("NOT_FOUND");
+      const cached = await loadCachedProgramDetail("p1");
+      expect(cached.ok && cached.value).toBeNull();
+      expect((await cachedProgramList())?.map((item) => item.id)).toEqual(["p2"]);
+    },
+  );
+
+  it("names the reason when a program with workouts cannot be deleted", async () => {
+    await store().loadPrograms();
+    const program = store().programs.find((item) => item.id === "p1") as Program;
+    routes["POST /api/v1/programs/p1/delete"] = () =>
+      errorReply(409, ErrorCode.CONFLICT, "program_has_history", "has logged workouts");
+    const res = await store().deleteProgram(program);
+    expect(!res.ok && res.error.code).toBe("PROGRAM_HAS_HISTORY");
+    expect(store().programs).toHaveLength(2);
   });
 
   it("keeps the cached catalog on a mutation before the first load", async () => {

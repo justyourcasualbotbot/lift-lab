@@ -9,6 +9,7 @@ export type CatalogApiErrorCode =
   | "CONFLICT"
   | "VERSION_CONFLICT"
   | "VERSION_UNKNOWN"
+  | "PROGRAM_HAS_HISTORY"
   | "IMMUTABLE_VIOLATION"
   | "PERMISSION_DENIED"
   | "PAYLOAD_TOO_LARGE"
@@ -119,6 +120,10 @@ export const catalogErrorDisplayMap = createErrorDisplayMap<CatalogApiErrorCode>
     VERSION_UNKNOWN: (error) => ({
       title: "Program Is View-Only",
       message: error.message ?? "Reload the program from the server before changing it.",
+    }),
+    PROGRAM_HAS_HISTORY: (error) => ({
+      title: "Program Cannot Be Deleted",
+      message: error.message ?? "This program has logged workouts. Archive it instead.",
     }),
     IMMUTABLE_VIOLATION: (error) => ({
       title: "Immutable Record",

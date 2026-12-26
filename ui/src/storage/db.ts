@@ -659,6 +659,30 @@ export async function loadCachedProgramDetail(
   }
 }
 
+export async function deleteCachedProgramDetail(
+  programId: string,
+  db?: LiftLabDb,
+): Promise<Result<string, StorageError>> {
+  const targetResult = resolveDb(db);
+  if (!targetResult.ok) {
+    return targetResult;
+  }
+
+  try {
+    await targetResult.value.appMeta.delete(`${PROGRAM_DETAIL_META_KEY_PREFIX}${programId}`);
+    return ok(programId);
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "Unknown IndexedDB write failure";
+    return err(
+      makeError(
+        "STORAGE_WRITE_FAILED",
+        `Failed to delete cached program detail: ${detail}`,
+        STORAGE_SOURCE,
+      ),
+    );
+  }
+}
+
 export async function saveCachedProgramDetail(
   programDetail: CachedProgramDetail,
   db?: LiftLabDb,

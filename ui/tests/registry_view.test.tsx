@@ -526,6 +526,7 @@ describe("registry forms", () => {
       savePrograms: async (value) => ok(value),
       loadProgramDetail: async () => ok(null),
       saveProgramDetail: async (value) => ok(value),
+      deleteProgramDetail: async (programId) => ok(programId),
     });
   });
 

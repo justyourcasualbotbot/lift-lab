@@ -84,6 +84,7 @@ class SqliteStore {
   [[nodiscard]] ProgramReply save_program(const SaveProgramRequest& request);
   [[nodiscard]] ProgramReply get_program(const GetProgramRequest& request);
   [[nodiscard]] ListProgramsReply list_programs(const ListProgramsRequest& request);
+  [[nodiscard]] DeleteProgramReply delete_program(const DeleteProgramRequest& request);
   [[nodiscard]] MesocycleReply advance_mesocycle_phase(const AdvanceMesocyclePhaseRequest& request);
 
   [[nodiscard]] WorkoutSessionReply save_workout_session(const SaveWorkoutSessionRequest& request);

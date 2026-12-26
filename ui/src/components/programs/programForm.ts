@@ -148,6 +148,54 @@ export function supersetMessage(problem: SupersetProblem): string {
   }
 }
 
+/** First and last position of what moves together: a whole superset, or one exercise. */
+function moveBlock(
+  slots: readonly ProgramExerciseSlot[],
+  index: number,
+): readonly [number, number] {
+  const slot = slots[index];
+  const group = slot === undefined ? "" : supersetGroup(slot);
+  let first = index;
+  let last = index;
+  if (group.length > 0) {
+    const inGroup = (position: number): boolean => {
+      const other = slots[position];
+      return other !== undefined && supersetGroup(other) === group;
+    };
+    while (inGroup(first - 1)) {
+      first -= 1;
+    }
+    while (inGroup(last + 1)) {
+      last += 1;
+    }
+  }
+  return [first, last];
+}
+
+/**
+ * Moves an exercise one step past its neighbour. A superset moves as a whole and is
+ * passed as a whole, so a move never splits one. Null when there is nothing to pass.
+ */
+export function moveSlot(
+  slots: readonly ProgramExerciseSlot[],
+  index: number,
+  direction: -1 | 1,
+): readonly ProgramExerciseSlot[] | null {
+  const [first, last] = moveBlock(slots, index);
+  const neighbour = direction === -1 ? first - 1 : last + 1;
+  if (slots[index] === undefined || slots[neighbour] === undefined) {
+    return null;
+  }
+  const [otherFirst, otherLast] = moveBlock(slots, neighbour);
+  const moved = slots.slice(first, last + 1);
+  const passed = slots.slice(otherFirst, otherLast + 1);
+  return [
+    ...slots.slice(0, Math.min(first, otherFirst)),
+    ...(direction === -1 ? [...moved, ...passed] : [...passed, ...moved]),
+    ...slots.slice(Math.max(last, otherLast) + 1),
+  ].map((slot, orderIndex) => ({ ...slot, orderIndex }));
+}
+
 /** The group a slot gets when it becomes a superset: a neighbour's, else a free letter. */
 export function suggestSupersetGroup(day: WorkoutSplitDay, slotIndex: number): string {
   for (const neighbour of [day.slots[slotIndex - 1], day.slots[slotIndex + 1]]) {

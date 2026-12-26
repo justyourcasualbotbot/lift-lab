@@ -21,6 +21,7 @@ import {
   type DraftWarmup,
   fieldDomId,
   fieldKeys,
+  moveSlot,
   suggestSupersetGroup,
   supersetGroup,
   supersetMessage,
@@ -239,7 +240,7 @@ export function SplitDayEditor({
       idx === slotIdx ? { ...updater(slot), orderIndex: idx } : { ...slot, orderIndex: idx },
     );
 
-  /** Asks first when the change would put an exercise in the middle of a superset. */
+  /** Asks first when the change would split a superset. Moves never do. */
   const applySlots = async (
     slots: readonly ProgramExerciseSlot[],
     onApplied?: () => void,
@@ -254,7 +255,7 @@ export function SplitDayEditor({
       );
       const confirmed = await askToDiscard({
         title: `Split superset ${[...groups].join(", ")}?`,
-        body: "This puts another exercise in the middle of the superset. Its exercises must be next to each other, so you cannot save until you fix it. The fields to fix are marked in red.",
+        body: "This exercise is in the middle of the superset, so the others are no longer together. They must be next to each other, so you cannot save until you fix it. The fields to fix are marked in red.",
         confirmLabel: "Split it",
         cancelLabel: "Keep together",
       });
@@ -289,19 +290,10 @@ export function SplitDayEditor({
   };
 
   const handleMoveSlot = (slotIdx: number, direction: -1 | 1): void => {
-    const targetIdx = slotIdx + direction;
-    if (targetIdx < 0 || targetIdx >= day.slots.length) {
-      return;
+    const slots = moveSlot(day.slots, slotIdx, direction);
+    if (slots !== null) {
+      onChange({ ...day, slots });
     }
-    const copy = [...day.slots];
-    const current = copy[slotIdx];
-    const swapped = copy[targetIdx];
-    if (current === undefined || swapped === undefined) {
-      return;
-    }
-    copy[slotIdx] = swapped;
-    copy[targetIdx] = current;
-    void applySlots(copy.map((slot, idx) => ({ ...slot, orderIndex: idx })));
   };
 
   const handleToggleTargetMuscle = (muscleId: string, checked: boolean): void => {
@@ -496,6 +488,10 @@ export function SplitDayEditor({
                 group.length > 0
                   ? day.slots.filter((item) => supersetGroup(item) === group).length
                   : 0;
+              const moveLabel =
+                supersetPairCount > 1 && supersetProblem === undefined
+                  ? `superset ${group}`
+                  : `slot ${slotIdx + 1}`;
               const intensifierKey = slotKey("default_intensifier");
               const intensifierError = form.error(intensifierKey);
               const repModeKey = slotKey("rep_mode");
@@ -585,9 +581,9 @@ export function SplitDayEditor({
                       <button
                         type="button"
                         data-testid={`move-slot-up-${dayIndex}-${slotIdx}`}
-                        disabled={disabled || slotIdx === 0}
+                        disabled={disabled || moveSlot(day.slots, slotIdx, -1) === null}
                         onClick={() => handleMoveSlot(slotIdx, -1)}
-                        aria-label={`Move slot ${slotIdx + 1} up`}
+                        aria-label={`Move ${moveLabel} up`}
                         className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-2 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
                       >
                         ↑
@@ -595,9 +591,9 @@ export function SplitDayEditor({
                       <button
                         type="button"
                         data-testid={`move-slot-down-${dayIndex}-${slotIdx}`}
-                        disabled={disabled || slotIdx >= day.slots.length - 1}
+                        disabled={disabled || moveSlot(day.slots, slotIdx, 1) === null}
                         onClick={() => handleMoveSlot(slotIdx, 1)}
-                        aria-label={`Move slot ${slotIdx + 1} down`}
+                        aria-label={`Move ${moveLabel} down`}
                         className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-2 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
                       >
                         ↓

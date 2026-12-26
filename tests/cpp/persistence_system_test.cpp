@@ -1434,3 +1434,264 @@ TEST_CASE("PersistenceSystem handles concurrent bus requests and WAL checkpoints
   REQUIRE(failures.load() == 0);
   REQUIRE(sys.stop().has_value());
 }
+
+namespace {
+
+[[nodiscard]] core::Program make_deletable_program(const std::string& user_id,
+                                                   const std::string& program_id,
+                                                   const std::string& meso_id) {
+  return core::Program{
+      .id = program_id,
+      .user_id = user_id,
+      .name = "Disposable",
+      .goal = "Delete me",
+      .status = core::ProgramStatus::kActive,
+      .history_window_x = 6,
+      .created_at_epoch_ms = 1700000000000LL,
+      .updated_at_epoch_ms = 1700000000000LL,
+      .split_days =
+          {
+              core::WorkoutSplitDay{
+                  .id = program_id + "-day",
+                  .program_id = program_id,
+                  .day_index = 0,
+                  .name = "Day A",
+                  .target_muscle_group_ids = {"chest"},
+                  .slots =
+                      {
+                          core::ProgramExerciseSlot{
+                              .id = program_id + "-slot",
+                              .split_day_id = program_id + "-day",
+                              .order_index = 0,
+                              .exercise_ref_id = "ex-bench-barbell",
+                              .equipment_profile_id = std::nullopt,
+                              .structural_type = core::ExerciseStructuralType::kStandard,
+                              .superset_group_id = std::nullopt,
+                              .is_benchmark = false,
+                              .planned_warmups = {},
+                              .target_sets = 3,
+                              .target_rep_spec = core::TargetRepSpec::from_rep_range(6, 10),
+                              .starting_weight_kg = std::nullopt,
+                              .weight_unit = core::WeightUnit::kKg,
+                              .default_intensifier = core::IntensifierType::kNone,
+                              .program_comments = "",
+                          },
+                      },
+              },
+          },
+      .active_mesocycle =
+          core::Mesocycle{
+              .id = meso_id,
+              .program_id = program_id,
+              .user_id = user_id,
+              .cycle_number = 1,
+              .current_phase = core::MesocyclePhase::kInitial,
+              .phase_week_plan =
+                  core::PhaseWeekPlan{
+                      .initial_weeks = 1,
+                      .intense_weeks = 4,
+                      .deload_weeks = 1,
+                      .benchmark_weeks = 1,
+                  },
+              .start_date_epoch_ms = 1700000000000LL,
+              .end_date_epoch_ms = std::nullopt,
+              .benchmark_discontinuous = true,
+          },
+  };
+}
+
+// Direct connection for rows and triggers the bus contracts cannot produce.
+class RawDb {
+ public:
+  explicit RawDb(const std::filesystem::path& path) {
+    REQUIRE(sqlite3_open_v2(path.c_str(), &db_, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+    sqlite3_busy_timeout(db_, 5000);
+  }
+  ~RawDb() { sqlite3_close_v2(db_); }
+
+  RawDb(const RawDb&) = delete;
+  RawDb& operator=(const RawDb&) = delete;
+
+  void exec(const std::string& sql) {
+    INFO(sql);
+    REQUIRE(sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+  }
+
+  [[nodiscard]] std::int64_t count(const std::string& table, const std::string& user_id) {
+    const std::string sql = "SELECT COUNT(*) FROM " + table + " WHERE user_id = '" + user_id + "';";
+    sqlite3_stmt* stmt = nullptr;
+    REQUIRE(sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK);
+    REQUIRE(sqlite3_step(stmt) == SQLITE_ROW);
+    const std::int64_t rows = sqlite3_column_int64(stmt, 0);
+    sqlite3_finalize(stmt);
+    return rows;
+  }
+
+ private:
+  sqlite3* db_ = nullptr;
+};
+
+[[nodiscard]] std::string session_insert(const std::string& user_id, const std::string& meso_id) {
+  return "INSERT INTO workout_sessions(user_id, id, mesocycle_id, split_day_id, phase_tag,"
+         " started_at_epoch_ms, sync_status) VALUES ('" +
+         user_id + "', 'sess-" + meso_id + "', '" + meso_id + "', 'day', 1, 1, 1);";
+}
+
+[[nodiscard]] std::string adjustment_insert(const std::string& user_id,
+                                            const std::string& meso_id) {
+  return "INSERT INTO schedule_adjustments(user_id, id, mesocycle_id, planned_split_day_id,"
+         " occurred_date, kind, resolution_mode, created_at_epoch_ms) VALUES ('" +
+         user_id + "', 'adj-" + meso_id + "', '" + meso_id + "', 'day', '2026-01-01', 1, 1, 1);";
+}
+
+constexpr std::string_view kHasHistoryMessage =
+    "This program has logged workouts, so it cannot be deleted. Archive it instead.";
+
+struct DeleteFixture {
+  TempDir dir;
+  std::shared_ptr<ws::Bus> bus = std::make_shared<ws::Bus>();
+  PersistenceSystem sys{bus, PersistenceOptions{
+                                 .db_path = dir.path() / "delete.db",
+                                 .migrations_dir = resolve_migrations_dir(),
+                             }};
+
+  DeleteFixture() { REQUIRE(sys.start().has_value()); }
+
+  void save(const std::string& user_id, const std::string& program_id, const std::string& meso_id) {
+    const auto saved = must_request<ProgramReply>(
+        *bus, SaveProgramRequest{.program = make_deletable_program(user_id, program_id, meso_id)});
+    INFO(saved.error_message);
+    REQUIRE(saved.ok);
+  }
+
+  [[nodiscard]] DeleteProgramReply remove(const std::string& user_id, const std::string& program_id,
+                                          std::int64_t version) {
+    return must_request<DeleteProgramReply>(
+        *bus,
+        DeleteProgramRequest{.user_id = user_id, .program_id = program_id, .version = version});
+  }
+
+  [[nodiscard]] bool exists(const std::string& user_id, const std::string& program_id) {
+    return must_request<ProgramReply>(
+               *bus, GetProgramRequest{.user_id = user_id, .program_id = program_id})
+        .ok;
+  }
+};
+
+}  // namespace
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("PersistenceSystem deletes a program with its children and nothing else",
+          "[persistence][program][delete]") {
+  DeleteFixture f;
+  f.save("user_a", "prog-1", "meso-1");
+  f.save("user_a", "prog-2", "meso-2");
+  f.save("user_b", "prog-1", "meso-1");
+
+  RawDb raw(f.dir.path() / "delete.db");
+  raw.exec(
+      "INSERT INTO recommendations(user_id, id, program_id, kind, status, title, rationale,"
+      " created_at_epoch_ms) VALUES ('user_a', 'rec-1', 'prog-1', 1, 1, 't', 'r', 1);");
+  // History of another user under the same mesocycle id does not block.
+  raw.exec(session_insert("user_b", "meso-1"));
+
+  const auto deleted = f.remove("user_a", "prog-1", 1);
+  INFO(deleted.error_message);
+  REQUIRE(deleted.ok);
+  CHECK(deleted.program_id == "prog-1");
+
+  CHECK_FALSE(f.exists("user_a", "prog-1"));
+  CHECK(f.exists("user_a", "prog-2"));
+  CHECK(f.exists("user_b", "prog-1"));
+  for (const std::string table :
+       {"programs", "mesocycles", "workout_split_days", "program_exercise_slots"}) {
+    INFO(table);
+    CHECK(raw.count(table, "user_a") == 1);
+    CHECK(raw.count(table, "user_b") == 1);
+  }
+  CHECK(raw.count("recommendations", "user_a") == 0);
+
+  const auto listed = must_request<ListProgramsReply>(
+      *f.bus, ListProgramsRequest{.user_id = "user_a", .include_archived = true});
+  REQUIRE(listed.programs.size() == 1);
+  CHECK(listed.programs.front().id == "prog-2");
+
+  CHECK(f.remove("user_a", "prog-1", 1).error_code == PersistenceErrorCode::kNotFound);
+}
+
+TEST_CASE("PersistenceSystem refuses to delete unknown, stale, or foreign programs",
+          "[persistence][program][delete]") {
+  DeleteFixture f;
+  f.save("user_b", "prog-1", "meso-1");
+
+  CHECK(f.remove("user_b", "prog-nope", 1).error_code == PersistenceErrorCode::kNotFound);
+  CHECK(f.remove("user_a", "prog-1", 1).error_code == PersistenceErrorCode::kNotFound);
+  CHECK(f.remove("user_b", "prog-1", 2).error_code == PersistenceErrorCode::kVersionConflict);
+  CHECK(f.remove("", "prog-1", 1).error_code == PersistenceErrorCode::kInvalidArgument);
+  CHECK(f.exists("user_b", "prog-1"));
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("PersistenceSystem keeps a program that has logged history",
+          "[persistence][program][delete]") {
+  DeleteFixture f;
+  f.save("user_a", "prog-sess", "meso-sess");
+  f.save("user_a", "prog-adj", "meso-adj");
+  f.save("user_a", "prog-old", "meso-old");
+
+  std::int64_t old_version = 1;
+  std::string active_id = "meso-old";
+  for (const auto next : {core::MesocyclePhase::kIntense, core::MesocyclePhase::kDeload,
+                          core::MesocyclePhase::kBenchmark, core::MesocyclePhase::kInitial}) {
+    const auto advanced = must_request<MesocycleReply>(
+        *f.bus, AdvanceMesocyclePhaseRequest{.user_id = "user_a",
+                                             .program_id = "prog-old",
+                                             .mesocycle_id = active_id,
+                                             .next_phase = next,
+                                             .updated_at_epoch_ms = 1700000000001LL});
+    REQUIRE(advanced.ok);
+    active_id = require_present(advanced.mesocycle).id;
+    old_version = advanced.program_version;
+  }
+  REQUIRE(active_id != "meso-old");
+
+  RawDb raw(f.dir.path() / "delete.db");
+  raw.exec(session_insert("user_a", "meso-sess"));
+  raw.exec(adjustment_insert("user_a", "meso-adj"));
+  // Only the closed cycle has history.
+  raw.exec(session_insert("user_a", "meso-old"));
+
+  for (const auto& [program_id, version] :
+       {std::pair<std::string, std::int64_t>{"prog-sess", 1},
+        std::pair<std::string, std::int64_t>{"prog-adj", 1},
+        std::pair<std::string, std::int64_t>{"prog-old", old_version}}) {
+    INFO(program_id);
+    const auto refused = f.remove("user_a", program_id, version);
+    CHECK_FALSE(refused.ok);
+    CHECK(refused.error_code == PersistenceErrorCode::kProgramHasHistory);
+    CHECK(refused.error_message == kHasHistoryMessage);
+    CHECK(f.exists("user_a", program_id));
+  }
+  CHECK(raw.count("mesocycles", "user_a") == 4);
+}
+
+TEST_CASE("PersistenceSystem rolls back a program delete that fails part way",
+          "[persistence][program][delete]") {
+  DeleteFixture f;
+  f.save("user_a", "prog-1", "meso-1");
+  RawDb raw(f.dir.path() / "delete.db");
+  raw.exec(
+      "CREATE TRIGGER trg_test_block BEFORE DELETE ON program_exercise_slots "
+      "BEGIN SELECT RAISE(ABORT, 'blocked'); END;");
+
+  CHECK_FALSE(f.remove("user_a", "prog-1", 1).ok);
+  for (const std::string table :
+       {"programs", "mesocycles", "workout_split_days", "program_exercise_slots"}) {
+    INFO(table);
+    CHECK(raw.count(table, "user_a") == 1);
+  }
+
+  raw.exec("DROP TRIGGER trg_test_block;");
+  CHECK(f.remove("user_a", "prog-1", 1).ok);
+  CHECK(raw.count("program_exercise_slots", "user_a") == 0);
+}

@@ -321,6 +321,7 @@ struct MappedCatalogError {
               .proto_code = pb::ERROR_CODE_PRECONDITION_FAILED};
     case cat::CatalogErrorCode::kImmutableViolation:
     case cat::CatalogErrorCode::kVersionConflict:
+    case cat::CatalogErrorCode::kProgramHasHistory:
       return {.http_status = http::status::conflict, .proto_code = pb::ERROR_CODE_CONFLICT};
     case cat::CatalogErrorCode::kAlreadyExists:
       return {.http_status = http::status::conflict, .proto_code = pb::ERROR_CODE_ALREADY_EXISTS};
@@ -1660,6 +1661,44 @@ void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceSt
   return serialize_proto_response(http::status::ok, out, meta);
 }
 
+[[nodiscard]] http::response<http::string_body> handle_delete_program(
+    const http::request<http::string_body>& req, std::string_view program_id,
+    const CatalogRouteContext& ctx, const ResponseMeta& meta) {
+  pb::DeleteProgramRequest pb_req;
+  if (auto err = decode_request_body(req, pb_req, meta)) {
+    return *err;
+  }
+  if (auto denied = enforce_tenant_user_id(pb_req.user_id(), "user_id", ctx, meta)) {
+    return *denied;
+  }
+  if (!pb_req.program_id().empty() && pb_req.program_id() != program_id) {
+    return make_api_error(http::status::bad_request, pb::ERROR_CODE_INVALID_ARGUMENT,
+                          "body program_id does not match URL path program_id", meta,
+                          {cat::FieldValidationIssue{
+                              .field_path = "program_id",
+                              .code = "path_mismatch",
+                              .message = "body program_id must match URL path parameter",
+                          }});
+  }
+
+  cat::DeleteProgramRequest bus_req{
+      .user_id = ctx.auth.user_id,
+      .program_id = std::string(program_id),
+      .version = pb_req.version(),
+  };
+  auto reply = send_catalog_bus_request<cat::DeleteProgramReply>(ctx, std::move(bus_req));
+  if (!reply.has_value()) {
+    return make_bus_error(reply.error(), meta);
+  }
+  if (!reply->ok) {
+    return make_catalog_reply_error(*reply, meta);
+  }
+
+  pb::DeleteProgramResponse out;
+  out.set_program_id(reply->program_id);
+  return serialize_proto_response(http::status::ok, out, meta);
+}
+
 [[nodiscard]] http::response<http::string_body> handle_advance_mesocycle_phase(
     const http::request<http::string_body>& req, std::string_view program_id,
     std::string_view mesocycle_id, const CatalogRouteContext& ctx, const ResponseMeta& meta) {
@@ -1812,6 +1851,12 @@ void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceSt
       return handle_get_program(segs[3], raw_query, ctx, meta);
     }
     return method_not_allowed("GET, HEAD", meta);
+  }
+  if (segs.size() == 5 && !segs[3].empty() && segs[4] == "delete") {
+    if (method == http::verb::post) {
+      return handle_delete_program(req, segs[3], ctx, meta);
+    }
+    return method_not_allowed("POST", meta);
   }
   if (segs.size() == 7 && !segs[3].empty() && segs[4] == "mesocycles" && !segs[5].empty() &&
       segs[6] == "advance") {

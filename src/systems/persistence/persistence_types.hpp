@@ -27,6 +27,7 @@ enum class PersistenceErrorCode : std::uint8_t {
   kNotRunning = 8,
   kVersionConflict = 9,
   kValidationFailed = 10,
+  kProgramHasHistory = 11,
 };
 
 using PersistenceError = ws::Error<PersistenceErrorCode>;
@@ -58,6 +59,8 @@ using PersistenceResult = ws::Result<T, PersistenceErrorCode>;
       return "version_conflict";
     case PersistenceErrorCode::kValidationFailed:
       return "validation_failed";
+    case PersistenceErrorCode::kProgramHasHistory:
+      return "program_has_history";
   }
   return "unknown_persistence_error";
 }
@@ -318,6 +321,24 @@ struct ListProgramsReply {
   std::vector<core::Program> programs{};
 
   [[nodiscard]] bool operator==(const ListProgramsReply&) const = default;
+};
+
+struct DeleteProgramRequest {
+  std::string user_id{};
+  std::string program_id{};
+  // The stored version the user saw.
+  std::int64_t version = 0;
+
+  [[nodiscard]] bool operator==(const DeleteProgramRequest&) const = default;
+};
+
+struct DeleteProgramReply {
+  bool ok = false;
+  PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
+  std::string error_message{};
+  std::string program_id{};
+
+  [[nodiscard]] bool operator==(const DeleteProgramReply&) const = default;
 };
 
 struct AdvanceMesocyclePhaseRequest {

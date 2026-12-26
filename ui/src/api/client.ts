@@ -54,6 +54,8 @@ import {
   CatalogApiErrorResponseSchema,
   CreateOrUpdateProgramRequestSchema,
   CreateOrUpdateProgramResponseSchema,
+  DeleteProgramRequestSchema,
+  DeleteProgramResponseSchema,
   DismissPinnedNoteRequestSchema,
   DismissPinnedNoteResponseSchema,
   GetProgramResponseSchema,
@@ -164,6 +166,8 @@ export interface CatalogApiClient {
     mesocycleId: string,
     nextPhase: MesocyclePhase,
   ): Promise<Result<MesocycleAdvance, CatalogApiError>>;
+  /** Permanent. `version` is the one the user saw; the server refuses any other. */
+  deleteProgram(programId: string, version: number): Promise<Result<string, CatalogApiError>>;
   previewProgramBalance(
     program: Program,
   ): Promise<Result<readonly MuscleGroupBalanceState[], CatalogApiError>>;
@@ -941,6 +945,8 @@ function mapCatalogDetailCode(detailCode: string): CatalogApiErrorCode {
       return "BENCHMARK_ELIGIBILITY_VIOLATION";
     case "version_conflict":
       return "VERSION_CONFLICT";
+    case "program_has_history":
+      return "PROGRAM_HAS_HISTORY";
     case "immutable_violation":
       return "IMMUTABLE_VIOLATION";
     case "already_exists":
@@ -1552,6 +1558,24 @@ export function createCatalogApiClient(options: CatalogApiClientOptions = {}): C
         plannedBalance: res.value.plannedBalance.map(fromProtoMuscleBalance),
         mesocycles: res.value.mesocycles.map(fromProtoMesocycle),
       });
+    },
+
+    async deleteProgram(programId, version) {
+      const res = await requestProto({
+        method: "POST",
+        path: `/v1/programs/${encodeURIComponent(programId)}/delete`,
+        encodeBody: () =>
+          toBinary(
+            DeleteProgramRequestSchema,
+            create(DeleteProgramRequestSchema, {
+              userId: "",
+              programId,
+              version: toBigInt(version),
+            }),
+          ),
+        responseSchema: DeleteProgramResponseSchema,
+      });
+      return res.ok ? ok(programId) : res;
     },
 
     async advanceMesocyclePhase(programId, mesocycleId, nextPhase) {

@@ -82,6 +82,24 @@ Response returning the persisted training program and its planned rolling muscle
 | `2` | `planned_balance` | `plannedBalance` | `liftlab.v1.MuscleGroupBalanceState` | repeated | — |
 | `3` | `mesocycles` | `mesocycles` | `liftlab.v1.Mesocycle` | repeated | Every mesocycle of the program, ascending cycle_number. |
 
+#### Message `liftlab.v1.DeleteProgramRequest`
+
+Request to permanently delete a training program that has no logged workouts.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `user_id` | `userId` | `string` | singular | — |
+| `2` | `program_id` | `programId` | `string` | singular | — |
+| `3` | `version` | `version` | `int64` | singular | The stored version the user saw; a mismatch is a version conflict. |
+
+#### Message `liftlab.v1.DeleteProgramResponse`
+
+Response naming the deleted training program.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `program_id` | `programId` | `string` | singular | — |
+
 #### Message `liftlab.v1.DismissPinnedNoteRequest`
 
 Request to dismiss an active user-scoped pinned exercise note.

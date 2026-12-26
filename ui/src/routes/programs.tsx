@@ -1,8 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { type ReactElement, useEffect, useRef, useState } from "react";
-import { makeCatalogApiError } from "@/api/errorMap";
+import type { Result } from "ws-error-typescript";
+import { type CatalogApiError, makeCatalogApiError } from "@/api/errorMap";
 import type { Program, ProgramStatus, ProgramWithBalance } from "@/api/types";
-import { confirmDiscard } from "@/components/guard/discardPrompt";
+import { DANGER_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from "@/components/forms/classes";
+import { askToDiscard, confirmDiscard } from "@/components/guard/discardPrompt";
 import { PROGRAM_BUILDER_SOURCE, ProgramBuilder } from "@/components/programs/ProgramBuilder";
 import { peekJustSavedProgram, setJustSavedProgram } from "@/components/programs/savedProgram";
 import {
@@ -10,6 +12,7 @@ import {
   formatEnumLabel,
   useCatalogSelector,
 } from "@/components/registry/formatters";
+import { useCatalogStore } from "@/stores/catalogStore";
 
 export interface ProgramsViewProps {
   readonly initialShowBuilder?: boolean | undefined;
@@ -64,6 +67,23 @@ export function ProgramsView({
   const loadCatalog = useCatalogSelector((state) => state.loadCatalog);
   const loadPrograms = useCatalogSelector((state) => state.loadPrograms);
 
+  const mutating = useCatalogSelector((state) => state.mutating);
+  const setProgramArchived = useCatalogSelector((state) => state.setProgramArchived);
+  const deleteProgram = useCatalogSelector((state) => state.deleteProgram);
+  const clearMutationError = useCatalogSelector((state) => state.clearMutationError);
+
+  const [showArchived, setShowArchived] = useState<boolean>(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<CatalogApiError | null>(null);
+  const actionResultRef = useRef<HTMLDivElement>(null);
+  const actionRunningRef = useRef<boolean>(false);
+  const mountedRef = useRef<boolean>(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [showBuilder, setShowBuilder] = useState<boolean>(initialShowBuilder);
   const [recentlySaved, setRecentlySaved] = useState<Program | null>(peekJustSavedProgram);
   const savedBannerRef = useRef<HTMLOutputElement>(null);
@@ -105,6 +125,82 @@ export function ProgramsView({
   const handleProgramSaved = (saved: ProgramWithBalance): void => {
     setRecentlySaved(saved.program);
     setShowBuilder(false);
+  };
+
+  const archivedCount = programs.filter((program) => program.status === "archived").length;
+  const visiblePrograms = showArchived
+    ? programs
+    : programs.filter((program) => program.status !== "archived");
+  // A saved copy on this device cannot be changed.
+  const readOnly = programsSource !== "live";
+
+  // The button that was pressed may be gone with its card, so focus goes to the result.
+  useEffect(() => {
+    if (actionNotice !== null || actionError !== null) {
+      actionResultRef.current?.focus();
+    }
+  }, [actionNotice, actionError]);
+
+  /** Runs one action at a time, also between a click and the render that disables the buttons. */
+  const runAction = async (
+    action: () => Promise<Result<unknown, CatalogApiError>>,
+    notice: string,
+  ): Promise<void> => {
+    if (actionRunningRef.current) {
+      return;
+    }
+    actionRunningRef.current = true;
+    setActionNotice(null);
+    setActionError(null);
+    setRecentlySaved(null);
+    try {
+      const res = await action();
+      // After leaving the page, the next page shows a failure.
+      if (!mountedRef.current) {
+        return;
+      }
+      clearMutationError();
+      if (res.ok) {
+        setActionNotice(notice);
+        return;
+      }
+      if (res.error.code !== "VERSION_CONFLICT" && res.error.code !== "NOT_FOUND") {
+        setActionError(res.error);
+        return;
+      }
+      const reloaded = await loadPrograms({ includeArchived: true });
+      const current = reloaded.ok && useCatalogStore.getState().programsSource === "live";
+      setActionError({
+        ...res.error,
+        message: `This program was changed or deleted somewhere else. ${
+          current ? "The list is up to date now." : "Refresh the list, then try again."
+        }`,
+      });
+    } finally {
+      actionRunningRef.current = false;
+    }
+  };
+
+  const handleArchive = (program: Program, archived: boolean): Promise<void> =>
+    runAction(
+      () => setProgramArchived(program, archived),
+      !archived
+        ? `Restored: ${program.name}`
+        : showArchived
+          ? `Archived: ${program.name}`
+          : `Archived: ${program.name}. Tick "Show archived" to see it.`,
+    );
+
+  const handleDelete = async (program: Program): Promise<void> => {
+    const confirmed = await askToDiscard({
+      title: `Delete "${program.name}"?`,
+      body: "This deletes the program with its split days and cycles, for good. You cannot undo it.",
+      confirmLabel: "Delete program",
+      cancelLabel: "Keep it",
+    });
+    if (confirmed) {
+      await runAction(() => deleteProgram(program), `Deleted: ${program.name}`);
+    }
   };
 
   const sourceLabel =
@@ -207,6 +303,32 @@ export function ProgramsView({
         </output>
       ) : null}
 
+      {actionNotice !== null ? (
+        <div ref={actionResultRef} tabIndex={-1}>
+          <output
+            data-testid="program-action-notice"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-success bg-surface px-4 py-3 text-sm font-semibold text-text"
+          >
+            <span className="min-w-0 break-words">{actionNotice}</span>
+            <button
+              type="button"
+              onClick={() => setActionNotice(null)}
+              className={`ml-auto ${SECONDARY_BUTTON_CLASS}`}
+            >
+              Dismiss
+            </button>
+          </output>
+        </div>
+      ) : actionError !== null ? (
+        <div ref={actionResultRef} tabIndex={-1}>
+          <CatalogErrorAlert
+            error={actionError}
+            testId="program-action-error"
+            onDismiss={() => setActionError(null)}
+          />
+        </div>
+      ) : null}
+
       {/* Inline New Program Builder */}
       {showBuilder ? (
         <ProgramBuilder
@@ -217,7 +339,24 @@ export function ProgramsView({
         />
       ) : null}
 
-      {/* 4 UX States: loading, error, empty, populated */}
+      {programsStatus === "ready" && (archivedCount > 0 || showArchived) ? (
+        <label
+          htmlFor="programs-show-archived"
+          className="inline-flex min-h-11 cursor-pointer items-center gap-2 self-end rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text"
+        >
+          <input
+            id="programs-show-archived"
+            data-testid="programs-show-archived"
+            type="checkbox"
+            checked={showArchived}
+            onChange={(event) => setShowArchived(event.target.checked)}
+            className="h-4 w-4 accent-accent"
+          />
+          <span>Show archived ({archivedCount})</span>
+        </label>
+      ) : null}
+
+      {/* UX states: loading, error, empty, all archived, populated */}
       {programsStatus === "loading" || programsStatus === "idle" ? (
         <section
           data-testid="programs-loading"
@@ -281,9 +420,18 @@ export function ProgramsView({
             </button>
           </div>
         </section>
+      ) : visiblePrograms.length === 0 ? (
+        <p
+          data-testid="programs-all-archived"
+          className="rounded-lg border border-border bg-surface p-6 text-center text-sm text-text-muted"
+        >
+          All your programs are archived. Tick &ldquo;Show archived&rdquo; to see them.
+        </p>
       ) : (
         <ul data-testid="programs-list" className="grid gap-4 md:grid-cols-2">
-          {programs.map((program) => {
+          {visiblePrograms.map((program) => {
+            const archived = program.status === "archived";
+            const actionsDisabled = readOnly || mutating || program.version === undefined;
             const slotCount = countProgramSlots(program);
             const activePhase = program.activeMesocycle?.currentPhase;
             return (
@@ -333,6 +481,39 @@ export function ProgramsView({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+                  {readOnly || program.version === undefined ? (
+                    <p className="mr-auto text-xs text-text-muted">
+                      {readOnly
+                        ? "Saved copy. Connect to the server to archive or delete."
+                        : "This copy may be out of date. Refresh to archive or delete."}
+                    </p>
+                  ) : null}
+                  {archived ? (
+                    <button
+                      type="button"
+                      data-testid={`delete-program-${program.id}`}
+                      aria-label={`Delete ${program.name}`}
+                      disabled={actionsDisabled}
+                      onClick={() => {
+                        void handleDelete(program);
+                      }}
+                      className={DANGER_BUTTON_CLASS}
+                    >
+                      Delete
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    data-testid={`archive-program-${program.id}`}
+                    aria-label={`${archived ? "Restore" : "Archive"} ${program.name}`}
+                    disabled={actionsDisabled}
+                    onClick={() => {
+                      void handleArchive(program, !archived);
+                    }}
+                    className={SECONDARY_BUTTON_CLASS}
+                  >
+                    {archived ? "Restore" : "Archive"}
+                  </button>
                   {renderProgramLink(program.id, "Open Builder", `open-program-${program.id}`)}
                 </div>
               </li>
