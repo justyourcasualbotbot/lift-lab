@@ -617,6 +617,18 @@ describe("registry forms", () => {
     expect(input("pinned-note-input-ex-bench").value).toBe("My cue");
   });
 
+  it("links the empty-note error to its input and moves focus there", async () => {
+    const user = await openProfiles();
+    await user.click(screen.getByTestId("submit-note-btn-ex-bench"));
+    const note = input("pinned-note-input-ex-bench");
+    expect(document.activeElement).toBe(note);
+    expect(note.getAttribute("aria-invalid")).toBe("true");
+    const described = document.getElementById(note.getAttribute("aria-describedby") ?? "");
+    expect(described?.textContent).toContain("Enter a note before pinning.");
+    await user.type(note, "x");
+    expect(note.getAttribute("aria-invalid")).toBe("false");
+  });
+
   it("says a newer exercise was kept when an archive is refused", async () => {
     api.upsertUserExerciseOverlay.mockImplementation(async (overlay) => ({
       ...ok({ ...overlay, isArchived: false, version: 9 }),

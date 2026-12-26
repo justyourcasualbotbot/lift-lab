@@ -257,6 +257,18 @@ export function validateProgram(
     }
   }
 
+  if (plan === undefined) {
+    // A readable number creates the mesocycle; other text would be lost silently.
+    for (const week of WEEK_FIELDS) {
+      const key = fieldKeys.week(week);
+      const entry = activeText(texts, key, unit);
+      if (entry !== undefined && parseWholeNumber(entry.text) === null) {
+        const [min, max] = BOUNDS.weeks;
+        add(key, WEEK_LABELS[week], `Enter a whole number from ${min} to ${max}.`, true);
+      }
+    }
+  }
+
   if (program.splitDays.length === 0) {
     add(fieldKeys.splitDays, "", "Add at least one split day.");
   }

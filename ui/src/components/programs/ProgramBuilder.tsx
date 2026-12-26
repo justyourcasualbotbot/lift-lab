@@ -452,7 +452,8 @@ export function ProgramBuilder({
           showProblem();
           return;
         }
-        showRequestError(res.error, payload);
+        // The draft, not the trimmed payload: an error is shown until its field changes.
+        showRequestError(res.error, draft);
         return;
       }
       adopt(res.value.program);
@@ -488,7 +489,11 @@ export function ProgramBuilder({
       clearMutationError();
       if (!res.ok) {
         // Another tab or device advanced first.
-        if (res.error.code === "VERSION_CONFLICT" || res.error.code === "NOT_FOUND") {
+        if (
+          res.error.code === "VERSION_CONFLICT" ||
+          res.error.code === "NOT_FOUND" ||
+          res.error.fieldErrors.some((issue) => issue.code === "invalid_phase_transition")
+        ) {
           setConflict("behind");
           showProblem();
           return;
@@ -669,7 +674,7 @@ export function ProgramBuilder({
         </div>
       ) : null}
 
-      {summaryItems.length > 0 || (requestError !== null && requestError.fieldErrors.length > 0) ? (
+      {summaryItems.length > 0 ? (
         <ErrorSummary
           ref={summaryRef}
           testId="program-builder-error"

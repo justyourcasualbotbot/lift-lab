@@ -179,6 +179,14 @@ describe("strict /config/ui contract validator", () => {
       expect(httpErrorResult.error.code).toBe("ConfigHttpError");
     }
 
+    // Caddy answers for a stopped server; the app must treat that as unreachable.
+    for (const status of [502, 503, 504]) {
+      const gatewayResult = await fetchUiRuntimeConfig("/config/ui", async () => {
+        return new Response("", { status });
+      });
+      expect(isErr(gatewayResult) && gatewayResult.error.code).toBe("ConfigNetworkError");
+    }
+
     const networkErrorResult = await fetchUiRuntimeConfig("/config/ui", async () => {
       throw new TypeError("Failed to fetch");
     });

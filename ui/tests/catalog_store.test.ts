@@ -26,6 +26,7 @@ import {
   loadCachedProgramDetail,
   loadCachedProgramsSnapshot,
   PROGRAMS_SNAPSHOT_META_KEY,
+  saveCachedProgramDetail,
 } from "@/storage/db";
 import { resetCatalogStore, selectIsProgramViewOnly, useCatalogStore } from "@/stores/catalogStore";
 import { useShellStore } from "@/stores/shellStore";
@@ -574,6 +575,21 @@ describe("request ordering", () => {
     expect((await cachedProgramList())?.[0]?.name).toBe("Saved");
   });
 
+  it("keeps a newer program that loads while the list is loading", async () => {
+    await store().loadPrograms();
+    const slow = deferred<Response>();
+    routes[LIST] = () => slow.promise;
+    routes[GET_P1] = () => getReply(wireProgram("p1", 3n, "Newer"));
+
+    const load = store().loadPrograms();
+    await store().loadProgram("p1");
+    slow.resolve(listReply(wireProgram("p1", 2n), wireProgram("p2", 4n)));
+    await load;
+
+    expect(store().programs[0]?.version).toBe(3);
+    expect((await cachedProgramList())?.[0]?.name).toBe("Newer");
+  });
+
   it("keeps a save that commits while that program is loading", async () => {
     const slow = deferred<Response>();
     routes[GET_P1] = () => slow.promise;
@@ -726,6 +742,18 @@ describe("offline", () => {
       expect(store().activeProgramDetail?.plannedBalance).toEqual([]);
     },
   );
+
+  it("prefers the cached list over a detail whose version is unknown", async () => {
+    await seedCaches();
+    await saveCachedProgramDetail({
+      program: draft({ version: undefined, name: "Out of step" }),
+      mesocycles: [],
+    });
+    down = "network";
+    await store().loadProgram("p1");
+    expect(store().activeProgramDetail?.program.version).toBe(1);
+    expect(store().activeProgramDetail?.program.name).not.toBe("Out of step");
+  });
 
   it("does not fall back on a real server error", async () => {
     await seedCaches();

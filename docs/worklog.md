@@ -455,3 +455,12 @@
 - **Handoff:** `tmp/handoff/1.4.6.md`; hand test `tests/stage_1_4_user_test.md`
 - **Deliverables:** leave guard with in-page dialog and browser warning; Advance blocked while there are unsaved changes; version-conflict and newer-version messages that keep the draft; number fields that hold raw text and validate on blur; superset checks; "No setup profile" kept; cycle number and past cycles; kg/lb entry without drift; field-linked errors; cached and view-only states; unused placeholders removed.
 - **Self-Verify:** **PASS** — unit `132/132`; E2E `36/36` twice on one database; bundle `204.04 KiB`. The main agent replayed the audit reproductions in Chromium: all fixed.
+
+---
+
+## Stage `1.4` — Cross-Model Review Fixes & Gate 3 (`2026-12-26`)
+
+- **Reviews (Neon `xhigh`, read-only):** server half `418c364..d9e924e`: 2 minor findings. UI half `418c364..c50704b`: 3 major, 7 minor. No blockers. All fixed by the main agent, each UI finding with a regression test (11 of 12 new checks confirmed failing on the old code).
+- **Fixed:** benchmark flag restored onto an ineligible slot; a second tab's Advance now offers "Load latest"; muscle and exercise pickers after "Discard changes"; empty error summary and padded names; cached list preferred over a detail with an unknown version; a program load no longer undone by a slower list load; cached exercise list refreshed on "Try again"; dialog backdrop focus; pinned-note error linked to its input; unreadable week text without a mesocycle; stopped server behind Caddy now shows the offline state instead of "Config Error"; IPv4-only host documented; `mesocycle_closed` covered by a test.
+- **Gate 3 so far:** `debug`, `clang-debug`, `asan`, `tsan` `91/91` each (integration included); `lint_cpp`; WASM build and parity `3/3`; UI unit `143/143`; Playwright E2E `36/36`; bundle `204.25 KiB`.
+- **Open:** a green CI Deep Gate run (the GitHub token cannot start workflows).

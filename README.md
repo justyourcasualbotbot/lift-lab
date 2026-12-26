@@ -144,8 +144,8 @@ EOF
 
 | Variable | Required | Meaning |
 | :--- | :--- | :--- |
-| `LIFT_LAB_LAN_HOST` | yes | LAN IP address or host name of this machine, without scheme or port. Use the IP address if any device connects by IP: it is also the certificate served to clients that send no server name. |
-| `LIFT_LAB_EXTRA_SITES` | no | More names or addresses, separated by spaces, without scheme or port. |
+| `LIFT_LAB_LAN_HOST` | yes | LAN IPv4 address or host name of this machine, without scheme or port. IPv6 addresses are not supported. Use the IP address if any device connects by IP: it is also the certificate served to clients that send no server name. |
+| `LIFT_LAB_EXTRA_SITES` | no | More host names or IPv4 addresses, separated by spaces, without scheme or port. |
 | `LIFT_LAB_ALLOWED_HOSTS` | no | Extra host names the server accepts, separated by commas or spaces. IP addresses, `localhost`, and the names in the two variables above are always accepted; any other name gets `421`. Wildcards are not supported. |
 
 Compose refuses every command, including `down`, while `LIFT_LAB_LAN_HOST` is unset. Requests for a name that is not listed fail: the TLS handshake is rejected, or the reply is `421`.

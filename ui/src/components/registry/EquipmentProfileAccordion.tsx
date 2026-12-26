@@ -17,7 +17,7 @@ import {
   parseDecimal,
   toKg,
 } from "@/components/forms/numbers";
-import { TextField } from "@/components/forms/TextField";
+import { describedBy, FieldError, TextField } from "@/components/forms/TextField";
 import { askToDiscard } from "@/components/guard/discardPrompt";
 import {
   CatalogErrorAlert,
@@ -227,6 +227,8 @@ export function EquipmentProfileAccordion({
   const [savingNote, setSavingNote] = useState<boolean>(false);
   const [dismissingNoteId, setDismissingNoteId] = useState<string | null>(null);
   const [noteError, setNoteError] = useState<CatalogApiError | null>(initialNoteError);
+  const noteFieldError = issueFor(noteError, "pinned_note.content");
+  const noteInputRef = useRef<HTMLInputElement>(null);
 
   const safeId = exercise.exerciseRefId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const panelId = `equipment-panel-${safeId}`;
@@ -406,6 +408,7 @@ export function EquipmentProfileAccordion({
           ],
         }),
       );
+      noteInputRef.current?.focus();
       return;
     }
 
@@ -856,7 +859,7 @@ export function EquipmentProfileAccordion({
               Pinned Exercise Notes ({activeNotes.length})
             </h3>
 
-            {noteError !== null ? (
+            {noteError !== null && noteFieldError === undefined ? (
               <div className="mt-2.5">
                 <CatalogErrorAlert
                   error={noteError}
@@ -929,7 +932,9 @@ export function EquipmentProfileAccordion({
                   type="text"
                   value={noteContent}
                   disabled={noteDisabled}
-                  aria-invalid={issueFor(noteError, "pinned_note.content") !== undefined}
+                  ref={noteInputRef}
+                  aria-invalid={noteFieldError !== undefined}
+                  aria-describedby={describedBy(`pinned-note-input-${safeId}`, noteFieldError)}
                   onChange={(event) => {
                     setNoteContent(event.target.value);
                     setNoteError((prev) => withoutField(prev, "pinned_note.content"));
@@ -937,6 +942,7 @@ export function EquipmentProfileAccordion({
                   placeholder="e.g. Pause 1s on chest, feet flat"
                   className="min-h-11 w-full rounded-md border border-border bg-surface px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
                 />
+                <FieldError id={`pinned-note-input-${safeId}-error`} message={noteFieldError} />
               </div>
               <button
                 type="submit"

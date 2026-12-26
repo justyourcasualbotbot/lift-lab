@@ -455,8 +455,11 @@ TEST_CASE("Advancing past benchmark opens a new mesocycle and keeps the old one"
 
   core::Program reopened = require_present(reply.program);
   reopened.active_mesocycle = reply.mesocycles[0];
-  CHECK(f.store.save_program({.program = reopened}).error_field_path ==
-        "program.active_mesocycle.id");
+  CHECK(rejection_of(f.store, reopened) == "program.active_mesocycle.id immutable_field");
+  // A database written before the active mesocycle became fixed may have none set.
+  REQUIRE(
+      exec_sql(f.dir.path() / "integrity.db", "UPDATE programs SET active_mesocycle_id = NULL;"));
+  CHECK(rejection_of(f.store, reopened) == "program.active_mesocycle.id mesocycle_closed");
 
   const auto exported = f.store.export_user_data({.user_id = "u1"});
   REQUIRE(exported.ok);

@@ -72,9 +72,13 @@ export function ProgramDetailView({
         cached: source === "cache",
         generation: (prev?.generation ?? 0) + 1,
       }));
+      // The server answers again, so a cached exercise list can be replaced too.
+      if (mustBeLive && useCatalogStore.getState().catalogSource === "cache") {
+        void loadCatalog({ includeArchived: true });
+      }
       return true;
     },
-    [loadProgram, programId],
+    [loadCatalog, loadProgram, programId],
   );
 
   useEffect(() => {

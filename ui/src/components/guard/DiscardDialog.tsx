@@ -37,22 +37,22 @@ function Dialog({ prompt }: { readonly prompt: DiscardPrompt }): ReactElement {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="discard-dialog-title"
-        aria-describedby="discard-dialog-body"
-        data-testid="discard-dialog"
-        onKeyDown={handleKeyDown}
-        // A click on the text must not move focus out of the dialog.
-        onMouseDown={(event) => {
-          if (!(event.target instanceof HTMLButtonElement)) {
-            event.preventDefault();
-          }
-        }}
-        className="w-full max-w-sm rounded-lg border border-border bg-surface p-5 text-text shadow-lg"
-      >
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="discard-dialog-title"
+      aria-describedby="discard-dialog-body"
+      data-testid="discard-dialog"
+      onKeyDown={handleKeyDown}
+      // A click on the backdrop or the text must not move focus out of the dialog.
+      onMouseDown={(event) => {
+        if (!(event.target instanceof HTMLButtonElement)) {
+          event.preventDefault();
+        }
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+    >
+      <div className="w-full max-w-sm rounded-lg border border-border bg-surface p-5 text-text shadow-lg">
         <h2 id="discard-dialog-title" className="text-base font-bold">
           {prompt.title}
         </h2>

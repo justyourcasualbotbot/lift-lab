@@ -156,6 +156,16 @@ function readTypedWeight(
   return value === null ? null : { kg: toKg(value, unit), unit };
 }
 
+/** A slot stays a benchmark only while its exercise, structure and intensifier allow it. */
+function withEligibleBenchmark(
+  slot: ProgramExerciseSlot,
+  resolvedExercise: ResolvedExercise | undefined,
+): ProgramExerciseSlot {
+  return slot.isBenchmark && !getBenchmarkEligibilityState(slot, resolvedExercise).allowed
+    ? { ...slot, isBenchmark: false }
+    : slot;
+}
+
 export interface SplitDayEditorProps {
   readonly day: WorkoutSplitDay;
   readonly dayIndex: number;
@@ -408,8 +418,10 @@ export function SplitDayEditor({
           <ol className="flex flex-col gap-3">
             {day.slots.map((slot, slotIdx) => {
               const resolvedExercise = exerciseByRefId.get(slot.exerciseRefId);
+              // The filter counts only while no exercise is picked, so it cannot disagree
+              // with a slot that was restored by "Discard changes".
               const selectedMuscleId =
-                muscleFilterBySlotId[slot.id] ?? resolvedExercise?.primaryMuscleGroupId ?? "";
+                resolvedExercise?.primaryMuscleGroupId ?? muscleFilterBySlotId[slot.id] ?? "";
 
               const activeExercisesForMuscle =
                 selectedMuscleId.length > 0
@@ -605,6 +617,10 @@ export function SplitDayEditor({
                         aria-describedby={describedBy(exerciseSelectId, exerciseError)}
                         onChange={(event) => {
                           const nextExerciseRefId = event.target.value;
+                          setMuscleFilterBySlotId((prev) => ({
+                            ...prev,
+                            [slot.id]: selectedMuscleId,
+                          }));
                           const nextResolved = exerciseByRefId.get(nextExerciseRefId);
                           // Picking the saved exercise again restores its saved setup.
                           const saved =
@@ -624,18 +640,16 @@ export function SplitDayEditor({
                               : day.targetMuscleGroupIds;
                           const nextSlots = day.slots.map((item, idx) =>
                             idx === slotIdx
-                              ? {
-                                  ...item,
-                                  orderIndex: idx,
-                                  exerciseRefId: nextExerciseRefId,
-                                  equipmentProfileId: profileId,
-                                  isBenchmark:
-                                    saved !== undefined
-                                      ? saved.isBenchmark
-                                      : nextResolved?.isBenchmarkEligible === true
-                                        ? item.isBenchmark
-                                        : false,
-                                }
+                              ? withEligibleBenchmark(
+                                  {
+                                    ...item,
+                                    orderIndex: idx,
+                                    exerciseRefId: nextExerciseRefId,
+                                    equipmentProfileId: profileId,
+                                    isBenchmark: saved?.isBenchmark ?? item.isBenchmark,
+                                  },
+                                  nextResolved,
+                                )
                               : { ...item, orderIndex: idx },
                           );
                           onChange({
@@ -789,21 +803,21 @@ export function SplitDayEditor({
                           const nextType = event.target.value as ExerciseStructuralType;
                           const saved =
                             savedSlot?.structuralType === nextType ? savedSlot : undefined;
-                          updateSlotAt(slotIdx, (current) => ({
-                            ...current,
-                            structuralType: nextType,
-                            // Only superset slots may carry a group.
-                            supersetGroupId:
-                              nextType === "superset"
-                                ? (saved?.supersetGroupId ?? suggestSupersetGroup(day, slotIdx))
-                                : undefined,
-                            isBenchmark:
-                              saved !== undefined
-                                ? saved.isBenchmark
-                                : nextType === "standard"
-                                  ? current.isBenchmark
-                                  : false,
-                          }));
+                          updateSlotAt(slotIdx, (current) =>
+                            withEligibleBenchmark(
+                              {
+                                ...current,
+                                structuralType: nextType,
+                                // Only superset slots may carry a group.
+                                supersetGroupId:
+                                  nextType === "superset"
+                                    ? (saved?.supersetGroupId ?? suggestSupersetGroup(day, slotIdx))
+                                    : undefined,
+                                isBenchmark: saved?.isBenchmark ?? current.isBenchmark,
+                              },
+                              resolvedExercise,
+                            ),
+                          );
                         }}
                         className={controlClass(structuralError !== undefined, "bg-surface")}
                       >
@@ -856,16 +870,19 @@ export function SplitDayEditor({
                         aria-describedby={describedBy(intensifierSelectId, intensifierError)}
                         onChange={(event) => {
                           const nextIntensifier = event.target.value as IntensifierType;
-                          updateSlotAt(slotIdx, (current) => ({
-                            ...current,
-                            defaultIntensifier: nextIntensifier,
-                            isBenchmark:
-                              savedSlot?.defaultIntensifier === nextIntensifier
-                                ? savedSlot.isBenchmark
-                                : nextIntensifier === "none"
-                                  ? current.isBenchmark
-                                  : false,
-                          }));
+                          updateSlotAt(slotIdx, (current) =>
+                            withEligibleBenchmark(
+                              {
+                                ...current,
+                                defaultIntensifier: nextIntensifier,
+                                isBenchmark:
+                                  savedSlot?.defaultIntensifier === nextIntensifier
+                                    ? savedSlot.isBenchmark
+                                    : current.isBenchmark,
+                              },
+                              resolvedExercise,
+                            ),
+                          );
                         }}
                         className={controlClass(intensifierError !== undefined, "bg-surface")}
                       >
@@ -1206,8 +1223,11 @@ export function SplitDayEditor({
                           id={benchmarkCheckboxId}
                           data-testid={`slot-benchmark-checkbox-${dayIndex}-${slotIdx}`}
                           type="checkbox"
-                          checked={benchmarkEligibility.allowed && slot.isBenchmark}
-                          disabled={disabled || !benchmarkEligibility.allowed}
+                          // A stored benchmark whose exercise is no longer eligible can be cleared.
+                          checked={slot.isBenchmark}
+                          disabled={
+                            disabled || (!benchmarkEligibility.allowed && !slot.isBenchmark)
+                          }
                           aria-invalid={benchmarkError !== undefined}
                           aria-describedby={describedBy(benchmarkCheckboxId, benchmarkError)}
                           onChange={(event) => {

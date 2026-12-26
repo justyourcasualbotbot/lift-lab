@@ -274,8 +274,7 @@ function mergeEquipmentProfile(
 
 function newestProgram(current: Program, next: Program): Program {
   return current.version !== undefined &&
-    next.version !== undefined &&
-    current.version > next.version
+    (next.version === undefined || current.version > next.version)
     ? current
     : next;
 }
@@ -691,6 +690,7 @@ export const useCatalogStore = create<CatalogStore>((set, get) => ({
           programs.map((item) =>
             item.id === detail.program.id ? newestProgram(item, detail.program) : item,
           );
+        programListLoads.commit(syncListed);
         set({
           programDetailStatus: "ready",
           programDetailError: null,

@@ -792,6 +792,124 @@ describe("stale saves and view-only copies", () => {
   });
 });
 
+describe("review regressions", () => {
+  beforeEach(installFakes);
+
+  const BENCHMARK: Program = PLAIN_PROGRAM; // squat, standard, no intensifier, benchmark
+  const benchmark = () => input("slot-benchmark-checkbox-0-0");
+
+  it("never restores a benchmark onto a slot that is not eligible", async () => {
+    const { user } = renderEdit(BENCHMARK);
+    await user.selectOptions(select("slot-intensifier-select-0-0"), "dropset");
+    await user.selectOptions(select("slot-structural-select-0-0"), "giant_set");
+    await user.selectOptions(select("slot-structural-select-0-0"), "standard");
+    expect(benchmark().checked).toBe(false);
+    await user.click(button("save-program-btn"));
+    await waitFor(() => expect(api.createOrUpdateProgram).toHaveBeenCalled());
+    expect(firstSlot(sentProgram()).isBenchmark).toBe(false);
+
+    await user.selectOptions(select("slot-exercise-select-0-0"), "ex-leg-extension");
+    await user.selectOptions(select("slot-exercise-select-0-0"), "ex-barbell-back-squat");
+    expect(benchmark().checked).toBe(false);
+  });
+
+  it("lets the user clear a stored benchmark whose exercise is no longer eligible", async () => {
+    useCatalogStore.setState({
+      masterExercises: SAMPLE_MASTER_EXERCISES.map((item) => ({
+        ...item,
+        isBenchmarkEligible: false,
+      })),
+    });
+    const { user } = renderEdit(BENCHMARK);
+    expect(benchmark().checked).toBe(true);
+    await user.click(benchmark());
+    expect(benchmark().checked).toBe(false);
+    expect(benchmark().disabled).toBe(true);
+  });
+
+  it("offers the latest version when another tab has already advanced", async () => {
+    api.advanceMesocyclePhase.mockResolvedValue(
+      failure("INVALID_ARGUMENT", {
+        fieldErrors: [
+          { fieldPath: "next_phase", code: "invalid_phase_transition", message: "expected deload" },
+        ],
+      }),
+    );
+    const { user } = renderEdit(PLAIN_PROGRAM, { onLoadLatest: async () => true });
+    await user.click(button("advance-mesocycle-phase-btn"));
+    await screen.findByTestId("version-conflict-panel");
+    expect(screen.getByTestId("load-latest-btn")).toBeTruthy();
+    expect(screen.queryByTestId("program-builder-error")).toBeNull();
+  });
+
+  it("shows the restored muscle group and exercise after Discard changes", async () => {
+    const { user } = renderEdit();
+    await user.selectOptions(select("slot-muscle-select-0-0"), "chest");
+    expect(select("slot-exercise-select-0-0").value).toBe("");
+    await user.click(button("discard-changes-btn"));
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    await waitFor(() => expect(select("slot-muscle-select-0-0").value).toBe("quads"));
+    expect(select("slot-exercise-select-0-0").value).toBe("ex-barbell-back-squat");
+    expect(select("slot-exercise-select-0-0").disabled).toBe(false);
+  });
+
+  it("removes the summary with its last error, and keeps an error on a padded name", async () => {
+    api.createOrUpdateProgram.mockResolvedValue(
+      failure("INVALID_ARGUMENT", {
+        fieldErrors: [{ fieldPath: "program.name", code: "invalid_field", message: "bad name" }],
+      }),
+    );
+    const { user } = renderEdit();
+    await user.type(input("program-name-input"), "  ");
+    await user.type(input("program-goal-input"), "!");
+    await user.click(button("save-program-btn"));
+    expect((await screen.findByTestId("program-builder-error")).textContent).toContain("bad name");
+    expect(input("program-name-input").getAttribute("aria-invalid")).toBe("true");
+    await user.type(input("program-name-input"), "x");
+    expect(screen.queryByTestId("program-builder-error")).toBeNull();
+  });
+
+  it("blocks unreadable weeks on a program without a mesocycle", async () => {
+    const { user } = renderEdit({ ...PLAIN_PROGRAM, activeMesocycle: undefined });
+    const weeks = input("meso-intense-weeks");
+    await user.clear(weeks);
+    await user.type(weeks, "abc");
+    expect(hasUnsavedChanges()).toBe(true);
+    await user.click(button("save-program-btn"));
+    expect(api.createOrUpdateProgram).not.toHaveBeenCalled();
+    expect(description(weeks)).toContain("Enter a whole number from 0 to 52.");
+  });
+
+  it("keeps focus in the dialog when the backdrop is clicked", async () => {
+    const { user } = renderEdit();
+    await user.type(input("program-name-input"), "x");
+    await user.click(button("discard-changes-btn"));
+    await user.click(await screen.findByRole("alertdialog"));
+    expect(document.activeElement).toBe(button("discard-cancel-btn"));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("replaces a cached exercise list when the program is loaded live again", async () => {
+    useCatalogStore.setState({ catalogSource: "cache" });
+    api.getProgram.mockResolvedValueOnce(failure("NETWORK_ERROR"));
+    const user = userEvent.setup();
+    useCatalogStore.getState().setCacheAdapter({
+      loadCatalog: async () => ok(null),
+      saveCatalog: async (value) => ok(value),
+      loadPrograms: async () => ok([PLAIN_PROGRAM]),
+      savePrograms: async (value) => ok(value),
+      loadProgramDetail: async () => ok(null),
+      saveProgramDetail: async (value) => ok(value),
+    });
+    render(<ProgramDetailView programId={PLAIN_PROGRAM.id} />);
+    await screen.findByTestId("builder-catalog-cached");
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByTestId("builder-catalog-cached")).toBeNull());
+    expect(button("save-program-btn").disabled).toBe(false);
+  });
+});
+
 describe("number fields", () => {
   beforeEach(installFakes);
 
