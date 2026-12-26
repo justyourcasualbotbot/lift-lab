@@ -517,3 +517,12 @@
   - D-D: with several active programs, the lifter picks one on the phone.
   - D-E: training days rotate in order; rest days are not tracked; workout and skip dates are kept for trends.
 - **Models while Gemini is unavailable (lead, `2026-12-27`):** Git and GitHub writes: Sonnet 5.6 `medium`. Code written by Sonnet: reviewed by a fresh Opus 5.6 `high`. Code written by Opus: reviewed by a fresh Opus 5.6 `high` and an external review on a temporary branch.
+
+---
+
+### Task `2.1.1` — Sync Protocol Schema (`2026-12-27`)
+- **Handoff:** `tmp/handoff/2.1.1.md`
+- **Deliverables:** `schemas/proto/sync_api.proto` (hydration bundle with history and program choice, upload with one result per item, `LiveSetDelta`); generated sources added to the build; 6 contract tests.
+- **Review (fresh Opus 5.6 `high`, read-only):** no blockers, 4 major, 6 minor, all accepted. No field changed. The contract now says what the phone does with rejected items and `4xx`, requires finite numbers and valid adjustments, defines the comparison of repeated uploads, and defines history without a program. Task `2.2.2` deletes uploaded items only after a successful download; Task `2.3.1` applies the server's set rules on the phone.
+- **Carried into Task `2.3.2`:** nothing catches a renumbered Protobuf field. Run `buf breaking` against `main` in CI before the Phase 2 gate.
+- **Self-Verify:** **PASS** — `debug` `103/103`; `lint_cpp`; `lint_ui`; `LiveSetDelta` with 8 full clusters is within 1 KB.

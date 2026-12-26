@@ -1,0 +1,131 @@
+syntax = "proto3";
+
+package liftlab.v1;
+
+import "common.proto";
+import "domain.proto";
+
+// Outcome of one uploaded item.
+enum IngestItemStatus {
+  INGEST_ITEM_STATUS_UNSPECIFIED = 0;
+  // The item was written.
+  INGEST_ITEM_STATUS_STORED = 1;
+  // The server already holds the same content.
+  INGEST_ITEM_STATUS_ALREADY_STORED = 2;
+  // The stored row is newer, so the item was not applied.
+  INGEST_ITEM_STATUS_KEPT_NEWER = 3;
+  // Final: a retry can never succeed. The item leaves the send queue but stays on the phone, shown with its reason.
+  INGEST_ITEM_STATUS_REJECTED = 4;
+}
+
+// Request for the pre-session hydration bundle (POST /api/v1/sync/hydrate).
+message HydrationRequest {
+  string user_id = 1;
+  // The program picked on the phone. It is usable when it names an active program.
+  optional string program_id = 2;
+}
+
+// Name and id of one active program.
+message ActiveProgramSummary {
+  string program_id = 1;
+  string name = 2;
+}
+
+// One past performance of an exercise. PerformedExercise.session_id, PerformedSet.id and PerformedSet.performed_exercise_id are cleared.
+message ExerciseHistoryEntry {
+  string session_id = 1;
+  string mesocycle_id = 2;
+  string split_day_id = 3;
+  MesocyclePhase phase_tag = 4;
+  TimestampMs started_at = 5;
+  PerformedExercise exercise = 6;
+  // Notes on this exercise and notes on the whole session; notes on other exercises are left out.
+  repeated SessionLogNote notes = 7;
+}
+
+// History of one exercise across all programs and cycles. Sent for every covered exercise, even without entries; a missing one means its history was not downloaded.
+message ExerciseHistory {
+  string actual_exercise_ref_id = 1;
+  // Newest first. At most Program.history_window_x for an exercise in the program, and 2 for another non-archived exercise that shares a primary muscle with one.
+  repeated ExerciseHistoryEntry entries = 2;
+}
+
+// Placeholder for a compiled on-device policy.
+message MicroPolicyArtifact {
+  string policy_version = 1;
+  TimestampMs compiled_at = 2;
+  bytes payload = 3;
+}
+
+// Everything the phone needs to run a workout offline.
+message HydrationBundle {
+  // Server time at which the bundle was built.
+  TimestampMs hydration_epoch = 1;
+  // Every active program of the user.
+  repeated ActiveProgramSummary active_programs = 2;
+  // The program named by a usable program_id, else the only active one, with all split days and its active mesocycle. Absent when there is no usable program_id and none or several programs are active.
+  optional Program program = 3;
+  // Absent when there is no program or the program has no active mesocycle.
+  optional string next_split_day_id = 4;
+  repeated MasterExercise master_exercises = 5;
+  // Archived overlays are included, so old history keeps its names.
+  repeated UserExerciseOverlay overlays = 6;
+  repeated EquipmentSetupProfile equipment_profiles = 7;
+  // Active notes only.
+  repeated PinnedNote pinned_notes = 8;
+  repeated MuscleGroup muscle_groups = 9;
+  // Empty when there is no program.
+  repeated ExerciseHistory exercise_history = 10;
+  // True when the oldest history entries were dropped to keep the bundle within 512 KB. The newest entry of each exercise goes last. Nothing else is ever dropped.
+  bool history_truncated = 11;
+  // Current balance, computed at hydration.
+  repeated MuscleGroupBalanceState muscle_group_balance = 12;
+  optional MicroPolicyArtifact micro_policy = 13;
+}
+
+// Newest-wins metadata changes. A row is newer when its (version, updated_at) is greater. A dismissed note is sent with status dismissed.
+message MetadataDeltaBatch {
+  repeated PinnedNote pinned_notes = 1;
+  repeated EquipmentSetupProfile equipment_profiles = 2;
+}
+
+// Upload of queued offline records (POST /api/v1/sync/upload). At most 20 sessions, 100 adjustments and 100 metadata deltas (notes and profiles together); more is HTTP 400. A temporary fault fails the whole request with 5xx: keep the queue and send it all again.
+message IngestSessionBundleRequest {
+  string user_id = 1;
+  // The uploading device, for diagnostics. Each session keeps its own device_id.
+  string device_id = 2;
+  repeated WorkoutSession sessions = 3;
+  repeated ScheduleAdjustment schedule_adjustments = 4;
+  MetadataDeltaBatch metadata_deltas = 5;
+}
+
+// Result for one uploaded item.
+message IngestItemResult {
+  // Id of the uploaded item.
+  string id = 1;
+  IngestItemStatus status = 2;
+  // Empty unless rejected: content_conflict, mesocycle_not_found or validation_failed.
+  string code = 3;
+  // Readable reason, empty unless rejected.
+  string message = 4;
+}
+
+// One result per uploaded item. Each list is in request order.
+message IngestSessionBundleResponse {
+  repeated IngestItemResult session_results = 1;
+  repeated IngestItemResult schedule_adjustment_results = 2;
+  repeated IngestItemResult pinned_note_results = 3;
+  repeated IngestItemResult equipment_profile_results = 4;
+}
+
+// One set sent during a workout. With 8 full clusters it stays within 1 KB. It has no route yet.
+message LiveSetDelta {
+  string session_id = 1;
+  string performed_exercise_id = 2;
+  string actual_exercise_ref_id = 3;
+  ExerciseStructuralType structural_type = 4;
+  string device_id = 5;
+  // Order of the delta within its session.
+  uint32 sequence_number = 6;
+  PerformedSet set = 7;
+}

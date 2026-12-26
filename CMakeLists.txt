@@ -40,6 +40,7 @@ else()
     generated/cpp/common.pb.cc
     generated/cpp/domain.pb.cc
     generated/cpp/catalog_api.pb.cc
+    generated/cpp/sync_api.pb.cc
   )
   add_library(lift_lab::proto ALIAS lift_lab_proto)
   target_compile_features(lift_lab_proto PUBLIC cxx_std_23)
@@ -331,6 +332,22 @@ else()
     lift_lab_enable_warnings(lift_lab_lift_core_domain_test)
 
     catch_discover_tests(lift_lab_lift_core_domain_test
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
+    add_executable(lift_lab_sync_contract_test
+      tests/cpp/sync_contract_test.cpp
+    )
+    target_compile_features(lift_lab_sync_contract_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_sync_contract_test
+      PRIVATE
+        lift_lab::proto
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_sync_contract_test)
+
+    catch_discover_tests(lift_lab_sync_contract_test
       DISCOVERY_MODE PRE_TEST
       PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
     )

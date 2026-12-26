@@ -10,6 +10,7 @@
 | `schemas/proto/catalog_api.proto` | `liftlab.v1` | `proto3` | `generated/cpp/catalog_api.pb.h` | `ui/src/generated/proto/catalog_api_pb.ts` |
 | `schemas/proto/common.proto` | `liftlab.v1` | `proto3` | `generated/cpp/common.pb.h` | `ui/src/generated/proto/common_pb.ts` |
 | `schemas/proto/domain.proto` | `liftlab.v1` | `proto3` | `generated/cpp/domain.pb.h` | `ui/src/generated/proto/domain_pb.ts` |
+| `schemas/proto/sync_api.proto` | `liftlab.v1` | `proto3` | `generated/cpp/sync_api.pb.h` | `ui/src/generated/proto/sync_api_pb.ts` |
 
 ---
 
@@ -969,3 +970,153 @@ Single training day within a program split containing ordered exercise slots.
 | `4` | `name` | `name` | `string` | singular | — |
 | `5` | `target_muscle_group_ids` | `targetMuscleGroupIds` | `string` | repeated | — |
 | `6` | `slots` | `slots` | `liftlab.v1.ProgramExerciseSlot` | repeated | — |
+
+---
+
+## `schemas/proto/sync_api.proto` (`liftlab.v1`)
+
+- **Imports:** `common.proto`, `domain.proto`
+
+### Enums
+
+#### Enum `liftlab.v1.IngestItemStatus`
+
+Outcome of one uploaded item.
+
+| Value | Number | Description |
+| :--- | ---: | :--- |
+| `INGEST_ITEM_STATUS_UNSPECIFIED` | `0` | — |
+| `INGEST_ITEM_STATUS_STORED` | `1` | The item was written. |
+| `INGEST_ITEM_STATUS_ALREADY_STORED` | `2` | The server already holds the same content. |
+| `INGEST_ITEM_STATUS_KEPT_NEWER` | `3` | The stored row is newer, so the item was not applied. |
+| `INGEST_ITEM_STATUS_REJECTED` | `4` | Final: a retry can never succeed. The item leaves the send queue but stays on the phone, shown with its reason. |
+
+### Messages
+
+#### Message `liftlab.v1.ActiveProgramSummary`
+
+Name and id of one active program.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `program_id` | `programId` | `string` | singular | — |
+| `2` | `name` | `name` | `string` | singular | — |
+
+#### Message `liftlab.v1.ExerciseHistory`
+
+History of one exercise across all programs and cycles. Sent for every covered exercise, even without entries; a missing one means its history was not downloaded.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `actual_exercise_ref_id` | `actualExerciseRefId` | `string` | singular | — |
+| `2` | `entries` | `entries` | `liftlab.v1.ExerciseHistoryEntry` | repeated | Newest first. At most Program.history_window_x for an exercise in the program, and 2 for another non-archived exercise that shares a primary muscle with one. |
+
+#### Message `liftlab.v1.ExerciseHistoryEntry`
+
+One past performance of an exercise. PerformedExercise.session_id, PerformedSet.id and PerformedSet.performed_exercise_id are cleared.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `session_id` | `sessionId` | `string` | singular | — |
+| `2` | `mesocycle_id` | `mesocycleId` | `string` | singular | — |
+| `3` | `split_day_id` | `splitDayId` | `string` | singular | — |
+| `4` | `phase_tag` | `phaseTag` | `liftlab.v1.MesocyclePhase` | singular | — |
+| `5` | `started_at` | `startedAt` | `liftlab.v1.TimestampMs` | singular | — |
+| `6` | `exercise` | `exercise` | `liftlab.v1.PerformedExercise` | singular | — |
+| `7` | `notes` | `notes` | `liftlab.v1.SessionLogNote` | repeated | Notes on this exercise and notes on the whole session; notes on other exercises are left out. |
+
+#### Message `liftlab.v1.HydrationBundle`
+
+Everything the phone needs to run a workout offline.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `hydration_epoch` | `hydrationEpoch` | `liftlab.v1.TimestampMs` | singular | Server time at which the bundle was built. |
+| `2` | `active_programs` | `activePrograms` | `liftlab.v1.ActiveProgramSummary` | repeated | Every active program of the user. |
+| `3` | `program` | `program` | `liftlab.v1.Program` | optional | The program named by a usable program_id, else the only active one, with all split days and its active mesocycle. Absent when there is no usable program_id and none or several programs are active. |
+| `4` | `next_split_day_id` | `nextSplitDayId` | `string` | optional | Absent when there is no program or the program has no active mesocycle. |
+| `5` | `master_exercises` | `masterExercises` | `liftlab.v1.MasterExercise` | repeated | — |
+| `6` | `overlays` | `overlays` | `liftlab.v1.UserExerciseOverlay` | repeated | Archived overlays are included, so old history keeps its names. |
+| `7` | `equipment_profiles` | `equipmentProfiles` | `liftlab.v1.EquipmentSetupProfile` | repeated | — |
+| `8` | `pinned_notes` | `pinnedNotes` | `liftlab.v1.PinnedNote` | repeated | Active notes only. |
+| `9` | `muscle_groups` | `muscleGroups` | `liftlab.v1.MuscleGroup` | repeated | — |
+| `10` | `exercise_history` | `exerciseHistory` | `liftlab.v1.ExerciseHistory` | repeated | Empty when there is no program. |
+| `11` | `history_truncated` | `historyTruncated` | `bool` | singular | True when the oldest history entries were dropped to keep the bundle within 512 KB. The newest entry of each exercise goes last. Nothing else is ever dropped. |
+| `12` | `muscle_group_balance` | `muscleGroupBalance` | `liftlab.v1.MuscleGroupBalanceState` | repeated | Current balance, computed at hydration. |
+| `13` | `micro_policy` | `microPolicy` | `liftlab.v1.MicroPolicyArtifact` | optional | — |
+
+#### Message `liftlab.v1.HydrationRequest`
+
+Request for the pre-session hydration bundle (POST /api/v1/sync/hydrate).
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `user_id` | `userId` | `string` | singular | — |
+| `2` | `program_id` | `programId` | `string` | optional | The program picked on the phone. It is usable when it names an active program. |
+
+#### Message `liftlab.v1.IngestItemResult`
+
+Result for one uploaded item.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `id` | `id` | `string` | singular | Id of the uploaded item. |
+| `2` | `status` | `status` | `liftlab.v1.IngestItemStatus` | singular | — |
+| `3` | `code` | `code` | `string` | singular | Empty unless rejected: content_conflict, mesocycle_not_found or validation_failed. |
+| `4` | `message` | `message` | `string` | singular | Readable reason, empty unless rejected. |
+
+#### Message `liftlab.v1.IngestSessionBundleRequest`
+
+Upload of queued offline records (POST /api/v1/sync/upload). At most 20 sessions, 100 adjustments and 100 metadata deltas (notes and profiles together); more is HTTP 400. A temporary fault fails the whole request with 5xx: keep the queue and send it all again.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `user_id` | `userId` | `string` | singular | — |
+| `2` | `device_id` | `deviceId` | `string` | singular | The uploading device, for diagnostics. Each session keeps its own device_id. |
+| `3` | `sessions` | `sessions` | `liftlab.v1.WorkoutSession` | repeated | — |
+| `4` | `schedule_adjustments` | `scheduleAdjustments` | `liftlab.v1.ScheduleAdjustment` | repeated | — |
+| `5` | `metadata_deltas` | `metadataDeltas` | `liftlab.v1.MetadataDeltaBatch` | singular | — |
+
+#### Message `liftlab.v1.IngestSessionBundleResponse`
+
+One result per uploaded item. Each list is in request order.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `session_results` | `sessionResults` | `liftlab.v1.IngestItemResult` | repeated | — |
+| `2` | `schedule_adjustment_results` | `scheduleAdjustmentResults` | `liftlab.v1.IngestItemResult` | repeated | — |
+| `3` | `pinned_note_results` | `pinnedNoteResults` | `liftlab.v1.IngestItemResult` | repeated | — |
+| `4` | `equipment_profile_results` | `equipmentProfileResults` | `liftlab.v1.IngestItemResult` | repeated | — |
+
+#### Message `liftlab.v1.LiveSetDelta`
+
+One set sent during a workout. With 8 full clusters it stays within 1 KB. It has no route yet.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `session_id` | `sessionId` | `string` | singular | — |
+| `2` | `performed_exercise_id` | `performedExerciseId` | `string` | singular | — |
+| `3` | `actual_exercise_ref_id` | `actualExerciseRefId` | `string` | singular | — |
+| `4` | `structural_type` | `structuralType` | `liftlab.v1.ExerciseStructuralType` | singular | — |
+| `5` | `device_id` | `deviceId` | `string` | singular | — |
+| `6` | `sequence_number` | `sequenceNumber` | `uint32` | singular | Order of the delta within its session. |
+| `7` | `set` | `set` | `liftlab.v1.PerformedSet` | singular | — |
+
+#### Message `liftlab.v1.MetadataDeltaBatch`
+
+Newest-wins metadata changes. A row is newer when its (version, updated_at) is greater. A dismissed note is sent with status dismissed.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `pinned_notes` | `pinnedNotes` | `liftlab.v1.PinnedNote` | repeated | — |
+| `2` | `equipment_profiles` | `equipmentProfiles` | `liftlab.v1.EquipmentSetupProfile` | repeated | — |
+
+#### Message `liftlab.v1.MicroPolicyArtifact`
+
+Placeholder for a compiled on-device policy.
+
+| # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| `1` | `policy_version` | `policyVersion` | `string` | singular | — |
+| `2` | `compiled_at` | `compiledAt` | `liftlab.v1.TimestampMs` | singular | — |
+| `3` | `payload` | `payload` | `bytes` | singular | — |
