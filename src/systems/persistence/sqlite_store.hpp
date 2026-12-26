@@ -99,6 +99,8 @@ class SqliteStore {
       const std::string& exercise_id);
   [[nodiscard]] PersistenceResult<std::optional<core::Program>> get_program_unlocked(
       const std::string& user_id, const std::string& program_id);
+  [[nodiscard]] PersistenceResult<std::vector<core::Mesocycle>> list_mesocycles_unlocked(
+      const std::string& user_id, const std::string& program_id);
   [[nodiscard]] PersistenceResult<std::vector<core::Program>> list_programs_unlocked(
       const std::string& user_id, bool include_archived);
   [[nodiscard]] PersistenceResult<std::optional<core::Mesocycle>> get_mesocycle_unlocked(

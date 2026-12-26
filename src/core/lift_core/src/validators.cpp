@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -143,20 +144,22 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
     const std::vector<PlannedWarmupSet>& warmups) {
   for (std::size_t idx = 0; idx < warmups.size(); ++idx) {
     const auto& warmup = warmups[idx];
-    if (warmup.sets < 1) {
+    if (warmup.sets < 1 || warmup.sets > kMaxWarmupSets) {
       return ws::unexpected_error(
-          CoreErrorCode::kInvalidField, "planned warmup sets must be >= 1",
+          CoreErrorCode::kInvalidField, "planned warmup sets must be within [1, 10]",
           indexed_field("program_exercise_slot.planned_warmups", idx, "sets"));
     }
-    if (warmup.reps < 1) {
+    if (warmup.reps < 1 || warmup.reps > kMaxWarmupReps) {
       return ws::unexpected_error(
-          CoreErrorCode::kInvalidField, "planned warmup reps must be >= 1",
+          CoreErrorCode::kInvalidField, "planned warmup reps must be within [1, 50]",
           indexed_field("program_exercise_slot.planned_warmups", idx, "reps"));
     }
     if (warmup.weight_kg.has_value()) {
-      if (!std::isfinite(*warmup.weight_kg) || *warmup.weight_kg < 0.0) {
+      if (!std::isfinite(*warmup.weight_kg) || *warmup.weight_kg < 0.0 ||
+          *warmup.weight_kg > kMaxWeightKg) {
         return ws::unexpected_error(
-            CoreErrorCode::kInvalidField, "planned warmup weight_kg must be finite and >= 0.0",
+            CoreErrorCode::kInvalidField,
+            "planned warmup weight_kg must be finite and within [0.0, 2000.0]",
             indexed_field("program_exercise_slot.planned_warmups", idx, "weight_kg"));
       }
       if (warmup.weight_unit == WeightUnit::kUnspecified) {
@@ -177,9 +180,9 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
                                 "program_exercise_slot.target_rep_spec");
   }
   if (const auto* range = std::get_if<RepRange>(&spec.spec); range != nullptr) {
-    if (range->min_reps < 1) {
+    if (range->min_reps < 1 || range->min_reps > kMaxTargetReps) {
       return ws::unexpected_error(CoreErrorCode::kInvalidField,
-                                  "target_rep_spec.rep_range.min_reps must be >= 1",
+                                  "target_rep_spec.rep_range.min_reps must be within [1, 100]",
                                   "program_exercise_slot.target_rep_spec.rep_range.min_reps");
     }
     if (range->max_reps < range->min_reps) {
@@ -187,13 +190,18 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
                                   "target_rep_spec.rep_range.max_reps must be >= min_reps",
                                   "program_exercise_slot.target_rep_spec.rep_range.max_reps");
     }
+    if (range->max_reps > kMaxTargetReps) {
+      return ws::unexpected_error(CoreErrorCode::kInvalidField,
+                                  "target_rep_spec.rep_range.max_reps must be within [1, 100]",
+                                  "program_exercise_slot.target_rep_spec.rep_range.max_reps");
+    }
     return {};
   }
   if (const auto* total_rep_pool = std::get_if<std::int32_t>(&spec.spec);
       total_rep_pool != nullptr) {
-    if (*total_rep_pool < 1) {
+    if (*total_rep_pool < 1 || *total_rep_pool > kMaxTotalRepPool) {
       return ws::unexpected_error(CoreErrorCode::kInvalidField,
-                                  "target_rep_spec.total_rep_pool must be >= 1",
+                                  "target_rep_spec.total_rep_pool must be within [1, 200]",
                                   "program_exercise_slot.target_rep_spec.total_rep_pool");
     }
     return {};
@@ -222,6 +230,32 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
         CoreErrorCode::kInvalidField,
         "prescribed_target_snapshot.target_rir must be finite and within [0.0, 10.0]",
         "performed_set.prescribed_target_snapshot.target_rir");
+  }
+  return {};
+}
+
+[[nodiscard]] CoreResult<void> validate_followup_target(const FollowupClusterTarget& target,
+                                                        std::size_t idx) {
+  if (target.next_cluster_type == SetClusterType::kUnspecified) {
+    return ws::unexpected_error(
+        CoreErrorCode::kInvalidSetCluster, "followup_target.next_cluster_type must be specified",
+        indexed_field("performed_set.clusters", idx, "followup_target.next_cluster_type"));
+  }
+  if (target.next_cluster_type == SetClusterType::kPrimary) {
+    return ws::unexpected_error(
+        CoreErrorCode::kInvalidSetCluster, "followup_target.next_cluster_type must not be kPrimary",
+        indexed_field("performed_set.clusters", idx, "followup_target.next_cluster_type"));
+  }
+  if (!std::isfinite(target.target_weight_kg) || target.target_weight_kg < 0.0) {
+    return ws::unexpected_error(
+        CoreErrorCode::kInvalidSetCluster,
+        "followup_target.target_weight_kg must be finite and >= 0.0",
+        indexed_field("performed_set.clusters", idx, "followup_target.target_weight_kg"));
+  }
+  if (target.target_reps < 1) {
+    return ws::unexpected_error(
+        CoreErrorCode::kInvalidSetCluster, "followup_target.target_reps must be >= 1",
+        indexed_field("performed_set.clusters", idx, "followup_target.target_reps"));
   }
   return {};
 }
@@ -277,23 +311,7 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
         indexed_field("performed_set.clusters", idx, "predicted_failure_rep"));
   }
   if (cluster.followup_target.has_value()) {
-    const auto& target = *cluster.followup_target;
-    if (target.next_cluster_type == SetClusterType::kUnspecified) {
-      return ws::unexpected_error(
-          CoreErrorCode::kInvalidSetCluster, "followup_target.next_cluster_type must be specified",
-          indexed_field("performed_set.clusters", idx, "followup_target.next_cluster_type"));
-    }
-    if (!std::isfinite(target.target_weight_kg) || target.target_weight_kg < 0.0) {
-      return ws::unexpected_error(
-          CoreErrorCode::kInvalidSetCluster,
-          "followup_target.target_weight_kg must be finite and >= 0.0",
-          indexed_field("performed_set.clusters", idx, "followup_target.target_weight_kg"));
-    }
-    if (target.target_reps < 1) {
-      return ws::unexpected_error(
-          CoreErrorCode::kInvalidSetCluster, "followup_target.target_reps must be >= 1",
-          indexed_field("performed_set.clusters", idx, "followup_target.target_reps"));
-    }
+    return validate_followup_target(*cluster.followup_target, idx);
   }
   return {};
 }
@@ -395,11 +413,19 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
                                 "program.active_mesocycle.current_phase");
   }
   const auto& plan = meso.phase_week_plan;
-  if (plan.initial_weeks < 0 || plan.intense_weeks < 0 || plan.deload_weeks < 0 ||
-      plan.benchmark_weeks < 0) {
-    return ws::unexpected_error(CoreErrorCode::kInvalidField,
-                                "phase_week_plan week counts must be >= 0",
-                                "program.active_mesocycle.phase_week_plan");
+  const std::array<std::pair<std::string_view, std::int32_t>, 4> week_counts = {{
+      {"initial_weeks", plan.initial_weeks},
+      {"intense_weeks", plan.intense_weeks},
+      {"deload_weeks", plan.deload_weeks},
+      {"benchmark_weeks", plan.benchmark_weeks},
+  }};
+  for (const auto& [field, weeks] : week_counts) {
+    if (weeks < 0 || weeks > kMaxPhaseWeeks) {
+      return ws::unexpected_error(
+          CoreErrorCode::kInvalidField,
+          "phase_week_plan." + std::string(field) + " must be within [0, 52]",
+          "program.active_mesocycle.phase_week_plan." + std::string(field));
+    }
   }
   const std::int64_t total_weeks = static_cast<std::int64_t>(plan.initial_weeks) +
                                    static_cast<std::int64_t>(plan.intense_weeks) +
@@ -414,6 +440,50 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
     return ws::unexpected_error(CoreErrorCode::kInvalidDomainInvariant,
                                 "mesocycle.end_date_epoch_ms must be >= start_date_epoch_ms",
                                 "program.active_mesocycle.end_date_epoch_ms");
+  }
+  return {};
+}
+
+// A superset group is 2+ superset slots sharing superset_group_id, adjacent when
+// the day's slots are ordered by order_index.
+[[nodiscard]] CoreResult<void> validate_superset_groups(const WorkoutSplitDay& day,
+                                                        std::size_t day_idx) {
+  std::vector<std::size_t> order;
+  order.reserve(day.slots.size());
+  for (std::size_t idx = 0; idx < day.slots.size(); ++idx) {
+    order.push_back(idx);
+  }
+  std::ranges::sort(order, [&day](std::size_t lhs, std::size_t rhs) {
+    return day.slots[lhs].order_index < day.slots[rhs].order_index;
+  });
+
+  std::map<std::string_view, std::vector<std::size_t>> positions_by_group;
+  for (std::size_t position = 0; position < order.size(); ++position) {
+    const auto& slot = day.slots[order[position]];
+    if (slot.structural_type == ExerciseStructuralType::kSuperset &&
+        slot.superset_group_id.has_value()) {
+      positions_by_group[*slot.superset_group_id].push_back(position);
+    }
+  }
+
+  const auto group_path = [day_idx, &order](std::size_t position) {
+    return indexed_field("program.split_days", day_idx,
+                         indexed_field("slots", order[position], "superset_group_id"));
+  };
+  for (const auto& [group_id, positions] : positions_by_group) {
+    if (positions.size() < kMinSupersetSize) {
+      return ws::unexpected_error(
+          CoreErrorCode::kInvalidDomainInvariant,
+          "superset requires at least 2 exercises with the same superset_group_id",
+          group_path(positions.front()), {"superset_group_id=" + std::string(group_id)});
+    }
+    for (std::size_t idx = 1; idx < positions.size(); ++idx) {
+      if (positions[idx] != positions[idx - 1] + 1) {
+        return ws::unexpected_error(
+            CoreErrorCode::kInvalidDomainInvariant, "superset exercises must be consecutive",
+            group_path(positions[idx]), {"superset_group_id=" + std::string(group_id)});
+      }
+    }
   }
   return {};
 }
@@ -478,9 +548,64 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
     const bool is_eligible =
         (elig_it != exercise_benchmark_eligibility.end()) ? elig_it->second : false;
     if (auto slot_res = validate_program_exercise_slot(slot, is_eligible); !slot_res) {
-      return ws::unexpected_error(ws::with_context(
-          slot_res.error(), "split_day_id=" + day.id + ",slot_index=" + std::to_string(slot_idx)));
+      CoreError error = ws::with_context(
+          slot_res.error(), "split_day_id=" + day.id + ",slot_index=" + std::to_string(slot_idx));
+      // Rebase the standalone slot path onto its position in the program.
+      constexpr std::string_view kSlotPrefix = "program_exercise_slot";
+      if (error.source.has_value() && error.source->starts_with(kSlotPrefix)) {
+        error.source =
+            indexed_field("program.split_days", day_idx, indexed_field("slots", slot_idx, "")) +
+            error.source->substr(kSlotPrefix.size());
+      }
+      return ws::unexpected_error(std::move(error));
     }
+  }
+  return validate_superset_groups(day, day_idx);
+}
+
+[[nodiscard]] CoreResult<void> validate_slot_superset_group(const ProgramExerciseSlot& slot) {
+  if (slot.superset_group_id.has_value() && is_blank(*slot.superset_group_id)) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidField,
+                                "program_exercise_slot.superset_group_id must be non-empty when "
+                                "set",
+                                "program_exercise_slot.superset_group_id");
+  }
+  if (slot.structural_type == ExerciseStructuralType::kSuperset &&
+      !slot.superset_group_id.has_value()) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidDomainInvariant,
+                                "superset structural_type requires a non-empty superset_group_id",
+                                "program_exercise_slot.superset_group_id");
+  }
+  if (slot.structural_type != ExerciseStructuralType::kSuperset &&
+      slot.superset_group_id.has_value()) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidDomainInvariant,
+                                "superset_group_id is only allowed on superset slots",
+                                "program_exercise_slot.superset_group_id");
+  }
+  return {};
+}
+
+[[nodiscard]] CoreResult<void> validate_benchmark_slot(const ProgramExerciseSlot& slot,
+                                                       bool exercise_is_benchmark_eligible) {
+  if (slot.structural_type != ExerciseStructuralType::kStandard) {
+    return ws::unexpected_error(CoreErrorCode::kBenchmarkEligibilityViolation,
+                                "is_benchmark requires structural_type to be kStandard",
+                                "program_exercise_slot.is_benchmark",
+                                {"field=structural_type", "slot_id=" + slot.id});
+  }
+  if (!exercise_is_benchmark_eligible) {
+    return ws::unexpected_error(
+        CoreErrorCode::kBenchmarkEligibilityViolation,
+        "is_benchmark requires exercise_is_benchmark_eligible to be true",
+        "program_exercise_slot.is_benchmark",
+        {"field=exercise_is_benchmark_eligible", "exercise_ref_id=" + slot.exercise_ref_id});
+  }
+  if (slot.default_intensifier != IntensifierType::kNone &&
+      slot.default_intensifier != IntensifierType::kUnspecified) {
+    return ws::unexpected_error(CoreErrorCode::kBenchmarkEligibilityViolation,
+                                "is_benchmark requires default_intensifier to be kNone",
+                                "program_exercise_slot.is_benchmark",
+                                {"field=default_intensifier", "slot_id=" + slot.id});
   }
   return {};
 }
@@ -562,53 +687,29 @@ CoreResult<void> validate_program_exercise_slot(const ProgramExerciseSlot& slot,
                                 "program_exercise_slot.structural_type must not be unspecified",
                                 "program_exercise_slot.structural_type");
   }
-  if (slot.superset_group_id.has_value() && is_blank(*slot.superset_group_id)) {
-    return ws::unexpected_error(CoreErrorCode::kInvalidField,
-                                "program_exercise_slot.superset_group_id must be non-empty when "
-                                "set",
-                                "program_exercise_slot.superset_group_id");
-  }
-  if (slot.structural_type == ExerciseStructuralType::kSuperset &&
-      !slot.superset_group_id.has_value()) {
-    return ws::unexpected_error(CoreErrorCode::kInvalidDomainInvariant,
-                                "superset structural_type requires a non-empty superset_group_id",
-                                "program_exercise_slot.superset_group_id");
+  if (auto group_res = validate_slot_superset_group(slot); !group_res) {
+    return group_res;
   }
   if (slot.is_benchmark) {
-    if (slot.structural_type != ExerciseStructuralType::kStandard) {
-      return ws::unexpected_error(CoreErrorCode::kBenchmarkEligibilityViolation,
-                                  "is_benchmark requires structural_type to be kStandard",
-                                  "program_exercise_slot.is_benchmark",
-                                  {"field=structural_type", "slot_id=" + slot.id});
-    }
-    if (!exercise_is_benchmark_eligible) {
-      return ws::unexpected_error(
-          CoreErrorCode::kBenchmarkEligibilityViolation,
-          "is_benchmark requires exercise_is_benchmark_eligible to be true",
-          "program_exercise_slot.is_benchmark",
-          {"field=exercise_is_benchmark_eligible", "exercise_ref_id=" + slot.exercise_ref_id});
-    }
-    if (slot.default_intensifier != IntensifierType::kNone &&
-        slot.default_intensifier != IntensifierType::kUnspecified) {
-      return ws::unexpected_error(CoreErrorCode::kBenchmarkEligibilityViolation,
-                                  "is_benchmark requires default_intensifier to be kNone",
-                                  "program_exercise_slot.is_benchmark",
-                                  {"field=default_intensifier", "slot_id=" + slot.id});
+    if (auto bench_res = validate_benchmark_slot(slot, exercise_is_benchmark_eligible);
+        !bench_res) {
+      return bench_res;
     }
   }
-  if (slot.target_sets < 1) {
+  if (slot.target_sets < 1 || slot.target_sets > kMaxTargetSets) {
     return ws::unexpected_error(CoreErrorCode::kInvalidField,
-                                "program_exercise_slot.target_sets must be >= 1",
+                                "program_exercise_slot.target_sets must be within [1, 20]",
                                 "program_exercise_slot.target_sets");
   }
   if (auto rep_res = validate_target_rep_spec(slot.target_rep_spec); !rep_res) {
     return rep_res;
   }
   if (slot.starting_weight_kg.has_value()) {
-    if (!std::isfinite(*slot.starting_weight_kg) || *slot.starting_weight_kg < 0.0) {
+    if (!std::isfinite(*slot.starting_weight_kg) || *slot.starting_weight_kg < 0.0 ||
+        *slot.starting_weight_kg > kMaxWeightKg) {
       return ws::unexpected_error(
           CoreErrorCode::kInvalidDomainInvariant,
-          "program_exercise_slot.starting_weight_kg must be finite and >= 0.0",
+          "program_exercise_slot.starting_weight_kg must be finite and within [0.0, 2000.0]",
           "program_exercise_slot.starting_weight_kg");
     }
   }
@@ -770,6 +871,10 @@ CoreResult<void> validate_program(
     return ws::unexpected_error(CoreErrorCode::kInvalidField, "program.user_id must be non-empty",
                                 "program.user_id");
   }
+  if (program.version < 0) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidField, "program.version must be >= 0",
+                                "program.version");
+  }
   if (is_blank(program.name)) {
     return ws::unexpected_error(CoreErrorCode::kInvalidField, "program.name must be non-empty",
                                 "program.name");
@@ -778,9 +883,9 @@ CoreResult<void> validate_program(
     return ws::unexpected_error(CoreErrorCode::kInvalidField,
                                 "program.status must not be unspecified", "program.status");
   }
-  if (program.history_window_x < 1) {
+  if (program.history_window_x < 1 || program.history_window_x > kMaxHistoryWindow) {
     return ws::unexpected_error(CoreErrorCode::kInvalidField,
-                                "program.history_window_x must be >= 1",
+                                "program.history_window_x must be within [1, 20]",
                                 "program.history_window_x");
   }
   if (program.split_days.empty()) {

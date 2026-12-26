@@ -432,6 +432,12 @@ CoreResult<std::vector<MuscleGroupBalanceState>> compute_rolling_7d_balance(
 
   const TimestampMs window_start = input.as_of_epoch_ms - kRollingWindowMs;
   for (std::size_t session_idx = 0; session_idx < sessions.size(); ++session_idx) {
+    if (sessions[session_idx].user_id != input.user_id) {
+      return ws::unexpected_error(CoreErrorCode::kInvalidBalanceInput,
+                                  "workout_session.user_id must match balance input user_id",
+                                  "workout_session.user_id",
+                                  {"session_id=" + sessions[session_idx].id});
+    }
     if (auto res = accumulate_session(input, sessions[session_idx], session_idx, window_start,
                                       accumulators);
         !res) {
@@ -451,6 +457,12 @@ CoreResult<std::vector<MuscleGroupBalanceState>> compute_planned_program_balance
   std::map<std::string, MuscleAccumulator> accumulators;
   for (const auto& muscle : input.muscle_groups) {
     accumulators.emplace(muscle.id, MuscleAccumulator{});
+  }
+
+  if (program.user_id != input.user_id) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidBalanceInput,
+                                "program.user_id must match balance input user_id",
+                                "program.user_id");
   }
 
   for (std::size_t day_idx = 0; day_idx < program.split_days.size(); ++day_idx) {

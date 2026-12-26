@@ -1,6 +1,7 @@
 #include "systems/catalog_program/catalog_program_system.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -8,6 +9,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <lift_core/balance.hpp>
 #include <lift_core/validators.hpp>
 #include <map>
@@ -29,6 +31,7 @@ constexpr std::size_t kCatalogEndpointQueueCapacity = 256;
 constexpr std::string_view kSystemSource = "catalog_program";
 constexpr double kMinBenchAngleDeg = -90.0;
 constexpr double kMaxBenchAngleDeg = 90.0;
+constexpr std::size_t kStoreFieldContextSize = 2;
 constexpr double kMinSecondaryWeight = 0.0;
 constexpr double kMaxSecondaryWeight = 1.0;
 
@@ -63,6 +66,10 @@ constexpr double kMaxSecondaryWeight = 1.0;
       return CatalogErrorCode::kAlreadyExists;
     case persistence::PersistenceErrorCode::kImmutableViolation:
       return CatalogErrorCode::kImmutableViolation;
+    case persistence::PersistenceErrorCode::kVersionConflict:
+      return CatalogErrorCode::kVersionConflict;
+    case persistence::PersistenceErrorCode::kValidationFailed:
+      return CatalogErrorCode::kValidationFailed;
     case persistence::PersistenceErrorCode::kConstraintViolation:
     case persistence::PersistenceErrorCode::kIoError:
     case persistence::PersistenceErrorCode::kDatabaseError:
@@ -500,7 +507,15 @@ template <typename ReplyT, typename RequestT>
     const std::string detail = reply_res->error_message.empty()
                                    ? std::string(persistence::to_string(reply_res->error_code))
                                    : reply_res->error_message;
-    return ws::unexpected_error(mapped, detail, std::string(kSystemSource));
+    // {field_path, code} of a rule only the store can check inside its transaction.
+    std::vector<std::string> field_context;
+    if constexpr (requires { reply_res->error_field_path; }) {
+      if (!reply_res->error_field_path.empty()) {
+        field_context = {reply_res->error_field_path, reply_res->error_field_code};
+      }
+    }
+    return ws::unexpected_error(mapped, detail, std::string(kSystemSource),
+                                std::move(field_context));
   }
   return std::move(*reply_res);
 }
@@ -620,7 +635,9 @@ void merge_user_overlay_into_catalog(
   return catalog;
 }
 
-void populate_default_equipment_profiles(core::Program& program, const EffectiveCatalog& catalog) {
+// Absent equipment_profile_id takes the default profile; present but empty means
+// explicitly no profile and is saved as none.
+void resolve_equipment_profiles(core::Program& program, const EffectiveCatalog& catalog) {
   for (auto& day : program.split_days) {
     for (auto& slot : day.slots) {
       if (!slot.equipment_profile_id.has_value()) {
@@ -628,6 +645,8 @@ void populate_default_equipment_profiles(core::Program& program, const Effective
             it != catalog.default_profile_id_by_exercise.end()) {
           slot.equipment_profile_id = it->second;
         }
+      } else if (slot.equipment_profile_id->empty()) {
+        slot.equipment_profile_id.reset();
       }
     }
   }
@@ -819,12 +838,188 @@ void validate_secondary_muscle_list(const std::vector<core::SecondaryMuscleWeigh
   return issues;
 }
 
+[[nodiscard]] std::vector<FieldValidationIssue> issues_from_store_error(const CatalogError& error) {
+  if (error.context.size() != kStoreFieldContextSize) {
+    return {};
+  }
+  return {FieldValidationIssue{
+      .field_path = error.context[0],
+      .code = error.context[1],
+      .message = error.message.value_or(std::string(to_string(error.code))),
+  }};
+}
+
+[[nodiscard]] ws::Result<bool, CatalogErrorCode> master_exercise_exists(
+    ws::Bus& bus, std::uint32_t timeout_ms, const std::string& exercise_id) {
+  auto res = send_persistence_request<persistence::MasterExerciseReply>(
+      bus, timeout_ms, persistence::GetMasterExerciseRequest{.exercise_id = exercise_id});
+  if (res.has_value()) {
+    return res->exercise.has_value();
+  }
+  if (res.error().code == CatalogErrorCode::kNotFound) {
+    return false;
+  }
+  return ws::unexpected_error(std::move(res.error()));
+}
+
+// A master exercise, or one of the user's own overlay entries.
+[[nodiscard]] ws::Result<bool, CatalogErrorCode> exercise_is_known(
+    ws::Bus& bus, std::uint32_t timeout_ms, const std::string& user_id,
+    const std::string& exercise_ref_id) {
+  auto is_master = master_exercise_exists(bus, timeout_ms, exercise_ref_id);
+  if (!is_master.has_value() || *is_master) {
+    return is_master;
+  }
+  auto overlays = send_persistence_request<persistence::ListUserExerciseOverlaysReply>(
+      bus, timeout_ms,
+      persistence::ListUserExerciseOverlaysRequest{.user_id = user_id, .include_archived = true});
+  if (!overlays.has_value()) {
+    return ws::unexpected_error(std::move(overlays.error()));
+  }
+  return std::ranges::any_of(overlays->overlays, [&exercise_ref_id](const auto& overlay) {
+    return overlay.exercise_ref_id == exercise_ref_id;
+  });
+}
+
+// A custom exercise must not reuse a master exercise id.
+[[nodiscard]] ws::Result<std::vector<FieldValidationIssue>, CatalogErrorCode>
+reused_master_id_issues(ws::Bus& bus, std::uint32_t timeout_ms,
+                        const core::UserExerciseOverlay& overlay) {
+  auto is_master = master_exercise_exists(bus, timeout_ms, overlay.exercise_ref_id);
+  if (!is_master.has_value()) {
+    return ws::unexpected_error(std::move(is_master.error()));
+  }
+  std::vector<FieldValidationIssue> issues;
+  if (*is_master) {
+    issues.push_back(FieldValidationIssue{
+        .field_path = "user_exercise_overlay.exercise_ref_id",
+        .code = "master_exercise_id_reused",
+        .message = "custom user exercise must not reuse a master exercise id",
+    });
+  }
+  return issues;
+}
+
+[[nodiscard]] FieldValidationIssue unknown_exercise_issue(std::string_view entity,
+                                                          const std::string& exercise_ref_id) {
+  return FieldValidationIssue{
+      .field_path = std::string(entity) + ".exercise_ref_id",
+      .code = "unknown_exercise_ref_id",
+      .message = "exercise_ref_id '" + exercise_ref_id + "' not found in user catalog",
+  };
+}
+
+[[nodiscard]] std::string lower_ascii(std::string_view text) {
+  std::string out(text);
+  std::ranges::transform(out, out.begin(),
+                         [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+  return out;
+}
+
+// Applies the ListExercises muscle and search filters to the name and primary
+// muscle the user sees: overlay values over master values.
+[[nodiscard]] bool matches_filters(const ListExercisesRequest& request,
+                                   const core::MasterExercise* master,
+                                   const core::UserExerciseOverlay* overlay) {
+  std::string name = master != nullptr ? master->canonical_name : std::string{};
+  std::string primary = master != nullptr ? master->primary_muscle_group_id : std::string{};
+  if (overlay != nullptr) {
+    if (overlay->custom_name.has_value() && !is_blank(*overlay->custom_name)) {
+      name = *overlay->custom_name;
+    }
+    if (overlay->custom_primary_muscle_id.has_value() &&
+        !is_blank(*overlay->custom_primary_muscle_id)) {
+      primary = *overlay->custom_primary_muscle_id;
+    }
+  }
+  if (request.muscle_group_id.has_value() && !request.muscle_group_id->empty() &&
+      primary != *request.muscle_group_id) {
+    return false;
+  }
+  if (request.search_query.has_value() && !request.search_query->empty() &&
+      lower_ascii(name).find(lower_ascii(*request.search_query)) == std::string::npos) {
+    return false;
+  }
+  return true;
+}
+
+void select_exercises(const ListExercisesRequest& request,
+                      const std::vector<core::MasterExercise>& masters,
+                      const std::vector<core::UserExerciseOverlay>& overlays,
+                      ListExercisesReply& reply) {
+  std::map<std::string, const core::MasterExercise*> master_by_id;
+  for (const auto& master : masters) {
+    master_by_id.emplace(master.id, &master);
+  }
+  std::map<std::string, const core::UserExerciseOverlay*> overlay_by_ref;
+  for (const auto& overlay : overlays) {
+    overlay_by_ref.emplace(overlay.exercise_ref_id, &overlay);
+  }
+
+  for (const auto& master : masters) {
+    const auto it = overlay_by_ref.find(master.id);
+    const core::UserExerciseOverlay* overlay = it != overlay_by_ref.end() ? it->second : nullptr;
+    const bool hidden = !request.include_archived && overlay != nullptr && overlay->is_archived;
+    if (!hidden && matches_filters(request, &master, overlay)) {
+      reply.master_exercises.push_back(master);
+    }
+  }
+  for (const auto& overlay : overlays) {
+    if (!request.include_archived && overlay.is_archived) {
+      continue;
+    }
+    const core::MasterExercise* master = nullptr;
+    if (!overlay.is_custom) {
+      const auto it =
+          master_by_id.find(overlay.master_exercise_id.value_or(overlay.exercise_ref_id));
+      master = it != master_by_id.end() ? it->second : nullptr;
+    }
+    if (matches_filters(request, master, &overlay)) {
+      reply.overlays.push_back(overlay);
+    }
+  }
+}
+
 [[nodiscard]] std::set<std::string> muscle_id_set(const std::vector<core::MuscleGroup>& groups) {
   std::set<std::string> ids;
   for (const auto& mg : groups) {
     ids.insert(mg.id);
   }
   return ids;
+}
+
+// Unknown or conflicting muscle groups named by an overlay.
+[[nodiscard]] ws::Result<std::vector<FieldValidationIssue>, CatalogErrorCode> overlay_muscle_issues(
+    ws::Bus& bus, std::uint32_t timeout_ms, const core::UserExerciseOverlay& overlay,
+    std::string effective_primary_id) {
+  std::vector<FieldValidationIssue> issues;
+  if (!overlay.custom_primary_muscle_id.has_value() && overlay.custom_secondary_muscles.empty()) {
+    return issues;
+  }
+  auto mg_res = send_persistence_request<persistence::ListMuscleGroupsReply>(
+      bus, timeout_ms, persistence::ListMuscleGroupsRequest{});
+  if (!mg_res.has_value()) {
+    return ws::unexpected_error(std::move(mg_res.error()));
+  }
+  const std::set<std::string> valid_muscles = muscle_id_set(mg_res->muscle_groups);
+
+  if (overlay.custom_primary_muscle_id.has_value()) {
+    const std::string& custom_primary = *overlay.custom_primary_muscle_id;
+    if (is_blank(custom_primary) || !valid_muscles.contains(custom_primary)) {
+      issues.push_back(FieldValidationIssue{
+          .field_path = "user_exercise_overlay.custom_primary_muscle_id",
+          .code = "unknown_muscle_group",
+          .message = "custom_primary_muscle_id '" + custom_primary + "' does not exist",
+      });
+    } else {
+      effective_primary_id = custom_primary;
+    }
+  }
+
+  validate_secondary_muscle_list(overlay.custom_secondary_muscles, effective_primary_id,
+                                 valid_muscles, "user_exercise_overlay.custom_secondary_muscles",
+                                 issues);
+  return issues;
 }
 
 }  // namespace
@@ -917,6 +1112,11 @@ SystemResult<CatalogProgramSystem::SeedOutcome> CatalogProgramSystem::seed_maste
         std::string(kSystemSource));
   }
 
+  for (const auto& id : ex_reply->conflicting_ids) {
+    std::cerr << "catalog_program: seed entry for master exercise '" << id
+              << "' differs from the stored append-only row; keeping the stored row\n";
+  }
+
   return SeedOutcome{
       .event =
           MasterCatalogSeeded{
@@ -926,6 +1126,8 @@ SystemResult<CatalogProgramSystem::SeedOutcome> CatalogProgramSystem::seed_maste
               .exercises_inserted = ex_reply->inserted_count,
               .exercises_skipped = ex_reply->skipped_count,
               .exercises_total = ex_reply->total_count,
+              .muscle_groups_updated = mg_reply->updated_count,
+              .conflicting_exercise_ids = std::move(ex_reply->conflicting_ids),
           },
   };
 }
@@ -1201,12 +1403,9 @@ ListExercisesReply CatalogProgramSystem::handle_list_exercises(
                                                 "user_id must be non-empty", std::move(issues));
   }
 
+  // Filtering happens here: it needs the user's overlays as well as the master rows.
   auto master_res = send_persistence_request<persistence::ListMasterExercisesReply>(
-      *bus_, options_.bus_request_timeout_ms,
-      persistence::ListMasterExercisesRequest{
-          .muscle_group_id = request.muscle_group_id,
-          .search_query = request.search_query,
-      });
+      *bus_, options_.bus_request_timeout_ms, persistence::ListMasterExercisesRequest{});
   if (!master_res.has_value()) {
     return make_error_reply<ListExercisesReply>(
         master_res.error().code,
@@ -1217,7 +1416,7 @@ ListExercisesReply CatalogProgramSystem::handle_list_exercises(
       *bus_, options_.bus_request_timeout_ms,
       persistence::ListUserExerciseOverlaysRequest{
           .user_id = request.user_id,
-          .include_archived = request.include_archived,
+          .include_archived = true,
       });
   if (!overlay_res.has_value()) {
     return make_error_reply<ListExercisesReply>(
@@ -1250,16 +1449,12 @@ ListExercisesReply CatalogProgramSystem::handle_list_exercises(
         notes_res.error().message.value_or(std::string(to_string(notes_res.error().code))));
   }
 
-  return ListExercisesReply{
-      .ok = true,
-      .error_code = CatalogErrorCode::kNone,
-      .error_message = {},
-      .field_errors = {},
-      .master_exercises = std::move(master_res->exercises),
-      .overlays = std::move(overlay_res->overlays),
-      .equipment_profiles = std::move(prof_res->profiles),
-      .pinned_notes = std::move(notes_res->notes),
-  };
+  ListExercisesReply reply{};
+  reply.ok = true;
+  reply.equipment_profiles = std::move(prof_res->profiles);
+  reply.pinned_notes = std::move(notes_res->notes);
+  select_exercises(request, master_res->exercises, overlay_res->overlays, reply);
+  return reply;
 }
 
 AppendMasterExerciseReply CatalogProgramSystem::handle_append_master_exercise(
@@ -1361,6 +1556,22 @@ UpsertUserExerciseOverlayReply CatalogProgramSystem::handle_upsert_user_exercise
                                                             std::move(msg), std::move(issues));
   }
 
+  if (overlay.is_custom) {
+    auto reused = reused_master_id_issues(*bus_, options_.bus_request_timeout_ms, overlay);
+    if (!reused.has_value()) {
+      return make_error_reply<UpsertUserExerciseOverlayReply>(
+          reused.error().code,
+          reused.error().message.value_or(std::string(to_string(reused.error().code))));
+    }
+    if (!reused->empty()) {
+      std::string msg = reused->front().message;
+      publish_validation_failed("UpsertUserExerciseOverlay", overlay.user_id,
+                                CatalogErrorCode::kValidationFailed, msg, *reused);
+      return make_error_reply<UpsertUserExerciseOverlayReply>(CatalogErrorCode::kValidationFailed,
+                                                              std::move(msg), std::move(*reused));
+    }
+  }
+
   std::string effective_primary_id;
   if (!overlay.is_custom) {
     const std::string master_id = overlay.master_exercise_id.value_or(std::string{});
@@ -1390,41 +1601,19 @@ UpsertUserExerciseOverlayReply CatalogProgramSystem::handle_upsert_user_exercise
     }
   }
 
-  const bool needs_muscle_lookup =
-      overlay.custom_primary_muscle_id.has_value() || !overlay.custom_secondary_muscles.empty();
-  if (needs_muscle_lookup) {
-    auto mg_res = send_persistence_request<persistence::ListMuscleGroupsReply>(
-        *bus_, options_.bus_request_timeout_ms, persistence::ListMuscleGroupsRequest{});
-    if (!mg_res.has_value()) {
-      return make_error_reply<UpsertUserExerciseOverlayReply>(
-          mg_res.error().code,
-          mg_res.error().message.value_or(std::string(to_string(mg_res.error().code))));
-    }
-    const std::set<std::string> valid_muscles = muscle_id_set(mg_res->muscle_groups);
-
-    if (overlay.custom_primary_muscle_id.has_value()) {
-      const std::string& custom_primary = *overlay.custom_primary_muscle_id;
-      if (is_blank(custom_primary) || !valid_muscles.contains(custom_primary)) {
-        issues.push_back(FieldValidationIssue{
-            .field_path = "user_exercise_overlay.custom_primary_muscle_id",
-            .code = "unknown_muscle_group",
-            .message = "custom_primary_muscle_id '" + custom_primary + "' does not exist",
-        });
-      } else {
-        effective_primary_id = custom_primary;
-      }
-    }
-
-    validate_secondary_muscle_list(overlay.custom_secondary_muscles, effective_primary_id,
-                                   valid_muscles, "user_exercise_overlay.custom_secondary_muscles",
-                                   issues);
-    if (!issues.empty()) {
-      std::string msg = issues.front().message;
-      publish_validation_failed("UpsertUserExerciseOverlay", overlay.user_id,
-                                CatalogErrorCode::kValidationFailed, msg, issues);
-      return make_error_reply<UpsertUserExerciseOverlayReply>(CatalogErrorCode::kValidationFailed,
-                                                              std::move(msg), std::move(issues));
-    }
+  auto muscle_issues = overlay_muscle_issues(*bus_, options_.bus_request_timeout_ms, overlay,
+                                             std::move(effective_primary_id));
+  if (!muscle_issues.has_value()) {
+    return make_error_reply<UpsertUserExerciseOverlayReply>(
+        muscle_issues.error().code,
+        muscle_issues.error().message.value_or(std::string(to_string(muscle_issues.error().code))));
+  }
+  if (!muscle_issues->empty()) {
+    std::string msg = muscle_issues->front().message;
+    publish_validation_failed("UpsertUserExerciseOverlay", overlay.user_id,
+                              CatalogErrorCode::kValidationFailed, msg, *muscle_issues);
+    return make_error_reply<UpsertUserExerciseOverlayReply>(
+        CatalogErrorCode::kValidationFailed, std::move(msg), std::move(*muscle_issues));
   }
 
   auto save_res = send_persistence_request<persistence::UserExerciseOverlayReply>(
@@ -1436,7 +1625,7 @@ UpsertUserExerciseOverlayReply CatalogProgramSystem::handle_upsert_user_exercise
         save_res.error().message.value_or(std::string(to_string(save_res.error().code))));
   }
 
-  if (save_res->overlay.has_value()) {
+  if (save_res->overlay.has_value() && !save_res->kept_newer) {
     const auto& saved = *save_res->overlay;
     publish_event(UserOverlayUpdated{
         .user_id = saved.user_id,
@@ -1453,6 +1642,7 @@ UpsertUserExerciseOverlayReply CatalogProgramSystem::handle_upsert_user_exercise
       .error_message = {},
       .field_errors = {},
       .overlay = std::move(save_res->overlay),
+      .kept_newer = save_res->kept_newer,
   };
 }
 
@@ -1489,11 +1679,12 @@ SaveEquipmentSetupProfileReply CatalogProgramSystem::handle_save_equipment_setup
         .message = "equipment_setup_profile.profile_name must be non-empty",
     });
   }
-  if (!std::isfinite(profile.load_increment_kg) || profile.load_increment_kg <= 0.0) {
+  if (!std::isfinite(profile.load_increment_kg) || profile.load_increment_kg <= 0.0 ||
+      profile.load_increment_kg > core::kMaxLoadIncrementKg) {
     issues.push_back(FieldValidationIssue{
         .field_path = "equipment_setup_profile.load_increment_kg",
         .code = "invalid_field",
-        .message = "equipment_setup_profile.load_increment_kg must be finite and > 0.0",
+        .message = "equipment_setup_profile.load_increment_kg must be finite, > 0.0 and <= 100.0",
     });
   }
   if (profile.attributes.bench_angle_deg.has_value()) {
@@ -1515,16 +1706,33 @@ SaveEquipmentSetupProfileReply CatalogProgramSystem::handle_save_equipment_setup
                                                             std::move(msg), std::move(issues));
   }
 
+  auto known = exercise_is_known(*bus_, options_.bus_request_timeout_ms, profile.user_id,
+                                 profile.exercise_ref_id);
+  if (!known.has_value()) {
+    return make_error_reply<SaveEquipmentSetupProfileReply>(
+        known.error().code,
+        known.error().message.value_or(std::string(to_string(known.error().code))));
+  }
+  if (!*known) {
+    issues.push_back(unknown_exercise_issue("equipment_setup_profile", profile.exercise_ref_id));
+    std::string msg = issues.front().message;
+    publish_validation_failed("SaveEquipmentSetupProfile", profile.user_id,
+                              CatalogErrorCode::kValidationFailed, msg, issues);
+    return make_error_reply<SaveEquipmentSetupProfileReply>(CatalogErrorCode::kValidationFailed,
+                                                            std::move(msg), std::move(issues));
+  }
+
   auto save_res = send_persistence_request<persistence::EquipmentSetupProfileReply>(
       *bus_, options_.bus_request_timeout_ms,
       persistence::SaveEquipmentSetupProfileRequest{.profile = profile});
   if (!save_res.has_value()) {
     return make_error_reply<SaveEquipmentSetupProfileReply>(
         save_res.error().code,
-        save_res.error().message.value_or(std::string(to_string(save_res.error().code))));
+        save_res.error().message.value_or(std::string(to_string(save_res.error().code))),
+        issues_from_store_error(save_res.error()));
   }
 
-  if (save_res->profile.has_value()) {
+  if (save_res->profile.has_value() && !save_res->kept_newer) {
     const auto& saved = *save_res->profile;
     publish_event(EquipmentProfileSaved{
         .user_id = saved.user_id,
@@ -1541,6 +1749,7 @@ SaveEquipmentSetupProfileReply CatalogProgramSystem::handle_save_equipment_setup
       .error_message = {},
       .field_errors = {},
       .profile = std::move(save_res->profile),
+      .kept_newer = save_res->kept_newer,
   };
 }
 
@@ -1597,16 +1806,33 @@ UpsertPinnedNoteReply CatalogProgramSystem::handle_upsert_pinned_note(
     note.status = core::PinnedNoteStatus::kActive;
   }
 
+  auto known =
+      exercise_is_known(*bus_, options_.bus_request_timeout_ms, note.user_id, note.exercise_ref_id);
+  if (!known.has_value()) {
+    return make_error_reply<UpsertPinnedNoteReply>(
+        known.error().code,
+        known.error().message.value_or(std::string(to_string(known.error().code))));
+  }
+  if (!*known) {
+    issues.push_back(unknown_exercise_issue("pinned_note", note.exercise_ref_id));
+    std::string msg = issues.front().message;
+    publish_validation_failed("UpsertPinnedNote", note.user_id, CatalogErrorCode::kValidationFailed,
+                              msg, issues);
+    return make_error_reply<UpsertPinnedNoteReply>(CatalogErrorCode::kValidationFailed,
+                                                   std::move(msg), std::move(issues));
+  }
+
   auto save_res = send_persistence_request<persistence::PinnedNoteReply>(
       *bus_, options_.bus_request_timeout_ms,
       persistence::UpsertPinnedNoteRequest{.note = std::move(note)});
   if (!save_res.has_value()) {
     return make_error_reply<UpsertPinnedNoteReply>(
         save_res.error().code,
-        save_res.error().message.value_or(std::string(to_string(save_res.error().code))));
+        save_res.error().message.value_or(std::string(to_string(save_res.error().code))),
+        issues_from_store_error(save_res.error()));
   }
 
-  if (save_res->note.has_value()) {
+  if (save_res->note.has_value() && !save_res->kept_newer) {
     const auto& saved = *save_res->note;
     publish_event(PinnedNoteUpdated{
         .user_id = saved.user_id,
@@ -1623,6 +1849,7 @@ UpsertPinnedNoteReply CatalogProgramSystem::handle_upsert_pinned_note(
       .error_message = {},
       .field_errors = {},
       .note = std::move(save_res->note),
+      .kept_newer = save_res->kept_newer,
   };
 }
 
@@ -1782,6 +2009,7 @@ GetProgramReply CatalogProgramSystem::handle_get_program(const GetProgramRequest
       .field_errors = {},
       .program = std::move(get_res->program),
       .planned_balance = std::move(*balance_res),
+      .mesocycles = std::move(get_res->mesocycles),
   };
 }
 
@@ -1812,7 +2040,7 @@ CreateOrUpdateProgramReply CatalogProgramSystem::handle_create_or_update_program
   }
 
   core::Program resolved_program = request.program;
-  populate_default_equipment_profiles(resolved_program, *catalog_res);
+  resolve_equipment_profiles(resolved_program, *catalog_res);
 
   if (auto valid = core::validate_program(resolved_program, catalog_res->benchmark_eligibility);
       !valid.has_value()) {
@@ -1847,9 +2075,14 @@ CreateOrUpdateProgramReply CatalogProgramSystem::handle_create_or_update_program
       *bus_, options_.bus_request_timeout_ms,
       persistence::SaveProgramRequest{.program = std::move(resolved_program)});
   if (!save_res.has_value()) {
-    return make_error_reply<CreateOrUpdateProgramReply>(
-        save_res.error().code,
-        save_res.error().message.value_or(std::string(to_string(save_res.error().code))));
+    const CatalogErrorCode code = save_res.error().code;
+    std::string msg = save_res.error().message.value_or(std::string(to_string(code)));
+    std::vector<FieldValidationIssue> issues = issues_from_store_error(save_res.error());
+    if (!issues.empty()) {
+      publish_validation_failed("CreateOrUpdateProgram", request.program.user_id, code, msg,
+                                issues);
+    }
+    return make_error_reply<CreateOrUpdateProgramReply>(code, std::move(msg), std::move(issues));
   }
 
   if (save_res->program.has_value()) {
@@ -1870,6 +2103,7 @@ CreateOrUpdateProgramReply CatalogProgramSystem::handle_create_or_update_program
       .field_errors = {},
       .program = std::move(save_res->program),
       .planned_balance = std::move(*balance_res),
+      .mesocycles = std::move(save_res->mesocycles),
   };
 }
 
@@ -1990,10 +2224,12 @@ AdvanceMesocyclePhaseReply CatalogProgramSystem::handle_advance_mesocycle_phase(
         adv_res.error().message.value_or(std::string(to_string(adv_res.error().code))));
   }
 
+  // On benchmark -> initial this is the new cycle's id.
   publish_event(MesocyclePhaseAdvanced{
       .user_id = request.user_id,
       .program_id = request.program_id,
-      .mesocycle_id = request.mesocycle_id,
+      .mesocycle_id =
+          adv_res->mesocycle.has_value() ? adv_res->mesocycle->id : request.mesocycle_id,
       .previous_phase = previous_phase,
       .next_phase = request.next_phase,
   });
@@ -2004,6 +2240,7 @@ AdvanceMesocyclePhaseReply CatalogProgramSystem::handle_advance_mesocycle_phase(
       .error_message = {},
       .field_errors = {},
       .mesocycle = std::move(adv_res->mesocycle),
+      .program_version = adv_res->program_version,
   };
 }
 
@@ -2034,7 +2271,7 @@ PreviewProgramBalanceReply CatalogProgramSystem::handle_preview_program_balance(
   }
 
   core::Program resolved_program = request.program;
-  populate_default_equipment_profiles(resolved_program, *catalog_res);
+  resolve_equipment_profiles(resolved_program, *catalog_res);
 
   if (auto valid = core::validate_program(resolved_program, catalog_res->benchmark_eligibility);
       !valid.has_value()) {

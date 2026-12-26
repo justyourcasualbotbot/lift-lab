@@ -47,6 +47,8 @@ message UpsertUserExerciseOverlayRequest {
 // Response returning the persisted user-scoped exercise overlay.
 message UpsertUserExerciseOverlayResponse {
   UserExerciseOverlay overlay = 1;
+  // True when the stored row was newer: the request was not applied and the stored row is returned.
+  bool kept_newer = 2;
 }
 
 // Request to create or update a user-scoped equipment setup profile.
@@ -57,6 +59,8 @@ message SaveEquipmentSetupProfileRequest {
 // Response returning the persisted equipment setup profile.
 message SaveEquipmentSetupProfileResponse {
   EquipmentSetupProfile profile = 1;
+  // True when the stored row was newer: the request was not applied and the stored row is returned.
+  bool kept_newer = 2;
 }
 
 // Request to create or update a user-scoped pinned exercise note.
@@ -67,6 +71,8 @@ message UpsertPinnedNoteRequest {
 // Response returning the persisted pinned exercise note.
 message UpsertPinnedNoteResponse {
   PinnedNote note = 1;
+  // True when the stored row was newer: the request was not applied and the stored row is returned.
+  bool kept_newer = 2;
 }
 
 // Request to dismiss an active user-scoped pinned exercise note.
@@ -101,6 +107,8 @@ message GetProgramRequest {
 message GetProgramResponse {
   Program program = 1;
   repeated MuscleGroupBalanceState planned_balance = 2;
+  // Every mesocycle of the program, ascending cycle_number.
+  repeated Mesocycle mesocycles = 3;
 }
 
 // Request to create or update a user-owned training program.
@@ -112,6 +120,8 @@ message CreateOrUpdateProgramRequest {
 message CreateOrUpdateProgramResponse {
   Program program = 1;
   repeated MuscleGroupBalanceState planned_balance = 2;
+  // Every mesocycle of the program, ascending cycle_number.
+  repeated Mesocycle mesocycles = 3;
 }
 
 // Request to transition an active mesocycle to the next periodization phase.
@@ -125,6 +135,8 @@ message AdvanceMesocyclePhaseRequest {
 // Response returning the updated mesocycle after phase transition.
 message AdvanceMesocyclePhaseResponse {
   Mesocycle mesocycle = 1;
+  // Program version after the advance; the next program save must send it.
+  int64 program_version = 2;
 }
 
 // Request to compute planned muscle group balance without persisting a program.

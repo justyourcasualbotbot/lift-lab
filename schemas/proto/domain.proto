@@ -357,6 +357,8 @@ message Program {
   TimestampMs updated_at = 8;
   repeated WorkoutSplitDay split_days = 9;
   optional Mesocycle active_mesocycle = 10;
+  // Optimistic-lock version. A create sends 0 and is stored as 1; an update sends the stored version.
+  int64 version = 11;
 }
 
 // User-owned append-only record of a skipped day or muscle group override.

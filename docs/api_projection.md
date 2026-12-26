@@ -37,6 +37,7 @@ Response returning the updated mesocycle after phase transition.
 | # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
 | ---: | :--- | :--- | :--- | :--- | :--- |
 | `1` | `mesocycle` | `mesocycle` | `liftlab.v1.Mesocycle` | singular | — |
+| `2` | `program_version` | `programVersion` | `int64` | singular | Program version after the advance; the next program save must send it. |
 
 #### Message `liftlab.v1.AppendMasterExerciseRequest`
 
@@ -79,6 +80,7 @@ Response returning the persisted training program and its planned rolling muscle
 | ---: | :--- | :--- | :--- | :--- | :--- |
 | `1` | `program` | `program` | `liftlab.v1.Program` | singular | — |
 | `2` | `planned_balance` | `plannedBalance` | `liftlab.v1.MuscleGroupBalanceState` | repeated | — |
+| `3` | `mesocycles` | `mesocycles` | `liftlab.v1.Mesocycle` | repeated | Every mesocycle of the program, ascending cycle_number. |
 
 #### Message `liftlab.v1.DismissPinnedNoteRequest`
 
@@ -124,6 +126,7 @@ Response returning a training program and its planned rolling muscle group balan
 | ---: | :--- | :--- | :--- | :--- | :--- |
 | `1` | `program` | `program` | `liftlab.v1.Program` | singular | — |
 | `2` | `planned_balance` | `plannedBalance` | `liftlab.v1.MuscleGroupBalanceState` | repeated | — |
+| `3` | `mesocycles` | `mesocycles` | `liftlab.v1.Mesocycle` | repeated | Every mesocycle of the program, ascending cycle_number. |
 
 #### Message `liftlab.v1.ListExercisesRequest`
 
@@ -209,6 +212,7 @@ Response returning the persisted equipment setup profile.
 | # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
 | ---: | :--- | :--- | :--- | :--- | :--- |
 | `1` | `profile` | `profile` | `liftlab.v1.EquipmentSetupProfile` | singular | — |
+| `2` | `kept_newer` | `keptNewer` | `bool` | singular | True when the stored row was newer: the request was not applied and the stored row is returned. |
 
 #### Message `liftlab.v1.UpsertPinnedNoteRequest`
 
@@ -225,6 +229,7 @@ Response returning the persisted pinned exercise note.
 | # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
 | ---: | :--- | :--- | :--- | :--- | :--- |
 | `1` | `note` | `note` | `liftlab.v1.PinnedNote` | singular | — |
+| `2` | `kept_newer` | `keptNewer` | `bool` | singular | True when the stored row was newer: the request was not applied and the stored row is returned. |
 
 #### Message `liftlab.v1.UpsertUserExerciseOverlayRequest`
 
@@ -241,6 +246,7 @@ Response returning the persisted user-scoped exercise overlay.
 | # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
 | ---: | :--- | :--- | :--- | :--- | :--- |
 | `1` | `overlay` | `overlay` | `liftlab.v1.UserExerciseOverlay` | singular | — |
+| `2` | `kept_newer` | `keptNewer` | `bool` | singular | True when the stored row was newer: the request was not applied and the stored row is returned. |
 
 ---
 
@@ -777,6 +783,7 @@ User-owned training program definition, split days, and optional active mesocycl
 | `8` | `updated_at` | `updatedAt` | `liftlab.v1.TimestampMs` | singular | — |
 | `9` | `split_days` | `splitDays` | `liftlab.v1.WorkoutSplitDay` | repeated | — |
 | `10` | `active_mesocycle` | `activeMesocycle` | `liftlab.v1.Mesocycle` | optional | — |
+| `11` | `version` | `version` | `int64` | singular | Optimistic-lock version. A create sends 0 and is stored as 1; an update sends the stored version. |
 
 #### Message `liftlab.v1.ProgramExerciseSlot`
 

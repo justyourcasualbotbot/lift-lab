@@ -1,12 +1,26 @@
 #ifndef LIFT_CORE_VALIDATORS_HPP_
 #define LIFT_CORE_VALIDATORS_HPP_
 
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <string>
 
 #include "lift_core/core_types.hpp"
 
 namespace lift_lab::core {
+
+// Authoring bounds, shared with the Program Builder UI.
+inline constexpr std::int32_t kMaxHistoryWindow = 20;
+inline constexpr std::int32_t kMaxTargetSets = 20;
+inline constexpr std::int32_t kMaxTargetReps = 100;
+inline constexpr std::int32_t kMaxTotalRepPool = 200;
+inline constexpr std::int32_t kMaxPhaseWeeks = 52;
+inline constexpr std::int32_t kMaxWarmupSets = 10;
+inline constexpr std::int32_t kMaxWarmupReps = 50;
+inline constexpr double kMaxWeightKg = 2000.0;
+inline constexpr double kMaxLoadIncrementKg = 100.0;
+inline constexpr std::size_t kMinSupersetSize = 2;
 
 // Validates a canonical append-only MasterExercise definition.
 [[nodiscard]] CoreResult<void> validate_master_exercise(const MasterExercise& exercise);
@@ -34,8 +48,8 @@ namespace lift_lab::core {
 // Validates a ScheduleAdjustment (skipped day or muscle-group override).
 [[nodiscard]] CoreResult<void> validate_schedule_adjustment(const ScheduleAdjustment& adjustment);
 
-// Validates a full Program including its split days, exercise slots, and
-// optional active mesocycle. exercise_benchmark_eligibility maps
+// Validates a full Program including its split days, exercise slots, superset
+// groups, and optional active mesocycle. exercise_benchmark_eligibility maps
 // exercise_ref_id -> is_benchmark_eligible (defaults to false).
 [[nodiscard]] CoreResult<void> validate_program(
     const Program& program, const std::map<std::string, bool>& exercise_benchmark_eligibility = {});

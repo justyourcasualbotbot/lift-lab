@@ -668,3 +668,88 @@ TEST_CASE(
     REQUIRE(restarted.stop().has_value());
   }
 }
+
+namespace {
+
+[[nodiscard]] auto post_proto(std::uint16_t port, const std::string& target,
+                              const google::protobuf::Message& msg) {
+  return send_http(port, {.method = http::verb::post,
+                          .target = target,
+                          .body = encode_proto(msg),
+                          .content_type = std::string(kProtoMime),
+                          .accept = std::string(kProtoMime)});
+}
+
+// Advances prog-v from initial all the way back to initial; returns the new cycle's id.
+[[nodiscard]] std::string run_full_cycle(std::uint16_t port) {
+  std::int64_t version = 1;
+  std::string active_id;
+  for (const auto next : {pb::MESOCYCLE_PHASE_INTENSE, pb::MESOCYCLE_PHASE_DELOAD,
+                          pb::MESOCYCLE_PHASE_BENCHMARK, pb::MESOCYCLE_PHASE_INITIAL}) {
+    pb::AdvanceMesocyclePhaseRequest advance;
+    advance.set_next_phase(next);
+    const auto res = post_proto(port, "/api/v1/programs/prog-v/mesocycles/meso-v/advance", advance);
+    REQUIRE(res.result() == http::status::ok);
+    const auto advanced = decode_proto<pb::AdvanceMesocyclePhaseResponse>(res);
+    CHECK(advanced.program_version() == ++version);
+    active_id = advanced.mesocycle().id();
+  }
+  return active_id;
+}
+
+}  // namespace
+
+TEST_CASE("Phase 1 HTTP contract: version conflict, new cycle, mesocycle history, and kept_newer",
+          "[integration][phase1][integrity]") {
+  const TempAppDir dir;
+  lift_lab::App app(dir.make_app_config());
+  REQUIRE(app.start().has_value());
+  const std::uint16_t port = app.bound_port();
+  pb::CreateOrUpdateProgramRequest create;
+  *create.mutable_program() =
+      build_valid_program("prog-v", "meso-v", "ex-barbell-bench-press", false);
+  const auto created_res = post_proto(port, "/api/v1/programs", create);
+  REQUIRE(created_res.result() == http::status::ok);
+  const auto created = decode_proto<pb::CreateOrUpdateProgramResponse>(created_res);
+  CHECK(created.program().version() == 1);
+  REQUIRE(created.mesocycles_size() == 1);
+
+  create.mutable_program()->set_name("Stale edit");
+  const auto conflict = post_proto(port, "/api/v1/programs", create);
+  REQUIRE(conflict.result() == http::status::conflict);
+  const auto error = decode_proto<pb::CatalogApiErrorResponse>(conflict);
+  CHECK(error.error().code() == pb::ERROR_CODE_CONFLICT);
+  CHECK(error.error().details().at("catalog_error_code") == "version_conflict");
+
+  const std::string active_id = run_full_cycle(port);
+  CHECK(active_id != "meso-v");
+  constexpr std::int64_t kVersionAfterFourAdvances = 5;
+
+  const auto got_res = send_http(port, {.method = http::verb::get,
+                                        .target = "/api/v1/programs/prog-v",
+                                        .accept = std::string(kProtoMime)});
+  REQUIRE(got_res.result() == http::status::ok);
+  const auto got = decode_proto<pb::GetProgramResponse>(got_res);
+  CHECK(got.program().version() == kVersionAfterFourAdvances);
+  REQUIRE(got.mesocycles_size() == 2);
+  CHECK(got.mesocycles(0).id() == "meso-v");
+  CHECK(got.mesocycles(1).cycle_number() == 2);
+
+  pb::SaveEquipmentSetupProfileRequest profile;
+  auto* prof = profile.mutable_profile();
+  prof->set_id("prof-lww");
+  prof->set_exercise_ref_id("ex-barbell-bench-press");
+  prof->set_profile_name("Newest");
+  prof->set_load_increment_kg(2.5);
+  prof->set_version(9);
+  REQUIRE(post_proto(port, "/api/v1/profiles/equipment", profile).result() == http::status::ok);
+  prof->set_profile_name("Older");
+  prof->set_version(2);
+  const auto older = post_proto(port, "/api/v1/profiles/equipment", profile);
+  REQUIRE(older.result() == http::status::ok);
+  const auto kept = decode_proto<pb::SaveEquipmentSetupProfileResponse>(older);
+  CHECK(kept.kept_newer());
+  CHECK(kept.profile().profile_name() == "Newest");
+
+  REQUIRE(app.stop().has_value());
+}

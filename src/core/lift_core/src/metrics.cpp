@@ -29,7 +29,12 @@ CoreResult<double> estimate_e1rm_kg(double weight_kg, std::int32_t reps,
     return weight_kg;
   }
   const double effective_reps = static_cast<double>(reps) + rir_adjustment;
-  return weight_kg * (1.0 + (effective_reps / kEpleyDivisor));
+  const double estimate = weight_kg * (1.0 + (effective_reps / kEpleyDivisor));
+  if (!std::isfinite(estimate)) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidMetricInput,
+                                "weight_kg is too large for a finite e1RM estimate", "weight_kg");
+  }
+  return estimate;
 }
 
 std::optional<double> compute_avg_rep_time_sec(const PerformedSet& set) noexcept {
@@ -68,6 +73,10 @@ CoreResult<QuantizedLoad> quantize_load_kg(double target_load_kg, double increme
   const double quantized_steps = std::max(0.0, std::round(target_in_unit / increment_in_unit));
   const double display_value = quantized_steps * increment_in_unit;
   const double canonical_kg = (unit == WeightUnit::kKg) ? display_value : lb_to_kg(display_value);
+  if (!std::isfinite(display_value) || !std::isfinite(canonical_kg)) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidMetricInput, "quantized load is not finite",
+                                "target_load_kg");
+  }
 
   return QuantizedLoad{
       .canonical_kg = canonical_kg,

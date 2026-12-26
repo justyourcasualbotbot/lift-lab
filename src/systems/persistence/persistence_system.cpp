@@ -25,6 +25,8 @@ constexpr std::size_t kPersistenceEndpointQueueCapacity = 512;
     case PersistenceErrorCode::kImmutableViolation:
     case PersistenceErrorCode::kConstraintViolation:
     case PersistenceErrorCode::kDatabaseError:
+    case PersistenceErrorCode::kVersionConflict:
+    case PersistenceErrorCode::kValidationFailed:
       return SystemErrorCode::StartupFailed;
   }
   return SystemErrorCode::InternalError;

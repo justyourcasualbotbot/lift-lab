@@ -25,6 +25,8 @@ enum class PersistenceErrorCode : std::uint8_t {
   kIoError = 6,
   kDatabaseError = 7,
   kNotRunning = 8,
+  kVersionConflict = 9,
+  kValidationFailed = 10,
 };
 
 using PersistenceError = ws::Error<PersistenceErrorCode>;
@@ -52,6 +54,10 @@ using PersistenceResult = ws::Result<T, PersistenceErrorCode>;
       return "database_error";
     case PersistenceErrorCode::kNotRunning:
       return "not_running";
+    case PersistenceErrorCode::kVersionConflict:
+      return "version_conflict";
+    case PersistenceErrorCode::kValidationFailed:
+      return "validation_failed";
   }
   return "unknown_persistence_error";
 }
@@ -80,6 +86,7 @@ struct SeedMuscleGroupsReply {
   std::string error_message{};
   std::size_t inserted_count = 0;
   std::size_t total_count = 0;
+  std::size_t updated_count = 0;
 
   [[nodiscard]] bool operator==(const SeedMuscleGroupsReply&) const = default;
 };
@@ -110,6 +117,8 @@ struct SeedMasterExercisesReply {
   std::size_t inserted_count = 0;
   std::size_t skipped_count = 0;
   std::size_t total_count = 0;
+  // Seed entries that differ from the stored append-only row, which was kept.
+  std::vector<std::string> conflicting_ids{};
 
   [[nodiscard]] bool operator==(const SeedMasterExercisesReply&) const = default;
 };
@@ -166,6 +175,8 @@ struct UserExerciseOverlayReply {
   PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
   std::string error_message{};
   std::optional<core::UserExerciseOverlay> overlay = std::nullopt;
+  // The stored row was newer: nothing was written and `overlay` is the stored row.
+  bool kept_newer = false;
 
   [[nodiscard]] bool operator==(const UserExerciseOverlayReply&) const = default;
 };
@@ -197,6 +208,9 @@ struct EquipmentSetupProfileReply {
   PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
   std::string error_message{};
   std::optional<core::EquipmentSetupProfile> profile = std::nullopt;
+  bool kept_newer = false;
+  std::string error_field_path{};
+  std::string error_field_code{};
 
   [[nodiscard]] bool operator==(const EquipmentSetupProfileReply&) const = default;
 };
@@ -236,6 +250,9 @@ struct PinnedNoteReply {
   PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
   std::string error_message{};
   std::optional<core::PinnedNote> note = std::nullopt;
+  bool kept_newer = false;
+  std::string error_field_path{};
+  std::string error_field_code{};
 
   [[nodiscard]] bool operator==(const PinnedNoteReply&) const = default;
 };
@@ -279,6 +296,10 @@ struct ProgramReply {
   PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
   std::string error_message{};
   std::optional<core::Program> program = std::nullopt;
+  // Every mesocycle of the program, ascending cycle_number.
+  std::vector<core::Mesocycle> mesocycles{};
+  std::string error_field_path{};
+  std::string error_field_code{};
 
   [[nodiscard]] bool operator==(const ProgramReply&) const = default;
 };
@@ -314,6 +335,7 @@ struct MesocycleReply {
   PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
   std::string error_message{};
   std::optional<core::Mesocycle> mesocycle = std::nullopt;
+  std::int64_t program_version = 0;
 
   [[nodiscard]] bool operator==(const MesocycleReply&) const = default;
 };

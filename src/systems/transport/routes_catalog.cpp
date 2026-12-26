@@ -316,6 +316,7 @@ struct MappedCatalogError {
       return {.http_status = http::status::unprocessable_entity,
               .proto_code = pb::ERROR_CODE_PRECONDITION_FAILED};
     case cat::CatalogErrorCode::kImmutableViolation:
+    case cat::CatalogErrorCode::kVersionConflict:
       return {.http_status = http::status::conflict, .proto_code = pb::ERROR_CODE_CONFLICT};
     case cat::CatalogErrorCode::kAlreadyExists:
       return {.http_status = http::status::conflict, .proto_code = pb::ERROR_CODE_ALREADY_EXISTS};
@@ -1198,6 +1199,7 @@ void to_proto(const core::Mesocycle& src, pb::Mesocycle* dst) {
   if (src.has_active_mesocycle()) {
     out.active_mesocycle = from_proto(src.active_mesocycle());
   }
+  out.version = src.version();
   return out;
 }
 
@@ -1216,6 +1218,7 @@ void to_proto(const core::Program& src, pb::Program* dst) {
   if (src.active_mesocycle.has_value()) {
     to_proto(*src.active_mesocycle, dst->mutable_active_mesocycle());
   }
+  dst->set_version(src.version);
 }
 
 void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceState* dst) {
@@ -1374,6 +1377,7 @@ void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceSt
   if (reply->overlay.has_value()) {
     to_proto(*reply->overlay, out.mutable_overlay());
   }
+  out.set_kept_newer(reply->kept_newer);
   return serialize_proto_response(http::status::ok, out, meta);
 }
 
@@ -1413,6 +1417,7 @@ void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceSt
   if (reply->profile.has_value()) {
     to_proto(*reply->profile, out.mutable_profile());
   }
+  out.set_kept_newer(reply->kept_newer);
   return serialize_proto_response(http::status::ok, out, meta);
 }
 
@@ -1452,6 +1457,7 @@ void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceSt
   if (reply->note.has_value()) {
     to_proto(*reply->note, out.mutable_note());
   }
+  out.set_kept_newer(reply->kept_newer);
   return serialize_proto_response(http::status::ok, out, meta);
 }
 
@@ -1584,6 +1590,9 @@ void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceSt
   for (const auto& bal : reply->planned_balance) {
     to_proto(bal, out.add_planned_balance());
   }
+  for (const auto& meso : reply->mesocycles) {
+    to_proto(meso, out.add_mesocycles());
+  }
   return serialize_proto_response(http::status::ok, out, meta);
 }
 
@@ -1641,6 +1650,9 @@ void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceSt
   for (const auto& bal : reply->planned_balance) {
     to_proto(bal, out.add_planned_balance());
   }
+  for (const auto& meso : reply->mesocycles) {
+    to_proto(meso, out.add_mesocycles());
+  }
   return serialize_proto_response(http::status::ok, out, meta);
 }
 
@@ -1692,6 +1704,7 @@ void to_proto(const core::MuscleGroupBalanceState& src, pb::MuscleGroupBalanceSt
   if (reply->mesocycle.has_value()) {
     to_proto(*reply->mesocycle, out.mutable_mesocycle());
   }
+  out.set_program_version(reply->program_version);
   return serialize_proto_response(http::status::ok, out, meta);
 }
 

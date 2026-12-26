@@ -12,6 +12,8 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 option(LIFT_LAB_BUILD_TESTS "Build host C++ unit tests" ON)
 set(LIFT_LAB_DEFAULT_TEST_TIMEOUT 5 CACHE STRING "Default CTest timeout in seconds for unit tests")
+set(LIFT_LAB_INTEGRATION_TEST_TIMEOUT 30 CACHE STRING
+  "CTest timeout in seconds for integration tests")
 
 include(CTest)
 include(cmake/warnings.cmake)
@@ -351,6 +353,25 @@ else()
       PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
     )
 
+    add_executable(lift_lab_data_integrity_test
+      tests/cpp/data_integrity_test.cpp
+    )
+    target_compile_features(lift_lab_data_integrity_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_data_integrity_test
+      PRIVATE
+        lift_lab::persistence_system
+        ${LIFT_LAB_SQLITE3_TARGET}
+        nlohmann_json::nlohmann_json
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_data_integrity_test)
+
+    catch_discover_tests(lift_lab_data_integrity_test
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
     add_executable(lift_lab_catalog_program_system_test
       tests/cpp/catalog_program_system_test.cpp
     )
@@ -358,6 +379,7 @@ else()
     target_link_libraries(lift_lab_catalog_program_system_test
       PRIVATE
         lift_lab::catalog_program_system
+        nlohmann_json::nlohmann_json
         Catch2::Catch2WithMain
     )
     lift_lab_enable_warnings(lift_lab_catalog_program_system_test)
@@ -387,7 +409,7 @@ else()
       DISCOVERY_MODE PRE_TEST
       PROPERTIES
         LABELS "integration"
-        TIMEOUT 30
+        TIMEOUT ${LIFT_LAB_INTEGRATION_TEST_TIMEOUT}
     )
   endif()
 endif()

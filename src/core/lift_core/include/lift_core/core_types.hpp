@@ -467,6 +467,8 @@ struct Program {
   TimestampMs updated_at_epoch_ms{0};
   std::vector<WorkoutSplitDay> split_days;
   std::optional<Mesocycle> active_mesocycle;
+  // Optimistic-lock version: 0 = not stored yet.
+  std::int64_t version{0};
 
   [[nodiscard]] bool operator==(const Program&) const = default;
 };

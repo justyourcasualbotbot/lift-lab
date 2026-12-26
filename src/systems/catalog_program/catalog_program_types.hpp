@@ -24,6 +24,7 @@ enum class CatalogErrorCode : std::uint8_t {
   kAlreadyExists = 6,
   kPersistenceError = 7,
   kNotRunning = 8,
+  kVersionConflict = 9,
 };
 
 using CatalogError = ws::Error<CatalogErrorCode>;
@@ -51,6 +52,8 @@ using CatalogResult = ws::Result<T, CatalogErrorCode>;
       return "persistence_error";
     case CatalogErrorCode::kNotRunning:
       return "not_running";
+    case CatalogErrorCode::kVersionConflict:
+      return "version_conflict";
   }
   return "unknown_catalog_error";
 }
@@ -139,6 +142,8 @@ struct UpsertUserExerciseOverlayReply {
   std::string error_message{};
   std::vector<FieldValidationIssue> field_errors{};
   std::optional<core::UserExerciseOverlay> overlay = std::nullopt;
+  // The stored row was newer: nothing was written and the stored row is returned.
+  bool kept_newer = false;
 
   [[nodiscard]] bool operator==(const UpsertUserExerciseOverlayReply&) const = default;
 };
@@ -155,6 +160,8 @@ struct SaveEquipmentSetupProfileReply {
   std::string error_message{};
   std::vector<FieldValidationIssue> field_errors{};
   std::optional<core::EquipmentSetupProfile> profile = std::nullopt;
+  // The stored row was newer: nothing was written and the stored row is returned.
+  bool kept_newer = false;
 
   [[nodiscard]] bool operator==(const SaveEquipmentSetupProfileReply&) const = default;
 };
@@ -173,6 +180,8 @@ struct UpsertPinnedNoteReply {
   std::string error_message{};
   std::vector<FieldValidationIssue> field_errors{};
   std::optional<core::PinnedNote> note = std::nullopt;
+  // The stored row was newer: nothing was written and the stored row is returned.
+  bool kept_newer = false;
 
   [[nodiscard]] bool operator==(const UpsertPinnedNoteReply&) const = default;
 };
@@ -226,6 +235,8 @@ struct GetProgramReply {
   std::vector<FieldValidationIssue> field_errors{};
   std::optional<core::Program> program = std::nullopt;
   std::vector<core::MuscleGroupBalanceState> planned_balance{};
+  // Every mesocycle of the program, ascending cycle_number.
+  std::vector<core::Mesocycle> mesocycles{};
 
   [[nodiscard]] bool operator==(const GetProgramReply&) const = default;
 };
@@ -243,6 +254,8 @@ struct CreateOrUpdateProgramReply {
   std::vector<FieldValidationIssue> field_errors{};
   std::optional<core::Program> program = std::nullopt;
   std::vector<core::MuscleGroupBalanceState> planned_balance{};
+  // Every mesocycle of the program, ascending cycle_number.
+  std::vector<core::Mesocycle> mesocycles{};
 
   [[nodiscard]] bool operator==(const CreateOrUpdateProgramReply&) const = default;
 };
@@ -263,6 +276,7 @@ struct AdvanceMesocyclePhaseReply {
   std::string error_message{};
   std::vector<FieldValidationIssue> field_errors{};
   std::optional<core::Mesocycle> mesocycle = std::nullopt;
+  std::int64_t program_version = 0;
 
   [[nodiscard]] bool operator==(const AdvanceMesocyclePhaseReply&) const = default;
 };
@@ -294,6 +308,9 @@ struct MasterCatalogSeeded {
   std::size_t exercises_inserted = 0;
   std::size_t exercises_skipped = 0;
   std::size_t exercises_total = 0;
+  std::size_t muscle_groups_updated = 0;
+  // Seed entries that differ from the stored append-only row, which was kept.
+  std::vector<std::string> conflicting_exercise_ids{};
 
   [[nodiscard]] bool operator==(const MasterCatalogSeeded&) const = default;
 };

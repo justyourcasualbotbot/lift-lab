@@ -681,3 +681,169 @@ TEST_CASE("Planned program balance preview and invalid balance input rejection",
   CHECK_FALSE(bad_res.has_value());
   CHECK(bad_res.error().code == CoreErrorCode::kInvalidBalanceInput);
 }
+
+namespace {
+
+// One day holding slots of the given types; superset slots share group "g".
+[[nodiscard]] Program make_integrity_program(const std::vector<ExerciseStructuralType>& types) {
+  WorkoutSplitDay day{
+      .id = "day_1",
+      .program_id = "prog_1",
+      .day_index = 0,
+      .name = "Day",
+      .target_muscle_group_ids = {},
+      .slots = {},
+  };
+  for (std::size_t idx = 0; idx < types.size(); ++idx) {
+    auto slot = make_valid_slot();
+    slot.id = "slot_" + std::to_string(idx);
+    slot.split_day_id = day.id;
+    slot.order_index = static_cast<std::int32_t>(idx);
+    slot.structural_type = types[idx];
+    slot.superset_group_id = std::nullopt;
+    if (types[idx] == ExerciseStructuralType::kSuperset) {
+      slot.superset_group_id = "g";
+    }
+    day.slots.push_back(std::move(slot));
+  }
+  return Program{
+      .id = "prog_1",
+      .user_id = "user_1",
+      .name = "Program",
+      .goal = "",
+      .status = ProgramStatus::kDraft,
+      .history_window_x = 4,
+      .created_at_epoch_ms = 0,
+      .updated_at_epoch_ms = 0,
+      .split_days = {std::move(day)},
+      .active_mesocycle = std::nullopt,
+  };
+}
+
+[[nodiscard]] std::string rejected_path(const Program& program) {
+  const auto result = validate_program(program);
+  return result.has_value() ? std::string{} : result.error().source.value_or("");
+}
+
+}  // namespace
+
+TEST_CASE("Superset groups need two or more consecutive superset slots",
+          "[lift_core][program][integrity]") {
+  using enum ExerciseStructuralType;
+  CHECK(rejected_path(make_integrity_program({kSuperset, kSuperset, kStandard})).empty());
+  CHECK(rejected_path(make_integrity_program({kStandard, kSuperset})) ==
+        "program.split_days[0].slots[1].superset_group_id");
+  CHECK(rejected_path(make_integrity_program({kSuperset, kStandard, kSuperset})) ==
+        "program.split_days[0].slots[2].superset_group_id");
+
+  Program grouped_standard = make_integrity_program({kStandard});
+  grouped_standard.split_days[0].slots[0].superset_group_id = "g";
+  CHECK(rejected_path(grouped_standard) == "program.split_days[0].slots[0].superset_group_id");
+}
+
+namespace {
+
+// The field path rejected after mutating the only slot of a valid program.
+[[nodiscard]] std::string slot_rejection(void (*mutate)(ProgramExerciseSlot&)) {
+  Program program = make_integrity_program({ExerciseStructuralType::kStandard});
+  mutate(program.split_days[0].slots[0]);
+  return rejected_path(program);
+}
+
+void set_twenty_one_sets(ProgramExerciseSlot& slot) { slot.target_sets = 21; }
+void set_twenty_sets(ProgramExerciseSlot& slot) { slot.target_sets = 20; }
+void set_max_reps_over(ProgramExerciseSlot& slot) {
+  slot.target_rep_spec = TargetRepSpec::from_rep_range(5, 101);
+}
+void set_rep_pool_over(ProgramExerciseSlot& slot) {
+  slot.target_rep_spec = TargetRepSpec::from_total_rep_pool(201);
+}
+void set_starting_weight_over(ProgramExerciseSlot& slot) { slot.starting_weight_kg = 2000.5; }
+void set_warmup_sets_over(ProgramExerciseSlot& slot) {
+  slot.planned_warmups = {{.sets = 11, .reps = 5, .weight_kg = std::nullopt}};
+}
+void set_warmup_reps_over(ProgramExerciseSlot& slot) {
+  slot.planned_warmups = {{.sets = 1, .reps = 51, .weight_kg = std::nullopt}};
+}
+void set_warmup_weight_over(ProgramExerciseSlot& slot) {
+  slot.planned_warmups = {
+      {.sets = 1, .reps = 5, .weight_kg = 2001.0, .weight_unit = WeightUnit::kKg}};
+}
+
+}  // namespace
+
+TEST_CASE("Program bounds are enforced with program field paths",
+          "[lift_core][program][integrity]") {
+  const std::string slot_path = "program.split_days[0].slots[0].";
+  CHECK(slot_rejection(set_twenty_sets).empty());
+  CHECK(slot_rejection(set_twenty_one_sets) == slot_path + "target_sets");
+  CHECK(slot_rejection(set_max_reps_over) == slot_path + "target_rep_spec.rep_range.max_reps");
+  CHECK(slot_rejection(set_rep_pool_over) == slot_path + "target_rep_spec.total_rep_pool");
+  CHECK(slot_rejection(set_starting_weight_over) == slot_path + "starting_weight_kg");
+  CHECK(slot_rejection(set_warmup_sets_over) == slot_path + "planned_warmups[0].sets");
+  CHECK(slot_rejection(set_warmup_reps_over) == slot_path + "planned_warmups[0].reps");
+  CHECK(slot_rejection(set_warmup_weight_over) == slot_path + "planned_warmups[0].weight_kg");
+
+  const Program base = make_integrity_program({ExerciseStructuralType::kStandard});
+  Program window = base;
+  window.history_window_x = 21;
+  CHECK(rejected_path(window) == "program.history_window_x");
+
+  Program long_phase = base;
+  long_phase.active_mesocycle = Mesocycle{
+      .id = "m",
+      .program_id = "prog_1",
+      .user_id = "user_1",
+      .cycle_number = 1,
+      .current_phase = MesocyclePhase::kInitial,
+      .phase_week_plan = {.initial_weeks = 1, .intense_weeks = 53},
+      .start_date_epoch_ms = 0,
+      .end_date_epoch_ms = std::nullopt,
+  };
+  CHECK(rejected_path(long_phase) == "program.active_mesocycle.phase_week_plan.intense_weeks");
+}
+
+TEST_CASE("Metrics reject non-finite results and balance rejects other users' data",
+          "[lift_core][metrics][balance][integrity]") {
+  constexpr double kHuge = std::numeric_limits<double>::max();
+  CHECK(!estimate_e1rm_kg(kHuge, 10).has_value());
+  CHECK(!quantize_load_kg(kHuge, std::numeric_limits<double>::min(), WeightUnit::kKg).has_value());
+
+  const auto input = make_balance_input(1'700'864'000'000LL);
+  auto session = make_session_for_balance(input.as_of_epoch_ms, "s1", 1, "ex_bench", 3, 0);
+  session.user_id = "someone_else";
+  CHECK(!compute_rolling_7d_balance(input, {session}).has_value());
+
+  Program program = make_integrity_program({ExerciseStructuralType::kStandard});
+  program.split_days[0].slots[0].exercise_ref_id = "ex_bench";
+  program.user_id = "someone_else";
+  CHECK(!compute_planned_program_balance(input, program).has_value());
+}
+
+TEST_CASE("A follow-up cluster target cannot be primary", "[lift_core][set][integrity]") {
+  const PerformedSet set{
+      .id = "set_1",
+      .performed_exercise_id = "pe_1",
+      .set_index = 0,
+      .set_kind = SetKind::kWorking,
+      .rest_before_sec = std::nullopt,
+      .set_duration_sec = std::nullopt,
+      .avg_rep_time_sec = std::nullopt,
+      .prescribed_target_snapshot = std::nullopt,
+      .clusters = {SetClusterEntry{
+          .cluster_index = 0,
+          .cluster_type = SetClusterType::kPrimary,
+          .weight_kg = 100.0,
+          .weight_unit = WeightUnit::kKg,
+          .reps_completed = 8,
+          .rir = std::nullopt,
+          .failure_rep_marker = std::nullopt,
+          .predicted_failure_rep = std::nullopt,
+          .followup_target = FollowupClusterTarget{.next_cluster_type = SetClusterType::kPrimary,
+                                                   .target_weight_kg = 80.0,
+                                                   .target_reps = 6},
+          .intra_cluster_rest_sec = std::nullopt,
+      }},
+  };
+  CHECK(!validate_performed_set(set).has_value());
+}

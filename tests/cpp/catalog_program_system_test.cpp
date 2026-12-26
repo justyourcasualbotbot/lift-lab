@@ -11,16 +11,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <lift_core/validators.hpp>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -203,23 +206,18 @@ class FakePersistenceBus {
     }
     std::size_t inserted = 0;
     std::size_t skipped = 0;
-    std::map<std::string, core::MasterExercise> staged = master_exercises_;
+    std::vector<std::string> conflicting;
     for (const auto& ex : req.exercises) {
-      if (const auto it = staged.find(ex.id); it != staged.end()) {
+      if (const auto it = master_exercises_.find(ex.id); it != master_exercises_.end()) {
         if (!master_immutable_equal(it->second, ex)) {
-          return persistence::SeedMasterExercisesReply{
-              .ok = false,
-              .error_code = persistence::PersistenceErrorCode::kImmutableViolation,
-              .error_message = "conflicting master exercise in seed: " + ex.id,
-          };
+          conflicting.push_back(ex.id);
         }
         ++skipped;
       } else {
-        staged.emplace(ex.id, ex);
+        master_exercises_.emplace(ex.id, ex);
         ++inserted;
       }
     }
-    master_exercises_ = std::move(staged);
     return persistence::SeedMasterExercisesReply{
         .ok = true,
         .error_code = persistence::PersistenceErrorCode::kNone,
@@ -227,6 +225,7 @@ class FakePersistenceBus {
         .inserted_count = inserted,
         .skipped_count = skipped,
         .total_count = master_exercises_.size(),
+        .conflicting_ids = std::move(conflicting),
     };
   }
 
@@ -312,18 +311,17 @@ class FakePersistenceBus {
       return *err;
     }
     const auto key = std::make_pair(req.overlay.user_id, req.overlay.exercise_ref_id);
-    core::UserExerciseOverlay stored = req.overlay;
-    if (const auto it = overlays_.find(key); it != overlays_.end()) {
-      stored.version = std::max(stored.version, it->second.version + 1);
-    } else if (stored.version < 1) {
-      stored.version = 1;
+    const auto it = overlays_.find(key);
+    const bool kept_newer = it != overlays_.end() && is_newer(it->second, req.overlay);
+    if (!kept_newer) {
+      overlays_[key] = req.overlay;
     }
-    overlays_[key] = stored;
     return persistence::UserExerciseOverlayReply{
         .ok = true,
         .error_code = persistence::PersistenceErrorCode::kNone,
         .error_message = {},
-        .overlay = stored,
+        .overlay = overlays_.at(key),
+        .kept_newer = kept_newer,
     };
   }
 
@@ -352,28 +350,26 @@ class FakePersistenceBus {
     if (auto err = check_forced_error_locked<persistence::EquipmentSetupProfileReply>()) {
       return *err;
     }
-    if (req.profile.is_default) {
-      for (auto& [key, existing] : profiles_) {
-        if (key.first == req.profile.user_id &&
-            existing.exercise_ref_id == req.profile.exercise_ref_id &&
-            existing.id != req.profile.id) {
-          existing.is_default = false;
-        }
+    const auto key = std::make_pair(req.profile.user_id, req.profile.id);
+    const auto it = profiles_.find(key);
+    if (it != profiles_.end() && it->second.exercise_ref_id != req.profile.exercise_ref_id) {
+      return store_rejection<persistence::EquipmentSetupProfileReply>(
+          "equipment_setup_profile.exercise_ref_id",
+          "exercise_ref_id cannot change for an existing equipment profile");
+    }
+    const bool kept_newer = it != profiles_.end() && is_newer(it->second, req.profile);
+    if (!kept_newer) {
+      profiles_[key] = req.profile;
+      if (req.profile.is_default) {
+        clear_sibling_defaults_locked(req.profile);
       }
     }
-    const auto key = std::make_pair(req.profile.user_id, req.profile.id);
-    core::EquipmentSetupProfile stored = req.profile;
-    if (const auto it = profiles_.find(key); it != profiles_.end()) {
-      stored.version = std::max(stored.version, it->second.version + 1);
-    } else if (stored.version < 1) {
-      stored.version = 1;
-    }
-    profiles_[key] = stored;
     return persistence::EquipmentSetupProfileReply{
         .ok = true,
         .error_code = persistence::PersistenceErrorCode::kNone,
         .error_message = {},
-        .profile = stored,
+        .profile = profiles_.at(key),
+        .kept_newer = kept_newer,
     };
   }
 
@@ -410,18 +406,22 @@ class FakePersistenceBus {
       return *err;
     }
     const auto key = std::make_pair(req.note.user_id, req.note.id);
-    core::PinnedNote stored = req.note;
-    if (const auto it = notes_.find(key); it != notes_.end()) {
-      stored.version = std::max(stored.version, it->second.version + 1);
-    } else if (stored.version < 1) {
-      stored.version = 1;
+    const auto it = notes_.find(key);
+    if (it != notes_.end() && it->second.exercise_ref_id != req.note.exercise_ref_id) {
+      return store_rejection<persistence::PinnedNoteReply>(
+          "pinned_note.exercise_ref_id",
+          "exercise_ref_id cannot change for an existing pinned note");
     }
-    notes_[key] = stored;
+    const bool kept_newer = it != notes_.end() && is_newer(it->second, req.note);
+    if (!kept_newer) {
+      notes_[key] = req.note;
+    }
     return persistence::PinnedNoteReply{
         .ok = true,
         .error_code = persistence::PersistenceErrorCode::kNone,
         .error_message = {},
-        .note = stored,
+        .note = notes_.at(key),
+        .kept_newer = kept_newer,
     };
   }
 
@@ -480,13 +480,34 @@ class FakePersistenceBus {
       return *err;
     }
     const auto key = std::make_pair(req.program.user_id, req.program.id);
-    programs_[key] = req.program;
-    return persistence::ProgramReply{
-        .ok = true,
-        .error_code = persistence::PersistenceErrorCode::kNone,
-        .error_message = {},
-        .program = req.program,
-    };
+    core::Program next = req.program;
+    if (const auto it = programs_.find(key); it != programs_.end()) {
+      if (next.version != it->second.version) {
+        if (same_content(next, it->second)) {
+          return program_reply_locked(it->second);
+        }
+        return persistence::ProgramReply{
+            .ok = false,
+            .error_code = persistence::PersistenceErrorCode::kVersionConflict,
+            .error_message = "program was changed since it was loaded",
+        };
+      }
+      next.created_at_epoch_ms = it->second.created_at_epoch_ms;
+      next.version = it->second.version + 1;
+    } else if (next.version != 0) {
+      return persistence::ProgramReply{
+          .ok = false,
+          .error_code = persistence::PersistenceErrorCode::kNotFound,
+          .error_message = "program not found: " + next.id,
+      };
+    } else {
+      next.version = 1;
+    }
+    programs_[key] = next;
+    if (next.active_mesocycle.has_value()) {
+      cycles_[key][next.active_mesocycle->id] = *next.active_mesocycle;
+    }
+    return program_reply_locked(next);
   }
 
   [[nodiscard]] persistence::ProgramReply on_get_program(
@@ -503,12 +524,7 @@ class FakePersistenceBus {
           .error_message = "program not found: " + req.program_id,
       };
     }
-    return persistence::ProgramReply{
-        .ok = true,
-        .error_code = persistence::PersistenceErrorCode::kNone,
-        .error_message = {},
-        .program = it->second,
-    };
+    return program_reply_locked(it->second);
   }
 
   [[nodiscard]] persistence::ListProgramsReply on_list_programs(
@@ -552,14 +568,75 @@ class FakePersistenceBus {
           .error_message = "mesocycle not found",
       };
     }
+    if (req.next_phase == core::MesocyclePhase::kInitial) {
+      auto& cycles = cycles_[it->first];
+      cycles[meso->id].end_date_epoch_ms = req.updated_at_epoch_ms;
+      std::int32_t highest = 0;
+      for (const auto& [id, cycle] : cycles) {
+        highest = std::max(highest, cycle.cycle_number);
+      }
+      meso->id = "fake-cycle-" + std::to_string(highest + 1);
+      meso->cycle_number = highest + 1;
+      meso->start_date_epoch_ms = req.updated_at_epoch_ms;
+      meso->benchmark_discontinuous = false;
+    }
     meso->current_phase = req.next_phase;
+    cycles_[it->first][meso->id] = *meso;
     it->second.updated_at_epoch_ms = req.updated_at_epoch_ms;
+    ++it->second.version;
     return persistence::MesocycleReply{
         .ok = true,
         .error_code = persistence::PersistenceErrorCode::kNone,
         .error_message = {},
         .mesocycle = meso,
+        .program_version = it->second.version,
     };
+  }
+
+  template <typename RowT>
+  [[nodiscard]] static bool is_newer(const RowT& stored, const RowT& incoming) {
+    return std::tie(stored.version, stored.updated_at_epoch_ms) >
+           std::tie(incoming.version, incoming.updated_at_epoch_ms);
+  }
+
+  template <typename ReplyT>
+  [[nodiscard]] static ReplyT store_rejection(std::string field_path, std::string message) {
+    ReplyT reply{};
+    reply.ok = false;
+    reply.error_code = persistence::PersistenceErrorCode::kValidationFailed;
+    reply.error_message = std::move(message);
+    reply.error_field_path = std::move(field_path);
+    reply.error_field_code = "immutable_field";
+    return reply;
+  }
+
+  [[nodiscard]] static bool same_content(core::Program lhs, core::Program rhs) {
+    lhs.version = rhs.version = 0;
+    lhs.created_at_epoch_ms = rhs.created_at_epoch_ms = 0;
+    lhs.updated_at_epoch_ms = rhs.updated_at_epoch_ms = 0;
+    return lhs == rhs;
+  }
+
+  void clear_sibling_defaults_locked(const core::EquipmentSetupProfile& winner) {
+    for (auto& [key, existing] : profiles_) {
+      if (key.first == winner.user_id && existing.exercise_ref_id == winner.exercise_ref_id &&
+          existing.id != winner.id && existing.is_default) {
+        existing.is_default = false;
+        ++existing.version;
+        existing.updated_at_epoch_ms =
+            std::max(existing.updated_at_epoch_ms + 1, winner.updated_at_epoch_ms);
+      }
+    }
+  }
+
+  [[nodiscard]] persistence::ProgramReply program_reply_locked(const core::Program& program) {
+    persistence::ProgramReply reply{.ok = true};
+    reply.program = program;
+    for (const auto& [id, cycle] : cycles_[std::make_pair(program.user_id, program.id)]) {
+      reply.mesocycles.push_back(cycle);
+    }
+    std::ranges::sort(reply.mesocycles, {}, &core::Mesocycle::cycle_number);
+    return reply;
   }
 
   void register_all() {
@@ -632,6 +709,7 @@ class FakePersistenceBus {
   std::map<std::pair<std::string, std::string>, core::EquipmentSetupProfile> profiles_;
   std::map<std::pair<std::string, std::string>, core::PinnedNote> notes_;
   std::map<std::pair<std::string, std::string>, core::Program> programs_;
+  std::map<std::pair<std::string, std::string>, std::map<std::string, core::Mesocycle>> cycles_;
 };
 
 struct EventRecorder {
@@ -962,6 +1040,11 @@ struct TestHarness {
                                                                       });
     if (!adv.ok || !adv.mesocycle.has_value() || adv.mesocycle->current_phase != next) {
       return "mesocycle phase transition failed";
+    }
+    const bool new_cycle = next == core::MesocyclePhase::kInitial;
+    if ((adv.mesocycle->id == "meso-1") == new_cycle ||
+        adv.mesocycle->cycle_number != (new_cycle ? 2 : 1)) {
+      return "unexpected mesocycle identity after advance";
     }
     ts += 1000;
   }
@@ -1542,4 +1625,164 @@ TEST_CASE("CatalogProgramSystem ListExercises and persistence error/timeout prop
   CHECK(!timeout_reply.ok);
   CHECK(timeout_reply.error_code == CatalogErrorCode::kPersistenceError);
   REQUIRE(no_persist_sys.stop().has_value());
+}
+
+namespace {
+
+void must_upsert_overlay(TestHarness& h, const core::UserExerciseOverlay& overlay) {
+  REQUIRE(must_request<UpsertUserExerciseOverlayReply>(
+              *h.bus, UpsertUserExerciseOverlayRequest{.overlay = overlay})
+              .ok);
+}
+
+[[nodiscard]] ListExercisesReply must_list(TestHarness& h, std::optional<std::string> muscle,
+                                           std::optional<std::string> search,
+                                           bool include_archived = false) {
+  auto reply = must_request<ListExercisesReply>(
+      *h.bus, ListExercisesRequest{.user_id = "user-a",
+                                   .muscle_group_id = std::move(muscle),
+                                   .include_archived = include_archived,
+                                   .search_query = std::move(search)});
+  REQUIRE(reply.ok);
+  return reply;
+}
+
+[[nodiscard]] bool has_master(const ListExercisesReply& reply, std::string_view id) {
+  return std::ranges::any_of(reply.master_exercises, [id](const auto& ex) { return ex.id == id; });
+}
+
+}  // namespace
+
+TEST_CASE("CatalogProgramSystem ListExercises filters effective entries and hides archived ones",
+          "[catalog_program][list][integrity]") {
+  TestHarness h;
+
+  must_upsert_overlay(h, make_overlay("ex-cable-chest-fly", "user-a", "ex-cable-chest-fly", false,
+                                      std::nullopt, std::nullopt, {}, std::nullopt, true));
+  must_upsert_overlay(h, make_overlay("ex-barbell-bench-press", "user-a", "ex-barbell-bench-press",
+                                      false, "Zercher Special", "quads"));
+
+  CHECK(!has_master(must_list(h, std::nullopt, std::nullopt), "ex-cable-chest-fly"));
+  CHECK(has_master(must_list(h, std::nullopt, std::nullopt, true), "ex-cable-chest-fly"));
+
+  const auto by_name = must_list(h, std::nullopt, "zercher");
+  REQUIRE(by_name.master_exercises.size() == 1);
+  CHECK(by_name.master_exercises[0].id == "ex-barbell-bench-press");
+  CHECK(by_name.overlays.size() == 1);
+  CHECK(!has_master(must_list(h, std::nullopt, "bench press"), "ex-barbell-bench-press"));
+  CHECK(has_master(must_list(h, "quads", std::nullopt), "ex-barbell-bench-press"));
+  CHECK(!has_master(must_list(h, "chest", std::nullopt), "ex-barbell-bench-press"));
+}
+
+TEST_CASE("CatalogProgramSystem rejects writes against unknown or reused exercise ids",
+          "[catalog_program][integrity]") {
+  TestHarness h;
+
+  const auto profile = must_request<SaveEquipmentSetupProfileReply>(
+      *h.bus, SaveEquipmentSetupProfileRequest{
+                  .profile = make_profile("p-ghost", "user-a", "ex-ghost", "Ghost", false, 2.5)});
+  CHECK(profile.error_code == CatalogErrorCode::kValidationFailed);
+  REQUIRE(!profile.field_errors.empty());
+  CHECK(profile.field_errors[0].field_path == "equipment_setup_profile.exercise_ref_id");
+
+  const auto note = must_request<UpsertPinnedNoteReply>(
+      *h.bus, UpsertPinnedNoteRequest{.note = make_note("n-ghost", "user-a", "ex-ghost", "cue")});
+  CHECK(note.error_code == CatalogErrorCode::kValidationFailed);
+  REQUIRE(!note.field_errors.empty());
+  CHECK(note.field_errors[0].field_path == "pinned_note.exercise_ref_id");
+
+  // A custom exercise under a master id used to change that master's muscle credit.
+  const auto reused = must_request<UpsertUserExerciseOverlayReply>(
+      *h.bus, UpsertUserExerciseOverlayRequest{.overlay = make_overlay("ex-barbell-bench-press",
+                                                                       "user-a", std::nullopt, true,
+                                                                       "Impostor", "quads")});
+  CHECK(reused.error_code == CatalogErrorCode::kValidationFailed);
+  REQUIRE(!reused.field_errors.empty());
+  CHECK(reused.field_errors[0].code == "master_exercise_id_reused");
+
+  // The user's own custom exercise is a known reference.
+  REQUIRE(must_request<UpsertUserExerciseOverlayReply>(
+              *h.bus, UpsertUserExerciseOverlayRequest{.overlay = make_overlay(
+                                                           "custom-press", "user-a", std::nullopt,
+                                                           true, "Custom Press", "chest")})
+              .ok);
+  CHECK(must_request<UpsertPinnedNoteReply>(
+            *h.bus,
+            UpsertPinnedNoteRequest{.note = make_note("n-ok", "user-a", "custom-press", "cue")})
+            .ok);
+
+  const auto heavy_step = must_request<SaveEquipmentSetupProfileReply>(
+      *h.bus,
+      SaveEquipmentSetupProfileRequest{
+          .profile = make_profile("p-step", "user-a", "custom-press", "Step", false, 101.0)});
+  REQUIRE(!heavy_step.field_errors.empty());
+  CHECK(heavy_step.field_errors[0].field_path == "equipment_setup_profile.load_increment_kg");
+}
+
+TEST_CASE("CatalogProgramSystem keeps an empty equipment profile and reports version conflicts",
+          "[catalog_program][program][integrity]") {
+  TestHarness h;
+  REQUIRE(
+      must_request<SaveEquipmentSetupProfileReply>(
+          *h.bus, SaveEquipmentSetupProfileRequest{.profile = make_profile("prof-default", "user-a",
+                                                                           "ex-barbell-bench-press",
+                                                                           "Rack", true, 2.5)})
+          .ok);
+  core::Program prog = make_sample_program("user-a", "prog-none");
+  prog.split_days[0].slots[0].equipment_profile_id = "";
+
+  const auto created = must_request<CreateOrUpdateProgramReply>(
+      *h.bus, CreateOrUpdateProgramRequest{.program = prog});
+  REQUIRE(created.ok);
+  const auto& saved = require_present(created.program);
+  CHECK(saved.version == 1);
+  CHECK(!saved.split_days[0].slots[0].equipment_profile_id.has_value());
+  CHECK(created.mesocycles.size() == 1);
+
+  core::Program other = prog;
+  other.name = "Changed elsewhere";
+  const auto conflict = must_request<CreateOrUpdateProgramReply>(
+      *h.bus, CreateOrUpdateProgramRequest{.program = other});
+  CHECK(!conflict.ok);
+  CHECK(conflict.error_code == CatalogErrorCode::kVersionConflict);
+
+  const auto advanced = must_request<AdvanceMesocyclePhaseReply>(
+      *h.bus, AdvanceMesocyclePhaseRequest{.user_id = "user-a",
+                                           .program_id = "prog-none",
+                                           .mesocycle_id = "meso-1",
+                                           .next_phase = core::MesocyclePhase::kIntense,
+                                           .updated_at_epoch_ms = 1700004000000LL});
+  CHECK(advanced.program_version == 2);
+}
+
+TEST_CASE("CatalogProgramSystem starts when a seeded master exercise was edited",
+          "[catalog_program][seed][integrity]") {
+  auto bus = std::make_shared<ws::Bus>();
+  FakePersistenceBus persistence(bus);
+  persistence.start();
+  EventRecorder events(bus);
+  {
+    CatalogProgramSystem first(bus,
+                               CatalogProgramOptions{.seed_file_path = resolve_seed_file_path()});
+    REQUIRE(first.start().has_value());
+  }
+
+  std::ifstream in(resolve_seed_file_path());
+  auto doc = nlohmann::json::parse(in);
+  auto& exercise = doc.at("master_exercises").at(0);
+  const auto edited_id = exercise.at("id").get<std::string>();
+  exercise["biomechanical_profile"] = "reworded in a later release";
+  const auto edited_path =
+      std::filesystem::temp_directory_path() /
+      ("lift_lab_seed_" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+  std::ofstream(edited_path) << doc.dump();
+
+  CatalogProgramSystem second(bus, CatalogProgramOptions{.seed_file_path = edited_path});
+  const bool started = second.start().has_value();
+  std::filesystem::remove(edited_path);
+  REQUIRE(started);
+  events.drain();
+  REQUIRE(events.seeded.size() == 2);
+  CHECK(events.seeded[1].conflicting_exercise_ids == std::vector<std::string>{edited_id});
 }

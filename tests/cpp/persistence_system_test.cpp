@@ -202,11 +202,12 @@ template <typename T>
   if (!(*obs_ep)->drain().has_value()) {
     return "drain failed";
   }
-  if (migrations.size() != 1 || migrations[0].version != "0001_initial") {
+  if (migrations.size() != 2 || migrations[0].version != "0001_initial" ||
+      migrations[1].version != "0002_program_version") {
     return "MigrationApplied event mismatch";
   }
-  if (started_events.size() != 1 || started_events[0].latest_migration != "0001_initial" ||
-      started_events[0].applied_migrations_count != 1) {
+  if (started_events.size() != 1 || started_events[0].latest_migration != "0002_program_version" ||
+      started_events[0].applied_migrations_count != 2) {
     return "PersistenceStarted event mismatch";
   }
 
@@ -278,8 +279,8 @@ template <typename T>
   if (!migrations.empty()) {
     return "expected zero newly applied migrations on restart";
   }
-  if (started_events.size() != 1 || started_events[0].latest_migration != "0001_initial" ||
-      started_events[0].applied_migrations_count != 1) {
+  if (started_events.size() != 1 || started_events[0].latest_migration != "0002_program_version" ||
+      started_events[0].applied_migrations_count != 2) {
     return "second boot PersistenceStarted mismatch";
   }
 
@@ -619,18 +620,20 @@ TEST_CASE("MasterExercise append-only immutability is enforced at API and SQLite
   REQUIRE(seed2.skipped_count == 2);
   REQUIRE(seed2.total_count == 2);
 
+  // An edited seed entry does not fail the seed: the stored row stays.
   auto mutated_bench = bench;
   mutated_bench.canonical_name = "Mutated Bench Press";
   const auto pulldown = make_pulldown_exercise();
-  const auto bad_seed = must_request<SeedMasterExercisesReply>(
-      *bus, SeedMasterExercisesRequest{.exercises = {pulldown, mutated_bench}});
-  REQUIRE_FALSE(bad_seed.ok);
-  REQUIRE(bad_seed.error_code == PersistenceErrorCode::kImmutableViolation);
+  const auto edited_seed = must_request<SeedMasterExercisesReply>(
+      *bus, SeedMasterExercisesRequest{.exercises = {mutated_bench, squat}});
+  REQUIRE(edited_seed.ok);
+  REQUIRE(edited_seed.skipped_count == 2);
+  REQUIRE(edited_seed.conflicting_ids == std::vector<std::string>{bench.id});
 
-  const auto missing_pulldown =
-      must_request<MasterExerciseReply>(*bus, GetMasterExerciseRequest{.exercise_id = pulldown.id});
-  REQUIRE_FALSE(missing_pulldown.ok);
-  REQUIRE(missing_pulldown.error_code == PersistenceErrorCode::kNotFound);
+  const auto kept =
+      must_request<MasterExerciseReply>(*bus, GetMasterExerciseRequest{.exercise_id = bench.id});
+  REQUIRE(kept.ok);
+  REQUIRE(require_present(kept.exercise) == bench);
 
   const auto appended =
       must_request<MasterExerciseReply>(*bus, AppendMasterExerciseRequest{.exercise = pulldown});
@@ -810,8 +813,11 @@ TEST_CASE("PersistenceSystem lossless round-trip across catalog, programs, and w
   REQUIRE(prof_list.ok);
   REQUIRE(prof_list.profiles.size() == 2);
   REQUIRE(prof_list.profiles[0] == prof2);
+  // Losing the default flag makes prof1 newer.
   auto expected_prof1 = prof1;
   expected_prof1.is_default = false;
+  expected_prof1.version = prof1.version + 1;
+  expected_prof1.updated_at_epoch_ms = prof2.updated_at_epoch_ms;
   REQUIRE(prof_list.profiles[1] == expected_prof1);
 
   const core::PinnedNote note{
@@ -967,7 +973,9 @@ TEST_CASE("PersistenceSystem lossless round-trip across catalog, programs, and w
   const auto saved_prog = must_request<ProgramReply>(*bus, SaveProgramRequest{.program = program});
   REQUIRE(saved_prog.ok);
   const auto& saved_program_val = require_present(saved_prog.program);
-  REQUIRE(saved_program_val == program);
+  auto stored_program = program;
+  stored_program.version = 1;
+  REQUIRE(saved_program_val == stored_program);
   REQUIRE(saved_program_val.split_days[0].slots[0].starting_weight_kg == 100.0);
   REQUIRE(require_present(saved_program_val.split_days[0].slots[1].starting_weight_kg) == 0.0);
   REQUIRE_FALSE(saved_program_val.split_days[0].slots[2].starting_weight_kg.has_value());
@@ -975,7 +983,7 @@ TEST_CASE("PersistenceSystem lossless round-trip across catalog, programs, and w
   const auto fetched_prog = must_request<ProgramReply>(
       *bus, GetProgramRequest{.user_id = "user_1", .program_id = "prog-1"});
   REQUIRE(fetched_prog.ok);
-  REQUIRE(fetched_prog.program == program);
+  REQUIRE(fetched_prog.program == stored_program);
 
   const auto advanced =
       must_request<MesocycleReply>(*bus, AdvanceMesocyclePhaseRequest{
@@ -1368,7 +1376,7 @@ TEST_CASE("PersistenceSystem enforces strict multi-user user_id tenant isolation
   REQUIRE(export_a.json_payload.find("user_b") == std::string::npos);
   const auto parsed = nlohmann::json::parse(export_a.json_payload);
   REQUIRE(parsed.at("user_id") == "user_a");
-  REQUIRE(parsed.at("schema_version") == "0001_initial");
+  REQUIRE(parsed.at("schema_version") == "0002_program_version");
   REQUIRE(parsed.at("global_catalog").at("master_exercises").size() == 1);
   REQUIRE(parsed.at("user_data").at("exercise_overlays").size() == 1);
   REQUIRE(parsed.at("user_data").at("programs").empty());

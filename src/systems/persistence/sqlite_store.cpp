@@ -3,6 +3,7 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -82,6 +83,43 @@ template <typename ReplyT>
   return make_error_reply<ReplyT>(err.code, err.message.value_or(std::string(to_string(err.code))));
 }
 
+template <typename ReplyT>
+[[nodiscard]] ReplyT make_field_error_reply(std::string field_path, std::string field_code,
+                                            std::string message) {
+  auto reply =
+      make_error_reply<ReplyT>(PersistenceErrorCode::kValidationFailed, std::move(message));
+  reply.error_field_path = std::move(field_path);
+  reply.error_field_code = std::move(field_code);
+  return reply;
+}
+
+// LWW ordering of user-owned rows: greater (version, updated_at) is newer.
+template <typename RowT>
+[[nodiscard]] bool is_newer_than(const RowT& stored, const RowT& incoming) noexcept {
+  return std::tie(stored.version, stored.updated_at_epoch_ms) >
+         std::tie(incoming.version, incoming.updated_at_epoch_ms);
+}
+
+// Random (version 4) UUID from SQLite's OS-seeded generator.
+[[nodiscard]] std::string make_uuid_v4() {
+  std::array<unsigned char, 16> bytes{};
+  sqlite3_randomness(static_cast<int>(bytes.size()), bytes.data());
+  bytes[6] = static_cast<unsigned char>((bytes[6] & 0x0FU) | 0x40U);
+  bytes[8] = static_cast<unsigned char>((bytes[8] & 0x3FU) | 0x80U);
+
+  constexpr std::string_view kHex = "0123456789abcdef";
+  std::string out;
+  out.reserve(36);
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    if (i == 4 || i == 6 || i == 8 || i == 10) {
+      out.push_back('-');
+    }
+    out.push_back(kHex[bytes[i] >> 4U]);
+    out.push_back(kHex[bytes[i] & 0x0FU]);
+  }
+  return out;
+}
+
 class StatementGuard {
  public:
   StatementGuard() = default;
@@ -154,13 +192,10 @@ class TransactionGuard {
   TransactionGuard(const TransactionGuard&) = delete;
   TransactionGuard& operator=(const TransactionGuard&) = delete;
 
-  [[nodiscard]] PersistenceResult<void> begin() {
-    auto res = exec_raw(db_, "BEGIN IMMEDIATE;");
-    if (res.has_value()) {
-      active_ = true;
-    }
-    return res;
-  }
+  [[nodiscard]] PersistenceResult<void> begin() { return begin_with("BEGIN IMMEDIATE;"); }
+
+  // Deferred transaction: one consistent snapshot across several reads.
+  [[nodiscard]] PersistenceResult<void> begin_read() { return begin_with("BEGIN;"); }
 
   [[nodiscard]] PersistenceResult<void> commit() {
     if (!active_) {
@@ -174,6 +209,14 @@ class TransactionGuard {
   }
 
  private:
+  [[nodiscard]] PersistenceResult<void> begin_with(const std::string& sql) {
+    auto res = exec_raw(db_, sql);
+    if (res.has_value()) {
+      active_ = true;
+    }
+    return res;
+  }
+
   sqlite3* db_ = nullptr;
   bool active_ = false;
 };
@@ -388,6 +431,26 @@ template <typename EnumT>
     const auto uch = static_cast<unsigned char>(ch);
     return std::isalnum(uch) != 0 || ch == '_';
   });
+}
+
+// PRAGMA journal_mode reports failure by returning the unchanged mode, not an error.
+[[nodiscard]] PersistenceResult<void> require_wal_mode(sqlite3* db) {
+  auto stmt = prepare_stmt(db, "PRAGMA journal_mode;");
+  if (!stmt.has_value()) {
+    return ws::unexpected_error(std::move(stmt.error()));
+  }
+  const int rc = sqlite3_step(stmt->get());
+  if (rc != SQLITE_ROW) {
+    return ws::unexpected_error(make_sqlite_error(db, rc, "reading journal_mode failed"));
+  }
+  const auto* raw = sqlite3_column_text(stmt->get(), 0);
+  const std::string mode = raw != nullptr ? reinterpret_cast<const char*>(raw) : "";
+  if (mode != "wal") {
+    return ws::unexpected_error(PersistenceErrorCode::kIoError,
+                                "sqlite journal_mode is '" + mode + "', WAL mode is required",
+                                std::string(kErrorSource));
+  }
+  return {};
 }
 
 [[nodiscard]] std::string escape_like_pattern(std::string_view raw) {
@@ -847,6 +910,7 @@ parse_secondary_muscles_json(std::string_view raw) {
       {"history_window_x", program.history_window_x},
       {"created_at_epoch_ms", program.created_at_epoch_ms},
       {"updated_at_epoch_ms", program.updated_at_epoch_ms},
+      {"version", program.version},
       {"split_days", std::move(split_days)},
       {"active_mesocycle", program.active_mesocycle.has_value() ? to_json(*program.active_mesocycle)
                                                                 : nlohmann::json(nullptr)},
@@ -1130,18 +1194,28 @@ parse_secondary_muscles_json(std::string_view raw) {
                                 std::string(kErrorSource));
   }
 
+  const auto unreadable = [&migrations_dir, &ec]() {
+    return ws::unexpected_error(
+        PersistenceErrorCode::kIoError,
+        "failed to read migrations directory " + migrations_dir.string() + ": " + ec.message(),
+        std::string(kErrorSource));
+  };
   std::vector<std::filesystem::path> files;
-  for (const auto& entry : std::filesystem::directory_iterator(migrations_dir, ec)) {
+  std::filesystem::directory_iterator entry(migrations_dir, ec);
+  if (ec) {
+    return unreadable();
+  }
+  while (entry != std::filesystem::directory_iterator{}) {
+    const bool is_file = entry->is_regular_file(ec);
     if (ec) {
-      return ws::unexpected_error(PersistenceErrorCode::kIoError,
-                                  "failed to iterate migrations directory: " + ec.message(),
-                                  std::string(kErrorSource));
+      return unreadable();
     }
-    if (!entry.is_regular_file(ec)) {
-      continue;
+    if (is_file && is_valid_migration_filename(entry->path().filename().string())) {
+      files.push_back(entry->path());
     }
-    if (is_valid_migration_filename(entry.path().filename().string())) {
-      files.push_back(entry.path());
+    entry.increment(ec);
+    if (ec) {
+      return unreadable();
     }
   }
   std::ranges::sort(files, [](const auto& lhs, const auto& rhs) {
@@ -1187,6 +1261,26 @@ parse_secondary_muscles_json(std::string_view raw) {
     return ws::unexpected_error(std::move(com.error()));
   }
   return AppliedMigrationRecord{.version = version, .applied_at_epoch_ms = applied_at};
+}
+
+// exercise_ref_id of an existing row, or nullopt when the row does not exist.
+[[nodiscard]] PersistenceResult<std::optional<std::string>> stored_exercise_ref(
+    sqlite3* db, std::string_view sql, std::string_view user_id, std::string_view row_id) {
+  auto stmt = prepare_stmt(db, sql);
+  if (!stmt.has_value()) {
+    return ws::unexpected_error(std::move(stmt.error()));
+  }
+  if (auto r = StmtBinder(db, stmt->get()).text(user_id).text(row_id).status(); !r.has_value()) {
+    return ws::unexpected_error(std::move(r.error()));
+  }
+  const int rc = sqlite3_step(stmt->get());
+  if (rc == SQLITE_DONE) {
+    return std::optional<std::string>{std::nullopt};
+  }
+  if (rc != SQLITE_ROW) {
+    return ws::unexpected_error(make_sqlite_error(db, rc, "reading exercise_ref_id failed"));
+  }
+  return std::optional<std::string>{col_text(stmt->get(), 0)};
 }
 
 [[nodiscard]] PersistenceResult<void> validate_program_input(const core::Program& prog) {
@@ -1338,7 +1432,6 @@ parse_secondary_muscles_json(std::string_view raw) {
       "  start_date_epoch_ms, end_date_epoch_ms, benchmark_discontinuous, updated_at_epoch_ms"
       ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
       "ON CONFLICT(user_id, id) DO UPDATE SET "
-      "  program_id = excluded.program_id,"
       "  cycle_number = excluded.cycle_number,"
       "  current_phase = excluded.current_phase,"
       "  initial_weeks = excluded.initial_weeks,"
@@ -1367,6 +1460,208 @@ parse_secondary_muscles_json(std::string_view raw) {
       .boolean(meso.benchmark_discontinuous)
       .i64(prog.updated_at_epoch_ms)
       .finish_step("upsert mesocycle failed");
+}
+
+// Program as it reads back from the store, without the fields a retry may differ in.
+[[nodiscard]] core::Program program_content(core::Program program) {
+  program.version = 0;
+  program.created_at_epoch_ms = 0;
+  program.updated_at_epoch_ms = 0;
+  std::ranges::sort(program.split_days, [](const auto& lhs, const auto& rhs) {
+    return std::tie(lhs.day_index, lhs.id) < std::tie(rhs.day_index, rhs.id);
+  });
+  for (auto& day : program.split_days) {
+    day.program_id = program.id;
+    std::ranges::sort(day.slots, [](const auto& lhs, const auto& rhs) {
+      return std::tie(lhs.order_index, lhs.id) < std::tie(rhs.order_index, rhs.id);
+    });
+    for (auto& slot : day.slots) {
+      slot.split_day_id = day.id;
+    }
+  }
+  if (program.active_mesocycle.has_value()) {
+    program.active_mesocycle->program_id = program.id;
+    program.active_mesocycle->user_id = program.user_id;
+  }
+  return program;
+}
+
+// Compare-and-set on the program version. Returns true for a retried save whose
+// content is already stored; otherwise stamps prog with the version to store.
+[[nodiscard]] PersistenceResult<bool> claim_next_version(const std::optional<core::Program>& stored,
+                                                         core::Program& prog) {
+  if (!stored.has_value()) {
+    if (prog.version != 0) {
+      return ws::unexpected_error(PersistenceErrorCode::kNotFound,
+                                  "program '" + prog.id + "' not found", std::string(kErrorSource));
+    }
+    prog.version = 1;
+    return false;
+  }
+  if (prog.version != stored->version) {
+    // A retry after a lost response carries the old version but the stored content.
+    if (program_content(prog) == program_content(*stored)) {
+      return true;
+    }
+    return ws::unexpected_error(PersistenceErrorCode::kVersionConflict,
+                                "program '" + prog.id +
+                                    "' was changed since it was loaded (stored version " +
+                                    std::to_string(stored->version) + ", request version " +
+                                    std::to_string(prog.version) + ")",
+                                std::string(kErrorSource));
+  }
+  prog.created_at_epoch_ms = stored->created_at_epoch_ms;
+  prog.version = stored->version + 1;
+  return false;
+}
+
+// A save may not take another program's mesocycle, reuse a cycle number, revive a
+// closed cycle, or change what only Advance changes. Returns the rejection, if any.
+[[nodiscard]] std::optional<ProgramReply> check_mesocycle_change(
+    sqlite3* db, const core::Program& prog, const std::optional<core::Program>& stored) {
+  if (!prog.active_mesocycle.has_value()) {
+    return std::nullopt;
+  }
+  const core::Mesocycle& meso = *prog.active_mesocycle;
+  const auto reject = [](std::string_view field, std::string code, std::string message) {
+    return make_field_error_reply<ProgramReply>("program.active_mesocycle." + std::string(field),
+                                                std::move(code), std::move(message));
+  };
+
+  auto row = prepare_stmt(db,
+                          "SELECT program_id, cycle_number, current_phase, end_date_epoch_ms "
+                          "FROM mesocycles WHERE user_id = ? AND id = ?;");
+  if (!row.has_value()) {
+    return make_error_reply<ProgramReply>(row.error());
+  }
+  if (auto r = StmtBinder(db, row->get()).text(prog.user_id).text(meso.id).status();
+      !r.has_value()) {
+    return make_error_reply<ProgramReply>(r.error());
+  }
+  const int rc = sqlite3_step(row->get());
+  if (rc == SQLITE_ROW) {
+    if (col_text(row->get(), 0) != prog.id) {
+      return reject("id", "mesocycle_id_in_use",
+                    "mesocycle id '" + meso.id + "' already belongs to another program");
+    }
+    const std::optional<std::int64_t> end_date = col_optional_int64(row->get(), 3);
+    const bool is_active = stored.has_value() && stored->active_mesocycle.has_value() &&
+                           stored->active_mesocycle->id == meso.id;
+    if (end_date.has_value() && !is_active) {
+      return reject("id", "mesocycle_closed",
+                    "mesocycle '" + meso.id + "' is closed and cannot be made active again");
+    }
+    if (col_int(row->get(), 2) != enum_to_int(meso.current_phase)) {
+      return reject("current_phase", "immutable_field",
+                    "current_phase changes only through Advance");
+    }
+    if (col_int(row->get(), 1) != meso.cycle_number) {
+      return reject("cycle_number", "immutable_field", "cycle_number changes only through Advance");
+    }
+    if (end_date != meso.end_date_epoch_ms) {
+      return reject("end_date_epoch_ms", "immutable_field",
+                    "end_date changes only through Advance");
+    }
+    return std::nullopt;
+  }
+  if (rc != SQLITE_DONE) {
+    return make_error_reply<ProgramReply>(make_sqlite_error(db, rc, "reading mesocycle failed"));
+  }
+
+  auto same_cycle = prepare_stmt(db,
+                                 "SELECT 1 FROM mesocycles "
+                                 "WHERE user_id = ? AND program_id = ? AND cycle_number = ?;");
+  if (!same_cycle.has_value()) {
+    return make_error_reply<ProgramReply>(same_cycle.error());
+  }
+  if (auto r = StmtBinder(db, same_cycle->get())
+                   .text(prog.user_id)
+                   .text(prog.id)
+                   .i32(meso.cycle_number)
+                   .status();
+      !r.has_value()) {
+    return make_error_reply<ProgramReply>(r.error());
+  }
+  const int cycle_rc = sqlite3_step(same_cycle->get());
+  if (cycle_rc == SQLITE_ROW) {
+    return reject("cycle_number", "duplicate_cycle_number",
+                  "cycle_number " + std::to_string(meso.cycle_number) +
+                      " is already used by another mesocycle of this program");
+  }
+  if (cycle_rc != SQLITE_DONE) {
+    return make_error_reply<ProgramReply>(
+        make_sqlite_error(db, cycle_rc, "checking cycle_number failed"));
+  }
+  return std::nullopt;
+}
+
+// Closes the given mesocycle and inserts the next cycle of the same program,
+// returning the new mesocycle's id.
+[[nodiscard]] PersistenceResult<std::string> start_next_cycle(sqlite3* db,
+                                                              const std::string& user_id,
+                                                              const core::Mesocycle& current,
+                                                              core::TimestampMs now) {
+  auto close_stmt =
+      prepare_stmt(db,
+                   "UPDATE mesocycles SET end_date_epoch_ms = MAX(?, start_date_epoch_ms),"
+                   "  updated_at_epoch_ms = ? WHERE user_id = ? AND id = ?;");
+  if (!close_stmt.has_value()) {
+    return ws::unexpected_error(std::move(close_stmt.error()));
+  }
+  if (auto r = StmtBinder(db, close_stmt->get())
+                   .i64(now)
+                   .i64(now)
+                   .text(user_id)
+                   .text(current.id)
+                   .finish_step("closing mesocycle failed");
+      !r.has_value()) {
+    return ws::unexpected_error(std::move(r.error()));
+  }
+
+  std::string next_id = make_uuid_v4();
+  auto insert_stmt = prepare_stmt(
+      db,
+      "INSERT INTO mesocycles("
+      "  user_id, id, program_id, cycle_number, current_phase,"
+      "  initial_weeks, intense_weeks, deload_weeks, benchmark_weeks,"
+      "  start_date_epoch_ms, end_date_epoch_ms, benchmark_discontinuous, updated_at_epoch_ms"
+      ") SELECT user_id, ?, program_id,"
+      "  (SELECT MAX(cycle_number) + 1 FROM mesocycles WHERE user_id = ? AND program_id = ?),"
+      "  ?, initial_weeks, intense_weeks, deload_weeks, benchmark_weeks, ?, NULL, 0, ?"
+      "  FROM mesocycles WHERE user_id = ? AND id = ?;");
+  if (!insert_stmt.has_value()) {
+    return ws::unexpected_error(std::move(insert_stmt.error()));
+  }
+  if (auto r = StmtBinder(db, insert_stmt->get())
+                   .text(next_id)
+                   .text(user_id)
+                   .text(current.program_id)
+                   .i32(enum_to_int(core::MesocyclePhase::kInitial))
+                   .i64(now)
+                   .i64(now)
+                   .text(user_id)
+                   .text(current.id)
+                   .finish_step("inserting next mesocycle failed");
+      !r.has_value()) {
+    return ws::unexpected_error(std::move(r.error()));
+  }
+  return next_id;
+}
+
+[[nodiscard]] core::MesocyclePhase phase_before(core::MesocyclePhase next) noexcept {
+  switch (next) {
+    case core::MesocyclePhase::kInitial:
+      return core::MesocyclePhase::kBenchmark;
+    case core::MesocyclePhase::kIntense:
+      return core::MesocyclePhase::kInitial;
+    case core::MesocyclePhase::kDeload:
+      return core::MesocyclePhase::kIntense;
+    case core::MesocyclePhase::kBenchmark:
+      return core::MesocyclePhase::kDeload;
+    case core::MesocyclePhase::kUnspecified:
+      break;
+  }
+  return core::MesocyclePhase::kUnspecified;
 }
 
 [[nodiscard]] PersistenceResult<void> validate_session_input(const core::WorkoutSession& sess) {
@@ -2253,6 +2548,9 @@ PersistenceResult<void> SqliteStore::open(const PersistenceOptions& options) {
         "PRAGMA synchronous = NORMAL;"
         "PRAGMA busy_timeout = 5000;";
     auto pragma_res = exec_unlocked(pragmas);
+    if (pragma_res.has_value()) {
+      pragma_res = require_wal_mode(db_);
+    }
     if (!pragma_res.has_value()) {
       sqlite3_close_v2(db_);
       db_ = nullptr;
@@ -2421,17 +2719,32 @@ SeedMuscleGroupsReply SqliteStore::seed_muscle_groups(const SeedMuscleGroupsRequ
     return make_error_reply<SeedMuscleGroupsReply>(beg.error());
   }
 
-  auto stmt_res =
-      prepare_stmt(db_,
-                   "INSERT OR IGNORE INTO muscle_groups("
-                   "  id, name, region, default_recovery_hours, default_min_freq_per_week,"
-                   "  default_max_freq_per_week"
-                   ") VALUES (?, ?, ?, ?, ?, ?);");
+  auto before_res = count_table_rows(db_, "SELECT COUNT(*) FROM muscle_groups;");
+  if (!before_res.has_value()) {
+    return make_error_reply<SeedMuscleGroupsReply>(before_res.error());
+  }
+
+  auto stmt_res = prepare_stmt(
+      db_,
+      "INSERT INTO muscle_groups("
+      "  id, name, region, default_recovery_hours, default_min_freq_per_week,"
+      "  default_max_freq_per_week"
+      ") VALUES (?, ?, ?, ?, ?, ?) "
+      "ON CONFLICT(id) DO UPDATE SET "
+      "  name = excluded.name,"
+      "  region = excluded.region,"
+      "  default_recovery_hours = excluded.default_recovery_hours,"
+      "  default_min_freq_per_week = excluded.default_min_freq_per_week,"
+      "  default_max_freq_per_week = excluded.default_max_freq_per_week "
+      "WHERE (name, region, default_recovery_hours, default_min_freq_per_week,"
+      "       default_max_freq_per_week) IS NOT"
+      "      (excluded.name, excluded.region, excluded.default_recovery_hours,"
+      "       excluded.default_min_freq_per_week, excluded.default_max_freq_per_week);");
   if (!stmt_res.has_value()) {
     return make_error_reply<SeedMuscleGroupsReply>(stmt_res.error());
   }
 
-  std::size_t inserted_count = 0;
+  std::size_t written_count = 0;
   for (const auto& mg : request.muscle_groups) {
     auto res = StmtBinder(db_, stmt_res->get(), true)
                    .text(mg.id)
@@ -2445,7 +2758,7 @@ SeedMuscleGroupsReply SqliteStore::seed_muscle_groups(const SeedMuscleGroupsRequ
       return make_error_reply<SeedMuscleGroupsReply>(res.error());
     }
     if (sqlite3_changes(db_) > 0) {
-      ++inserted_count;
+      ++written_count;
     }
   }
 
@@ -2457,12 +2770,14 @@ SeedMuscleGroupsReply SqliteStore::seed_muscle_groups(const SeedMuscleGroupsRequ
     return make_error_reply<SeedMuscleGroupsReply>(com.error());
   }
 
+  const std::size_t inserted_count = *total_res - *before_res;
   return SeedMuscleGroupsReply{
       .ok = true,
       .error_code = PersistenceErrorCode::kNone,
       .error_message = {},
       .inserted_count = inserted_count,
       .total_count = *total_res,
+      .updated_count = written_count - inserted_count,
   };
 }
 
@@ -2563,16 +2878,16 @@ SeedMasterExercisesReply SqliteStore::seed_master_exercises(
 
   std::size_t inserted_count = 0;
   std::size_t skipped_count = 0;
+  std::vector<std::string> conflicting_ids;
   for (const auto& ex : request.exercises) {
     auto existing_res = get_master_exercise_unlocked(ex.id);
     if (!existing_res.has_value()) {
       return make_error_reply<SeedMasterExercisesReply>(existing_res.error());
     }
     if (existing_res->has_value()) {
+      // Append-only: the stored row wins over an edited seed entry.
       if (!master_exercise_immutable_fields_equal(**existing_res, ex)) {
-        return make_error_reply<SeedMasterExercisesReply>(
-            PersistenceErrorCode::kImmutableViolation,
-            "cannot mutate existing append-only master_exercise '" + ex.id + "' during seed");
+        conflicting_ids.push_back(ex.id);
       }
       ++skipped_count;
       continue;
@@ -2600,6 +2915,7 @@ SeedMasterExercisesReply SqliteStore::seed_master_exercises(
       .inserted_count = inserted_count,
       .skipped_count = skipped_count,
       .total_count = *total_res,
+      .conflicting_ids = std::move(conflicting_ids),
   };
 }
 
@@ -2760,6 +3076,11 @@ UserExerciseOverlayReply SqliteStore::upsert_user_exercise_overlay(
         "overlay user_id and exercise_ref_id must not be empty");
   }
 
+  TransactionGuard tx(db_);
+  if (auto beg = tx.begin(); !beg.has_value()) {
+    return make_error_reply<UserExerciseOverlayReply>(beg.error());
+  }
+
   auto stmt_res =
       prepare_stmt(db_,
                    "INSERT INTO user_exercise_overlays("
@@ -2776,7 +3097,10 @@ UserExerciseOverlayReply SqliteStore::upsert_user_exercise_overlay(
                    "  is_benchmark_eligible_override = excluded.is_benchmark_eligible_override,"
                    "  is_archived = excluded.is_archived,"
                    "  updated_at_epoch_ms = excluded.updated_at_epoch_ms,"
-                   "  version = excluded.version;");
+                   "  version = excluded.version "
+                   "WHERE (excluded.version, excluded.updated_at_epoch_ms) >="
+                   "      (user_exercise_overlays.version,"
+                   "       user_exercise_overlays.updated_at_epoch_ms);");
   if (!stmt_res.has_value()) {
     return make_error_reply<UserExerciseOverlayReply>(stmt_res.error());
   }
@@ -2799,11 +3123,39 @@ UserExerciseOverlayReply SqliteStore::upsert_user_exercise_overlay(
     return make_error_reply<UserExerciseOverlayReply>(step_res.error());
   }
 
+  auto sel_stmt = prepare_stmt(
+      db_,
+      "SELECT user_id, exercise_ref_id, master_exercise_id, is_custom, custom_name,"
+      "       custom_primary_muscle_id, custom_secondary_muscles_json,"
+      "       is_benchmark_eligible_override, is_archived, updated_at_epoch_ms, version "
+      "FROM user_exercise_overlays WHERE user_id = ? AND exercise_ref_id = ?;");
+  if (!sel_stmt.has_value()) {
+    return make_error_reply<UserExerciseOverlayReply>(sel_stmt.error());
+  }
+  if (auto r = StmtBinder(db_, sel_stmt->get()).text(ov.user_id).text(ov.exercise_ref_id).status();
+      !r.has_value()) {
+    return make_error_reply<UserExerciseOverlayReply>(r.error());
+  }
+  const int rc = sqlite3_step(sel_stmt->get());
+  if (rc != SQLITE_ROW) {
+    return make_error_reply<UserExerciseOverlayReply>(
+        make_sqlite_error(db_, rc, "re-reading user_exercise_overlay failed"));
+  }
+  auto stored = decode_overlay_row(sel_stmt->get());
+  if (!stored.has_value()) {
+    return make_error_reply<UserExerciseOverlayReply>(stored.error());
+  }
+  if (auto com = tx.commit(); !com.has_value()) {
+    return make_error_reply<UserExerciseOverlayReply>(com.error());
+  }
+
+  const bool kept_newer = is_newer_than(*stored, ov);
   return UserExerciseOverlayReply{
       .ok = true,
       .error_code = PersistenceErrorCode::kNone,
       .error_message = {},
-      .overlay = ov,
+      .overlay = std::move(*stored),
+      .kept_newer = kept_newer,
   };
 }
 
@@ -2873,21 +3225,17 @@ EquipmentSetupProfileReply SqliteStore::save_equipment_setup_profile(
     return make_error_reply<EquipmentSetupProfileReply>(beg.error());
   }
 
-  if (p.is_default) {
-    auto clear_stmt = prepare_stmt(db_,
-                                   "UPDATE equipment_setup_profiles SET is_default = 0 "
-                                   "WHERE user_id = ? AND exercise_ref_id = ? AND id != ?;");
-    if (!clear_stmt.has_value()) {
-      return make_error_reply<EquipmentSetupProfileReply>(clear_stmt.error());
-    }
-    if (auto r = StmtBinder(db_, clear_stmt->get())
-                     .text(p.user_id)
-                     .text(p.exercise_ref_id)
-                     .text(p.id)
-                     .finish_step("clearing default equipment profiles failed");
-        !r.has_value()) {
-      return make_error_reply<EquipmentSetupProfileReply>(r.error());
-    }
+  auto owner = stored_exercise_ref(db_,
+                                   "SELECT exercise_ref_id FROM equipment_setup_profiles "
+                                   "WHERE user_id = ? AND id = ?;",
+                                   p.user_id, p.id);
+  if (!owner.has_value()) {
+    return make_error_reply<EquipmentSetupProfileReply>(owner.error());
+  }
+  if (owner->has_value() && **owner != p.exercise_ref_id) {
+    return make_field_error_reply<EquipmentSetupProfileReply>(
+        "equipment_setup_profile.exercise_ref_id", "immutable_field",
+        "exercise_ref_id cannot change for an existing equipment profile");
   }
 
   auto stmt_res =
@@ -2897,13 +3245,15 @@ EquipmentSetupProfileReply SqliteStore::save_equipment_setup_profile(
                    "  load_increment_kg, updated_at_epoch_ms, version"
                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
                    "ON CONFLICT(user_id, id) DO UPDATE SET "
-                   "  exercise_ref_id = excluded.exercise_ref_id,"
                    "  profile_name = excluded.profile_name,"
                    "  is_default = excluded.is_default,"
                    "  attributes_json = excluded.attributes_json,"
                    "  load_increment_kg = excluded.load_increment_kg,"
                    "  updated_at_epoch_ms = excluded.updated_at_epoch_ms,"
-                   "  version = excluded.version;");
+                   "  version = excluded.version "
+                   "WHERE (excluded.version, excluded.updated_at_epoch_ms) >="
+                   "      (equipment_setup_profiles.version,"
+                   "       equipment_setup_profiles.updated_at_epoch_ms);");
   if (!stmt_res.has_value()) {
     return make_error_reply<EquipmentSetupProfileReply>(stmt_res.error());
   }
@@ -2924,6 +3274,51 @@ EquipmentSetupProfileReply SqliteStore::save_equipment_setup_profile(
     return make_error_reply<EquipmentSetupProfileReply>(step_res.error());
   }
 
+  auto sel_stmt =
+      prepare_stmt(db_,
+                   "SELECT user_id, id, exercise_ref_id, profile_name, is_default, attributes_json,"
+                   "       load_increment_kg, updated_at_epoch_ms, version "
+                   "FROM equipment_setup_profiles WHERE user_id = ? AND id = ?;");
+  if (!sel_stmt.has_value()) {
+    return make_error_reply<EquipmentSetupProfileReply>(sel_stmt.error());
+  }
+  if (auto r = StmtBinder(db_, sel_stmt->get()).text(p.user_id).text(p.id).status();
+      !r.has_value()) {
+    return make_error_reply<EquipmentSetupProfileReply>(r.error());
+  }
+  const int rc = sqlite3_step(sel_stmt->get());
+  if (rc != SQLITE_ROW) {
+    return make_error_reply<EquipmentSetupProfileReply>(
+        make_sqlite_error(db_, rc, "re-reading equipment_setup_profile failed"));
+  }
+  auto stored = decode_equipment_profile_row(sel_stmt->get());
+  if (!stored.has_value()) {
+    return make_error_reply<EquipmentSetupProfileReply>(stored.error());
+  }
+  const bool kept_newer = is_newer_than(*stored, p);
+
+  // Only an applied write may take the default flag from siblings; each cleared
+  // sibling becomes newer so an old copy of it cannot take the flag back.
+  if (!kept_newer && p.is_default) {
+    auto clear_stmt =
+        prepare_stmt(db_,
+                     "UPDATE equipment_setup_profiles SET is_default = 0, version = version + 1,"
+                     "  updated_at_epoch_ms = MAX(updated_at_epoch_ms + 1, ?) "
+                     "WHERE user_id = ? AND exercise_ref_id = ? AND id != ? AND is_default = 1;");
+    if (!clear_stmt.has_value()) {
+      return make_error_reply<EquipmentSetupProfileReply>(clear_stmt.error());
+    }
+    if (auto r = StmtBinder(db_, clear_stmt->get())
+                     .i64(p.updated_at_epoch_ms)
+                     .text(p.user_id)
+                     .text(p.exercise_ref_id)
+                     .text(p.id)
+                     .finish_step("clearing default equipment profiles failed");
+        !r.has_value()) {
+      return make_error_reply<EquipmentSetupProfileReply>(r.error());
+    }
+  }
+
   if (auto com = tx.commit(); !com.has_value()) {
     return make_error_reply<EquipmentSetupProfileReply>(com.error());
   }
@@ -2932,7 +3327,8 @@ EquipmentSetupProfileReply SqliteStore::save_equipment_setup_profile(
       .ok = true,
       .error_code = PersistenceErrorCode::kNone,
       .error_message = {},
-      .profile = p,
+      .profile = std::move(*stored),
+      .kept_newer = kept_newer,
   };
 }
 
@@ -3001,18 +3397,36 @@ PinnedNoteReply SqliteStore::upsert_pinned_note(const UpsertPinnedNoteRequest& r
         "pinned note id, user_id, and exercise_ref_id must not be empty");
   }
 
+  TransactionGuard tx(db_);
+  if (auto beg = tx.begin(); !beg.has_value()) {
+    return make_error_reply<PinnedNoteReply>(beg.error());
+  }
+
+  auto owner = stored_exercise_ref(
+      db_, "SELECT exercise_ref_id FROM pinned_notes WHERE user_id = ? AND id = ?;", n.user_id,
+      n.id);
+  if (!owner.has_value()) {
+    return make_error_reply<PinnedNoteReply>(owner.error());
+  }
+  if (owner->has_value() && **owner != n.exercise_ref_id) {
+    return make_field_error_reply<PinnedNoteReply>(
+        "pinned_note.exercise_ref_id", "immutable_field",
+        "exercise_ref_id cannot change for an existing pinned note");
+  }
+
   auto stmt_res = prepare_stmt(
       db_,
       "INSERT INTO pinned_notes("
       "  user_id, id, exercise_ref_id, program_id, content, status, updated_at_epoch_ms, version"
       ") VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
       "ON CONFLICT(user_id, id) DO UPDATE SET "
-      "  exercise_ref_id = excluded.exercise_ref_id,"
       "  program_id = excluded.program_id,"
       "  content = excluded.content,"
       "  status = excluded.status,"
       "  updated_at_epoch_ms = excluded.updated_at_epoch_ms,"
-      "  version = excluded.version;");
+      "  version = excluded.version "
+      "WHERE (excluded.version, excluded.updated_at_epoch_ms) >="
+      "      (pinned_notes.version, pinned_notes.updated_at_epoch_ms);");
   if (!stmt_res.has_value()) {
     return make_error_reply<PinnedNoteReply>(stmt_res.error());
   }
@@ -3031,11 +3445,34 @@ PinnedNoteReply SqliteStore::upsert_pinned_note(const UpsertPinnedNoteRequest& r
     return make_error_reply<PinnedNoteReply>(step_res.error());
   }
 
+  auto sel_stmt = prepare_stmt(db_,
+                               "SELECT user_id, id, exercise_ref_id, program_id, content, status,"
+                               "       updated_at_epoch_ms, version "
+                               "FROM pinned_notes WHERE user_id = ? AND id = ?;");
+  if (!sel_stmt.has_value()) {
+    return make_error_reply<PinnedNoteReply>(sel_stmt.error());
+  }
+  if (auto r = StmtBinder(db_, sel_stmt->get()).text(n.user_id).text(n.id).status();
+      !r.has_value()) {
+    return make_error_reply<PinnedNoteReply>(r.error());
+  }
+  const int rc = sqlite3_step(sel_stmt->get());
+  if (rc != SQLITE_ROW) {
+    return make_error_reply<PinnedNoteReply>(
+        make_sqlite_error(db_, rc, "re-reading pinned_note failed"));
+  }
+  core::PinnedNote stored = decode_pinned_note_row(sel_stmt->get());
+  if (auto com = tx.commit(); !com.has_value()) {
+    return make_error_reply<PinnedNoteReply>(com.error());
+  }
+
+  const bool kept_newer = is_newer_than(stored, n);
   return PinnedNoteReply{
       .ok = true,
       .error_code = PersistenceErrorCode::kNone,
       .error_message = {},
-      .note = n,
+      .note = std::move(stored),
+      .kept_newer = kept_newer,
   };
 }
 
@@ -3166,7 +3603,7 @@ ProgramReply SqliteStore::save_program(const SaveProgramRequest& request) {
     return make_error_reply<ProgramReply>(PersistenceErrorCode::kNotRunning,
                                           "database is not open");
   }
-  const auto& prog = request.program;
+  core::Program prog = request.program;
   if (auto v = validate_program_input(prog); !v.has_value()) {
     return make_error_reply<ProgramReply>(v.error());
   }
@@ -3176,6 +3613,44 @@ ProgramReply SqliteStore::save_program(const SaveProgramRequest& request) {
     return make_error_reply<ProgramReply>(beg.error());
   }
 
+  auto existing = get_program_unlocked(prog.user_id, prog.id);
+  if (!existing.has_value()) {
+    return make_error_reply<ProgramReply>(existing.error());
+  }
+  const std::optional<core::Program>& stored = *existing;
+
+  const auto saved_reply = [this, &tx](const std::string& user_id,
+                                       const std::string& program_id) -> ProgramReply {
+    auto fetched = get_program_unlocked(user_id, program_id);
+    if (!fetched.has_value()) {
+      return make_error_reply<ProgramReply>(fetched.error());
+    }
+    auto cycles = list_mesocycles_unlocked(user_id, program_id);
+    if (!cycles.has_value()) {
+      return make_error_reply<ProgramReply>(cycles.error());
+    }
+    if (auto com = tx.commit(); !com.has_value()) {
+      return make_error_reply<ProgramReply>(com.error());
+    }
+    ProgramReply reply{};
+    reply.ok = true;
+    reply.program = std::move(*fetched);
+    reply.mesocycles = std::move(*cycles);
+    return reply;
+  };
+
+  auto replayed = claim_next_version(stored, prog);
+  if (!replayed.has_value()) {
+    return make_error_reply<ProgramReply>(replayed.error());
+  }
+  if (*replayed) {
+    return saved_reply(prog.user_id, prog.id);
+  }
+
+  if (auto rejected = check_mesocycle_change(db_, prog, stored); rejected.has_value()) {
+    return std::move(*rejected);
+  }
+
   const std::optional<std::string> active_meso_id =
       prog.active_mesocycle.has_value() ? std::optional<std::string>(prog.active_mesocycle->id)
                                         : std::nullopt;
@@ -3183,16 +3658,16 @@ ProgramReply SqliteStore::save_program(const SaveProgramRequest& request) {
       prepare_stmt(db_,
                    "INSERT INTO programs("
                    "  user_id, id, name, goal, status, history_window_x, active_mesocycle_id,"
-                   "  created_at_epoch_ms, updated_at_epoch_ms"
-                   ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                   "  created_at_epoch_ms, updated_at_epoch_ms, version"
+                   ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                    "ON CONFLICT(user_id, id) DO UPDATE SET "
                    "  name = excluded.name,"
                    "  goal = excluded.goal,"
                    "  status = excluded.status,"
                    "  history_window_x = excluded.history_window_x,"
                    "  active_mesocycle_id = excluded.active_mesocycle_id,"
-                   "  created_at_epoch_ms = excluded.created_at_epoch_ms,"
-                   "  updated_at_epoch_ms = excluded.updated_at_epoch_ms;");
+                   "  updated_at_epoch_ms = excluded.updated_at_epoch_ms,"
+                   "  version = excluded.version;");
   if (!prog_stmt.has_value()) {
     return make_error_reply<ProgramReply>(prog_stmt.error());
   }
@@ -3206,6 +3681,7 @@ ProgramReply SqliteStore::save_program(const SaveProgramRequest& request) {
                    .opt_text(active_meso_id)
                    .i64(prog.created_at_epoch_ms)
                    .i64(prog.updated_at_epoch_ms)
+                   .i64(prog.version)
                    .finish_step("upsert program failed");
       !r.has_value()) {
     return make_error_reply<ProgramReply>(r.error());
@@ -3220,20 +3696,7 @@ ProgramReply SqliteStore::save_program(const SaveProgramRequest& request) {
     }
   }
 
-  auto fetched = get_program_unlocked(prog.user_id, prog.id);
-  if (!fetched.has_value()) {
-    return make_error_reply<ProgramReply>(fetched.error());
-  }
-  if (auto com = tx.commit(); !com.has_value()) {
-    return make_error_reply<ProgramReply>(com.error());
-  }
-
-  return ProgramReply{
-      .ok = true,
-      .error_code = PersistenceErrorCode::kNone,
-      .error_message = {},
-      .program = std::move(*fetched),
-  };
+  return saved_reply(prog.user_id, prog.id);
 }
 
 PersistenceResult<std::optional<core::Program>> SqliteStore::get_program_unlocked(
@@ -3241,7 +3704,7 @@ PersistenceResult<std::optional<core::Program>> SqliteStore::get_program_unlocke
   auto prog_stmt =
       prepare_stmt(db_,
                    "SELECT user_id, id, name, goal, status, history_window_x, active_mesocycle_id,"
-                   "       created_at_epoch_ms, updated_at_epoch_ms "
+                   "       created_at_epoch_ms, updated_at_epoch_ms, version "
                    "FROM programs WHERE user_id = ? AND id = ?;");
   if (!prog_stmt.has_value()) {
     return ws::unexpected_error(std::move(prog_stmt.error()));
@@ -3269,6 +3732,7 @@ PersistenceResult<std::optional<core::Program>> SqliteStore::get_program_unlocke
       .updated_at_epoch_ms = col_int64(prog_stmt->get(), 8),
       .split_days = {},
       .active_mesocycle = std::nullopt,
+      .version = col_int64(prog_stmt->get(), 9),
   };
   const std::optional<std::string> active_meso_id = col_optional_text(prog_stmt->get(), 6);
 
@@ -3323,6 +3787,33 @@ PersistenceResult<std::optional<core::Mesocycle>> SqliteStore::get_mesocycle_unl
   return std::optional<core::Mesocycle>{decode_mesocycle_row(stmt_res->get())};
 }
 
+PersistenceResult<std::vector<core::Mesocycle>> SqliteStore::list_mesocycles_unlocked(
+    const std::string& user_id, const std::string& program_id) {
+  auto stmt_res =
+      prepare_stmt(db_,
+                   "SELECT user_id, id, program_id, cycle_number, current_phase,"
+                   "       initial_weeks, intense_weeks, deload_weeks, benchmark_weeks,"
+                   "       start_date_epoch_ms, end_date_epoch_ms, benchmark_discontinuous "
+                   "FROM mesocycles WHERE user_id = ? AND program_id = ? "
+                   "ORDER BY cycle_number ASC, start_date_epoch_ms ASC, id ASC;");
+  if (!stmt_res.has_value()) {
+    return ws::unexpected_error(std::move(stmt_res.error()));
+  }
+  if (auto r = StmtBinder(db_, stmt_res->get()).text(user_id).text(program_id).status();
+      !r.has_value()) {
+    return ws::unexpected_error(std::move(r.error()));
+  }
+  std::vector<core::Mesocycle> cycles;
+  int rc = SQLITE_OK;
+  while ((rc = sqlite3_step(stmt_res->get())) == SQLITE_ROW) {
+    cycles.push_back(decode_mesocycle_row(stmt_res->get()));
+  }
+  if (rc != SQLITE_DONE) {
+    return ws::unexpected_error(make_sqlite_error(db_, rc, "listing mesocycles failed"));
+  }
+  return cycles;
+}
+
 ProgramReply SqliteStore::get_program(const GetProgramRequest& request) {
   std::scoped_lock lock(mutex_);
   if (db_ == nullptr) {
@@ -3341,11 +3832,16 @@ ProgramReply SqliteStore::get_program(const GetProgramRequest& request) {
     return make_error_reply<ProgramReply>(PersistenceErrorCode::kNotFound,
                                           "program '" + request.program_id + "' not found");
   }
+  auto cycles = list_mesocycles_unlocked(request.user_id, request.program_id);
+  if (!cycles.has_value()) {
+    return make_error_reply<ProgramReply>(cycles.error());
+  }
   return ProgramReply{
       .ok = true,
       .error_code = PersistenceErrorCode::kNone,
       .error_message = {},
       .program = std::move(*res),
+      .mesocycles = std::move(*cycles),
   };
 }
 
@@ -3476,7 +3972,7 @@ PersistenceResult<std::vector<core::Program>> SqliteStore::list_programs_unlocke
     const std::string& user_id, bool include_archived) {
   std::string sql =
       "SELECT user_id, id, name, goal, status, history_window_x, active_mesocycle_id,"
-      "       created_at_epoch_ms, updated_at_epoch_ms "
+      "       created_at_epoch_ms, updated_at_epoch_ms, version "
       "FROM programs WHERE user_id = ?";
   if (!include_archived) {
     sql += " AND status != ?";
@@ -3513,6 +4009,7 @@ PersistenceResult<std::vector<core::Program>> SqliteStore::list_programs_unlocke
         .updated_at_epoch_ms = col_int64(prog_stmt->get(), 8),
         .split_days = {},
         .active_mesocycle = std::nullopt,
+        .version = col_int64(prog_stmt->get(), 9),
     };
     prog_idx_by_id.emplace(program.id, programs.size());
     active_meso_ids.push_back(col_optional_text(prog_stmt->get(), 6));
@@ -3566,8 +4063,9 @@ MesocycleReply SqliteStore::advance_mesocycle_phase(const AdvanceMesocyclePhaseR
     return make_error_reply<MesocycleReply>(PersistenceErrorCode::kNotRunning,
                                             "database is not open");
   }
+  const core::MesocyclePhase expected_phase = phase_before(request.next_phase);
   if (request.user_id.empty() || request.program_id.empty() || request.mesocycle_id.empty() ||
-      request.next_phase == core::MesocyclePhase::kUnspecified) {
+      expected_phase == core::MesocyclePhase::kUnspecified) {
     return make_error_reply<MesocycleReply>(
         PersistenceErrorCode::kInvalidArgument,
         "user_id, program_id, mesocycle_id, and non-unspecified next_phase are required");
@@ -3578,47 +4076,77 @@ MesocycleReply SqliteStore::advance_mesocycle_phase(const AdvanceMesocyclePhaseR
     return make_error_reply<MesocycleReply>(beg.error());
   }
 
-  {
+  auto program = get_program_unlocked(request.user_id, request.program_id);
+  if (!program.has_value()) {
+    return make_error_reply<MesocycleReply>(program.error());
+  }
+  auto current = get_mesocycle_unlocked(request.user_id, request.program_id, request.mesocycle_id);
+  if (!current.has_value()) {
+    return make_error_reply<MesocycleReply>(current.error());
+  }
+  if (!program->has_value() || !current->has_value()) {
+    return make_error_reply<MesocycleReply>(PersistenceErrorCode::kNotFound,
+                                            "mesocycle '" + request.mesocycle_id + "' not found");
+  }
+  const std::optional<core::Mesocycle>& active = (*program)->active_mesocycle;
+  if (!active.has_value() || active->id != request.mesocycle_id) {
+    return make_error_reply<MesocycleReply>(
+        PersistenceErrorCode::kNotFound,
+        "mesocycle '" + request.mesocycle_id + "' is not the active mesocycle");
+  }
+  if ((*current)->current_phase != expected_phase) {
+    return make_error_reply<MesocycleReply>(
+        PersistenceErrorCode::kVersionConflict,
+        "mesocycle phase changed since it was read; reload the program");
+  }
+
+  const core::TimestampMs now =
+      request.updated_at_epoch_ms > 0 ? request.updated_at_epoch_ms : current_epoch_ms();
+  std::string active_id = request.mesocycle_id;
+  if (request.next_phase == core::MesocyclePhase::kInitial) {
+    auto next_id = start_next_cycle(db_, request.user_id, **current, now);
+    if (!next_id.has_value()) {
+      return make_error_reply<MesocycleReply>(next_id.error());
+    }
+    active_id = std::move(*next_id);
+  } else {
     auto upd_stmt = prepare_stmt(db_,
                                  "UPDATE mesocycles "
                                  "SET current_phase = ?, updated_at_epoch_ms = ? "
-                                 "WHERE user_id = ? AND program_id = ? AND id = ?;");
+                                 "WHERE user_id = ? AND id = ?;");
     if (!upd_stmt.has_value()) {
       return make_error_reply<MesocycleReply>(upd_stmt.error());
     }
     if (auto r = StmtBinder(db_, upd_stmt->get())
                      .i32(enum_to_int(request.next_phase))
-                     .i64(request.updated_at_epoch_ms)
+                     .i64(now)
                      .text(request.user_id)
-                     .text(request.program_id)
                      .text(request.mesocycle_id)
                      .finish_step("advance mesocycle phase failed");
         !r.has_value()) {
       return make_error_reply<MesocycleReply>(r.error());
     }
-    if (sqlite3_changes(db_) == 0) {
-      return make_error_reply<MesocycleReply>(PersistenceErrorCode::kNotFound,
-                                              "mesocycle '" + request.mesocycle_id + "' not found");
-    }
   }
 
-  if (request.updated_at_epoch_ms > 0) {
-    auto prog_upd = prepare_stmt(
-        db_, "UPDATE programs SET updated_at_epoch_ms = ? WHERE user_id = ? AND id = ?;");
-    if (!prog_upd.has_value()) {
-      return make_error_reply<MesocycleReply>(prog_upd.error());
-    }
-    if (auto r = StmtBinder(db_, prog_upd->get())
-                     .i64(request.updated_at_epoch_ms)
-                     .text(request.user_id)
-                     .text(request.program_id)
-                     .finish_step("updating program updated_at failed");
-        !r.has_value()) {
-      return make_error_reply<MesocycleReply>(r.error());
-    }
+  const std::int64_t program_version = (*program)->version + 1;
+  auto prog_upd = prepare_stmt(db_,
+                               "UPDATE programs SET active_mesocycle_id = ?, version = ?,"
+                               "  updated_at_epoch_ms = ? WHERE user_id = ? AND id = ?;");
+  if (!prog_upd.has_value()) {
+    return make_error_reply<MesocycleReply>(prog_upd.error());
+  }
+  if (auto r = StmtBinder(db_, prog_upd->get())
+                   .text(active_id)
+                   .i64(program_version)
+                   .i64(now)
+                   .text(request.user_id)
+                   .text(request.program_id)
+                   .finish_step("updating program after advance failed");
+      !r.has_value()) {
+    return make_error_reply<MesocycleReply>(r.error());
   }
 
-  auto meso_res = get_mesocycle_unlocked(request.user_id, request.program_id, request.mesocycle_id);
+  auto meso_res = get_mesocycle_unlocked(request.user_id, request.program_id, active_id);
   if (!meso_res.has_value()) {
     return make_error_reply<MesocycleReply>(meso_res.error());
   }
@@ -3631,6 +4159,7 @@ MesocycleReply SqliteStore::advance_mesocycle_phase(const AdvanceMesocyclePhaseR
       .error_code = PersistenceErrorCode::kNone,
       .error_message = {},
       .mesocycle = std::move(*meso_res),
+      .program_version = program_version,
   };
 }
 
@@ -3880,6 +4409,10 @@ ExportUserDataReply SqliteStore::export_user_data(const ExportUserDataRequest& r
   }
 
   try {
+    TransactionGuard tx(db_);
+    if (auto beg = tx.begin_read(); !beg.has_value()) {
+      return make_error_reply<ExportUserDataReply>(beg.error());
+    }
     auto schema_ver_res = latest_migration_version_unlocked();
     if (!schema_ver_res.has_value()) {
       return make_error_reply<ExportUserDataReply>(schema_ver_res.error());
@@ -3908,8 +4441,16 @@ ExportUserDataReply SqliteStore::export_user_data(const ExportUserDataRequest& r
     }
 
     nlohmann::json progs_arr = nlohmann::json::array();
+    nlohmann::json meso_arr = nlohmann::json::array();
     for (const auto& p : *progs_res) {
       progs_arr.push_back(to_json(p));
+      auto cycles = list_mesocycles_unlocked(request.user_id, p.id);
+      if (!cycles.has_value()) {
+        return make_error_reply<ExportUserDataReply>(cycles.error());
+      }
+      for (const auto& meso : *cycles) {
+        meso_arr.push_back(to_json(meso));
+      }
     }
     nlohmann::json sess_arr = nlohmann::json::array();
     for (const auto& s : *sess_res) {
@@ -3926,11 +4467,16 @@ ExportUserDataReply SqliteStore::export_user_data(const ExportUserDataRequest& r
              {"equipment_setup_profiles", std::move((*user_cat)["equipment_setup_profiles"])},
              {"pinned_notes", std::move((*user_cat)["pinned_notes"])},
              {"programs", std::move(progs_arr)},
+             {"mesocycles", std::move(meso_arr)},
              {"workout_sessions", std::move(sess_arr)},
              {"schedule_adjustments", std::move((*adaptive_cat)["schedule_adjustments"])},
              {"recommendations", std::move((*adaptive_cat)["recommendations"])},
          }},
     };
+
+    if (auto com = tx.commit(); !com.has_value()) {
+      return make_error_reply<ExportUserDataReply>(com.error());
+    }
 
     return ExportUserDataReply{
         .ok = true,

@@ -46,6 +46,8 @@
       "inherits": "gcc-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "LIFT_LAB_DEFAULT_TEST_TIMEOUT": "15",
+        "LIFT_LAB_INTEGRATION_TEST_TIMEOUT": "60",
         "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
         "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
@@ -58,6 +60,8 @@
       "inherits": "gcc-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "LIFT_LAB_DEFAULT_TEST_TIMEOUT": "15",
+        "LIFT_LAB_INTEGRATION_TEST_TIMEOUT": "60",
         "CMAKE_C_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
         "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread",
@@ -139,7 +143,7 @@
         "outputOnFailure": true
       },
       "execution": {
-        "timeout": 5
+        "timeout": 15
       },
       "environment": {
         "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1",
@@ -153,7 +157,7 @@
         "outputOnFailure": true
       },
       "execution": {
-        "timeout": 5
+        "timeout": 15
       },
       "environment": {
         "TSAN_OPTIONS": "halt_on_error=1"
