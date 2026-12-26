@@ -416,6 +416,98 @@
 
 ---
 
+## Stage 1.4 — Pre-Phase-2 Audit Remediation
+
+- **Stage ID:** `1.4` *(added `2026-12-26` on lead instruction: every finding of the `2026-12-26` full audit is fixed before Phase 2 starts)*
+- **Goal:** Fix deployment, offline, data-integrity, security, CI, and authoring-UX defects found by the audit, and implement the three lead decisions below.
+- **Depends on:** `1.3`.
+- **Lead decisions (`2026-12-26`):**
+  - **D-A New cycle per loop:** Advancing `benchmark → initial` closes the current `Mesocycle` and opens a **new** `Mesocycle` row in the same program (`cycle_number` = highest existing + 1). `program_id` + `cycle_number` is the link used to track and trend progress across cycles; old cycles are never overwritten or deleted.
+  - **D-B Stale saves:** `Program` saves use optimistic locking and a stale save is **rejected**. `PinnedNote`, `EquipmentSetupProfile`, and `UserExerciseOverlay` keep the **newest** version (LWW, as §4 of `project_understanding.md`).
+  - **D-C Supersets:** A superset is **2 or more** exercises performed one after the other. One exercise alone is a regular set and is rejected as a superset.
+- **Shared contract (binding on every task):**
+  - `Program` gains `int64 version = 11`. A create sends `0`; the server stores `1`. An update must send the stored version; the server stores version + 1. A mismatch returns HTTP `409`, `ERROR_CODE_CONFLICT`, detail `catalog_error_code = "version_conflict"`. Exception: when the incoming program equals the stored one ignoring `version`, `created_at`, and `updated_at`, the server returns `200` with the stored program (safe retry after a lost response).
+  - `AdvanceMesocyclePhaseResponse` gains `int64 program_version = 2`. Advancing increments the program version. On `benchmark → initial` the returned mesocycle is the new one (new `id`).
+  - `GetProgramResponse` and `CreateOrUpdateProgramResponse` gain `repeated Mesocycle mesocycles = 3` (all cycles of the program, ascending `cycle_number`).
+  - `UpsertUserExerciseOverlayResponse`, `SaveEquipmentSetupProfileResponse`, `UpsertPinnedNoteResponse` gain `bool kept_newer = 2`. When the stored row is newer the server returns `200`, the **stored** row, and `kept_newer = true`. Newer means greater `(version, updated_at)`.
+  - `ProgramExerciseSlot.equipment_profile_id`: **absent** = the server fills the default profile; **present but empty** = explicitly no profile, saved as none; otherwise the chosen profile. The UI always sends it present.
+  - Superset rule (server and UI): within one split day, slots with `structural_type = superset` and the same `superset_group_id` number at least 2 and have consecutive positions. `superset_group_id` is only allowed on `superset` slots.
+  - Bounds (server and UI): `history_window_x` 1–20; `target_sets` 1–20; reps 1–100; `total_rep_pool` 1–200; each phase week count 0–52; warm-up sets 1–10 and reps 1–50; weights 0–2000 kg; `load_increment_kg` > 0 and ≤ 100.
+- **Stage gate:** Gates 1–2 per task; Gate 3 = `clang-debug`, `asan`, `tsan`, WASM parity, integration, Playwright E2E, runtime image booted behind Caddy with a verified TLS chain, and one green CI Deep Gate run on `dev`; then cross-model review, Pre-4A pause, and Gate 4 with `tests/stage_1_4_user_test.md`.
+
+### Task `1.4.1` — Deployment, CI & dev scripts
+- **Files touched:** `deploy/*`, `.dockerignore`, `.github/workflows/*`, `scripts/dev_ui.sh`, `scripts/dev_server.sh`, `README.md`, `docs/services.md`.
+- **Steps:**
+  1. **HTTPS:** Every TLS handshake currently fails because `:8443 { tls internal }` names no host. Use a required `LIFT_LAB_LAN_HOST` (LAN IP or hostname; Compose must fail with a clear message when unset) plus optional extra site addresses. Set `default_sni` so clients that connect by IP (no SNI) get a certificate valid for that IP. Remove HSTS (it would force HTTPS on every other port of that host). Add a strict CSP that the built UI runs under without console errors, allowing `'wasm-unsafe-eval'` for Phase 3. Pass `LIFT_LAB_ALLOWED_HOSTS` to the server container (consumed by `1.4.4`).
+  2. **Runtime image:** strip `*.map`; `/app` owned by root and not writable by `liftlab`; pin `ubuntu` and `caddy` by digest; Compose services `read_only`, `cap_drop: [ALL]` (add back only what is proven necessary), tmpfs where needed. `.dockerignore` also excludes the TLS key and certificate patterns in `.gitignore`.
+  3. **CI:** Fast and Deep Gates share `${{ github.workflow }}-${{ github.ref }}` as concurrency group, so the reusable Fast Gate never starts inside the Deep Gate. Use distinct literal prefixes. Add `permissions: contents: read`; pin `actions/checkout` by SHA. The runtime-image job must also check migrations, seed file, `sw.js`, absence of `*.map`, and start the container and get a healthy `/health`.
+  4. **Dev scripts:** `dev_ui.sh` cannot reach `dev_server.sh` (separate container loopbacks). Join both to one user-defined Docker network with a stable alias and set `VITE_API_ORIGIN`, still overridable. Make `dev_server.sh` forward `LIFT_LAB_DATA_DIR`.
+  5. Update `README.md` (setup with `LIFT_LAB_LAN_HOST`, trusting the CA, plain `docker build` fallback without memguard) and correct `docs/services.md`.
+- **Tests:** Real TLS connections by IP and by hostname verified against the exported Caddy root (`curl --cacert`, no `-k`); `/health` and a static asset through Caddy; both dev scripts running together with the UI proxy returning `/config/ui`.
+
+### Task `1.4.2` — Data integrity: persistence, catalog & core
+- **Files touched:** `schemas/proto/*`, `docs/api_projection.md`, `migrations/0002_*.sql`, `src/core/lift_core/**`, `src/systems/persistence/**`, `src/systems/catalog_program/**`, `src/systems/transport/routes_catalog.cpp` *(field mapping and error mapping only)*, `CMakePresets.json`, `CMakeLists.txt`, `tests/cpp/**`.
+- **Steps:**
+  1. Implement the shared contract above. Migration `0002` adds `programs.version` (default `1`); `0001` is never edited.
+  2. Program save: preserve stored `created_at`; reject a mesocycle `id` owned by another program and a duplicate `cycle_number`; `current_phase`, `cycle_number`, and `end_date` of an existing mesocycle change only through Advance, so a save that alters them is a validation error.
+  3. Advance: guard the update on the expected current phase. On `benchmark → initial`, in one transaction: set `end_date` on the old row; insert the new row (server UUID, copied week plan, `start_date` = now, no `end_date`, `benchmark_discontinuous = false`); repoint the program.
+  4. LWW for overlays, profiles, and notes, so an old write cannot revive a dismissed note. Clearing a sibling default bumps that sibling's version and timestamp. Align the `FakePersistenceBus` with the real store.
+  5. Seed: an edited existing master exercise must **not** stop startup. Keep the stored append-only row, start normally, and report each conflicting ID in `MasterCatalogSeeded` and on stderr. Edited `muscle_groups` rows are updated from the seed.
+  6. `ListExercises(include_archived=false)` omits archived master exercises; `muscle_group_id` and `search_query` apply to effective names and muscles, for master and custom entries.
+  7. Reject: profiles or notes for unknown exercises, or that change the exercise of an existing row; custom overlays that reuse a master exercise ID.
+  8. Store hardening: verify WAL mode took effect; fail on an unreadable migrations directory; no throwing directory iteration; export all mesocycles, in one read transaction.
+  9. `lift_core`: enforce the superset rule and bounds; reject non-finite metric results; balance functions reject a mismatched `user_id`; follow-up targets cannot be `kPrimary`.
+  10. Sanitizer presets: unit timeout 15 s, integration 60 s (`testing_spec.md` §4.1).
+- **Tests:** One regression test per step that fails on the old code, including an upgrade test from a `0001`-only database holding data. `build/test debug`, `build wasm`, `lint_cpp`.
+
+### Task `1.4.3` — Service worker & UI test foundation
+- **Files touched:** `ui/package.json`, `ui/pnpm-lock.yaml`, `ui/vite.config.ts`, `ui/vitest.config.ts`, `ui/public/sw.js`, `ui/src/pwa/**`, `ui/src/main.tsx`, `ui/src/routes/__root.tsx`, `ui/src/stores/shellStore.ts`, `ui/src/styles/tokens.css`, `ui/tests/pwa_shell.test.ts`, `ui/tests/setup*`, `ui/tests/service_worker*`, `ui/tests/e2e/phase0_offline_boot.spec.ts`, `ui/tests/e2e/pwa_update.spec.ts`.
+- **Steps:**
+  1. Add the L2 stack `testing_spec.md` §1 already names: Testing Library (React, user-event), a DOM environment, `fake-indexeddb`; exact pins.
+  2. At build time inject a content-based build ID and the full asset list into `dist/sw.js`. Each build has its own cache (`lift-lab-shell-<build-id>`); install caches the whole shell or fails; navigations and assets are served from the worker's own cache only; old caches go on activate. The shell HTML and its assets can never come from different builds.
+  3. Never intercept `/api/*`, `/ws`, `/health`, or `/config/ui`; Dexie is their only offline source.
+  4. No automatic `skipWaiting`. Show an "Update ready" banner whose button activates the new worker and reloads once. The banner must not reload over unsaved work without the user's action.
+  5. Fix the header not sticking (`overflow-x-hidden` on the shell), use `dvh`, raise light-theme `success` and `warning` to ≥ 4.5:1 on `surface-elevated`, and stop first-run config defaults from overwriting a preference the user just chose.
+- **Tests:** Service worker executed in tests, not text-matched. E2E: online visit → deploy a second build → one online visit → offline reload still works, for both builds.
+
+### Task `1.4.4` — Transport, app & config hardening
+- **Files touched:** `src/systems/transport/**`, `src/systems/config/**`, `src/app/**`, `include/user/**`, `app/main.cpp`, `config/app.json`, `tests/cpp/**`.
+- **Steps:**
+  1. Cross-site protection: mutating requests need an explicit supported `Content-Type` (also when the body is empty); if `Origin` is present it must match `Host`; reject `Sec-Fetch-Site: cross-site`; the same Origin check on `/ws`. Accept `Host` only when it is an IP literal, `localhost`, or in the new `allowed_hosts` config array / `LIFT_LAB_ALLOWED_HOSTS` (comma-separated); this stops DNS rebinding.
+  2. Run request handling (bus calls, file reads) on a bounded worker pool, not the I/O threads; post responses back to the session strand; convert handler exceptions to `500`; join cleanly on stop.
+  3. Set a fresh deadline before each response write. Bound the WebSocket write queue and close on overflow.
+  4. Route on raw path segments and percent-decode each segment afterwards, so IDs containing `/` work. `5xx` bodies carry a generic message plus request ID; details go to stderr. Do not serve `*.map`.
+  5. Stop transport before the bus. Resolve `migrations`, the seed file, and relative config paths from the app root (parent of the config directory) instead of the working directory. On config reload keep the running values of restart-only keys, so pending restarts stay reported.
+- **Tests:** A regression test per step; `debug`, `asan`, `tsan`, `lint_cpp`.
+- **Depends on:** `1.4.2`.
+
+### Task `1.4.5` — Store, client & offline cache correctness
+- **Files touched:** `ui/src/api/**`, `ui/src/stores/catalogStore.ts`, `ui/src/storage/db.ts`, `ui/biome.json`, `ui/tests/catalog_contract.test.ts`, `ui/tests/catalog_store.test.ts`.
+- **Steps:**
+  1. Map the shared contract, including `version_conflict` as its own error code and `kept_newer`.
+  2. A partial program list must never be marked ready or written to Dexie; merge single programs into the cached list. Persist the catalog only from a complete, archived-inclusive load.
+  3. Drop out-of-date responses (per-resource sequence); a load in flight when a mutation commits must not overwrite it; count concurrent mutations instead of a boolean.
+  4. Encoding errors return a typed error and always release `mutating` and `previewLoading`.
+  5. Fall back to Dexie on network errors, timeouts, and gateway failures (`502`/`503`/`504`), labelled as cached; `loadProgram` falls back too. Clear `previewError` after a successful save. Honour `api_base_path`.
+  6. Restrict generated-proto imports to `src/api/**` for all of `src/**`.
+- **Tests:** Store tests against `fake-indexeddb` for each step.
+- **Depends on:** `1.4.2`, `1.4.3`.
+
+### Task `1.4.6` — Program builder & registry UX
+- **Files touched:** `ui/src/components/**`, `ui/src/routes/programs*.tsx`, `ui/src/routes/registry.tsx`, `ui/src/routes/index.tsx`, `ui/tests/program_builder.test.tsx`, `ui/tests/registry_view.test.tsx`, `ui/tests/e2e/phase1_desktop_authoring.spec.ts`, `tests/stage_1_4_user_test.md`.
+- **Steps:**
+  1. Unsaved changes: confirm before leaving by link, Back, Hide, Cancel, reload, or tab close. Advance is unavailable while there are unsaved changes, with the reason shown.
+  2. On a program version conflict keep the draft on screen and offer "Load latest" (discards the draft after confirmation); never overwrite silently. When `kept_newer` is returned, say that a newer version was kept and show it.
+  3. Number fields hold the raw text while typing and validate on blur and submit; editing min reps never rewrites max reps while typing. Enforce the shared bounds.
+  4. Superset rule: allow an incomplete superset while drafting, block saving with a clear message, and delay the server preview until it is valid.
+  5. "No setup profile" stays none after saving. New mesocycles start with `benchmark_discontinuous = false`. Show the current cycle number and a list of past cycles with their dates.
+  6. Weight inputs follow the selected unit and convert to stored kg without drift when nothing was edited.
+  7. Form errors link to their fields (`aria-invalid`, `aria-describedby`) and focus moves to the first. Inputs are ≥ 16 px on phones. The preview is not re-requested for unrelated edits. A cached or failed catalog is shown as such on the program page. Remove the unused placeholder views.
+- **Tests:** Interaction tests (not static markup) per step. E2E: archive and restore, a rejected save, two-tab conflict, full cycle loop to cycle 2, offline registry and programs marked as cached.
+- **Depends on:** `1.4.5`.
+
+---
+
 # Phase 2 — Offline Phone Execution, Skipped Days & Append-Only Sync *(Gym-Ready Milestone)*
 
 **Phase Goal:** Deliver a complete, rock-solid offline phone gym tracker—pre-session hydration, focus-locked accordion cards, unified superset cards, single-button Rest/Rep timer, read-only swipeable history lookback, two-tier notes, on-the-fly swaps, skipped-day/muscle-group adjustments with frequency guardrails, and conflict-free append-only sync back to the home server.

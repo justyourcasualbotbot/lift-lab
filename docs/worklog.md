@@ -403,3 +403,34 @@
 - **Canonical Spec Sync & Workflow/Memory-Guard Alignment (`2026-12-19` / `2026-12-25`):**
   - Synced all 5 project tech specs in `docs/` (`base_tech_spec.md`, `cpp23_tech_spec.md`, `system_architecture_spec.md`, `typescript_tech_spec.md`, `web_ui_tech_spec.md`) and aligned `docs/testing_spec.md`, `docs/project_plan.md`, `docs/agent_workflow.md`, `README.md`, `tests/stage_*_user_test.md`, `.dockerignore`, `deploy/Dockerfile.runtime`, `deploy/compose.yaml`, and `.github/workflows/ci-deep.yml` for: (1) `~/skills/global/AGENTS.md` model routing & cross-model review rules; (2) `memory-guard` (`memguard`) + explicit Docker `--resource memory=...` / `--memory` / `mem_limit` / `CMAKE_BUILD_PARALLEL_LEVEL` caps + `.dockerignore`; (3) optional Gate 3.5 External Review (`external-code-review`) & Gate 4A/4B cold-reader deliverable-doc checks (without re-running automated Gate 1–3 suites); (4) `web_ui_tech_spec.md` §10.6 6-band D22 Multi-Display Contract & `/ui-design-blueprint` ahead of Phases 2–5 UI stages; and (5) `docs/git_workflow.md` §7 Lead-only `main` merge authority.
 - **Current Gate Status:** **Stage `1.3` / Phase 1 Gate 4A PASSED (`2026-12-10` pre-sync baseline) — awaiting Gate 4B lead sign-off** (and lead decision on whether to run the post-sync Gate-4A delta — optional Gate 3.5 `run`/`skip`, D22 Classes `1, 2, 3a, 3b, 5` resize spot-checks, and cold-reader doc check — or proceed directly to Gate 4B sign-off, Phase 1 PR `dev → main`, and `phase/1` tag).
+
+---
+
+## Stage `1.4` Opened — Pre-Phase-2 Audit Remediation (`2026-12-26`)
+
+- **Trigger:** Full read-only audit of `dev @ 95030dc` (main agent + two Neon `xhigh` auditors), with the main defects reproduced on scratch data. The lead instructed that every finding is fixed before Phase 2.
+- **Scope & briefs:** `docs/project_plan.md` Stage `1.4`, tasks `1.4.1`–`1.4.6`.
+- **Lead decisions:** new `Mesocycle` per cycle, linked by program and `cycle_number`; stale `Program` saves rejected, newest wins for notes, profiles, and overlays; a superset is 2+ consecutive exercises.
+- **Correction:** CI Deep Gate has never been green (4 of 4 runs failed): in the last three every listed job passed but the reusable Fast Gate never started.
+
+---
+
+### Task `1.4.1` — Deployment, CI & Dev Scripts (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.1.md`
+- **Deliverables:** LAN HTTPS works (certificate issued for the required `LIFT_LAB_LAN_HOST`, `default_sni` for clients that connect by IP); CSP, no HSTS; read-only containers without capabilities, root-owned `/app`, no source maps, pinned images; separate CI concurrency groups so the Fast Gate runs inside the Deep Gate; runtime image booted in CI; dev scripts joined by the `lift-lab-dev` network; `README.md` and `docs/services.md` corrected.
+- **Self-Verify:** **PASS** — TLS verified against the exported root by IP and hostname; zero CSP errors in Chromium; `actionlint` clean. The CI fix still needs a GitHub run.
+
+---
+
+### Task `1.4.2` — Data Integrity: Persistence, Catalog & Core (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.2.md` (error codes, field paths, contract)
+- **Deliverables:** `Program.version` compare-and-set (`409 version_conflict`, migration `0002`); new `Mesocycle` row per cycle with full history in the API and export; newest-wins writes with `kept_newer`; edited seed entries no longer stop startup (append-only row kept, conflict reported); archived and effective-name filtering; reference checks; superset rule and bounds in `lift_core`; WAL and migration-directory checks; sanitizer timeouts.
+- **Self-Verify:** **PASS** — `debug` `68/68`, `wasm` build, `lint_cpp`. Sanitizers run at Gate 3.
+- **Carried into `1.4.4`:** a save that omits or replaces the active mesocycle must be rejected.
+
+---
+
+### Task `1.4.3` — Service Worker & UI Test Foundation (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.3.md`
+- **Deliverables:** content-hashed cache per build with all-or-nothing install; live data never intercepted; "Update ready" banner with unsaved-changes guard (`ui/src/pwa/unsavedChanges.ts`); sticky header, `dvh`, contrast and preference fixes; Testing Library, `jsdom`, and `fake-indexeddb` pinned.
+- **Self-Verify:** **PASS** — unit `66/66`; E2E `20/20` including a two-build deploy test; bundle `193.38 KiB`.
