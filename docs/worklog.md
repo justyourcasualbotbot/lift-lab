@@ -493,4 +493,12 @@
 - **Cross-model review (Neon `high`, read-only):** 1 blocker, 4 major, 4 minor. Eight fixed by the main agent: mainly, a reconnect after a failed "Load latest" could have replaced an unsaved draft (regression test confirmed failing without the fix); a check cut off by sleep or a network change no longer counts as offline; only replies marked by the server count as answers; `/health` is proxied in `vite dev`. One not confirmed: the order dropdown keeps keyboard focus in Chromium, now covered by E2E.
 - **Checks:** `lint_ui`; UI unit `183/183`; Playwright E2E `44/44`. No server code changed.
 - **Carried into Phase 2:** the workout sync route must refuse a session whose mesocycle does not exist, or a late upload could leave history for a deleted program.
-- **Status:** merge waits for lead sign-off.
+- **CI on `6071f68`:** Fast Gate and Deep Gate green (11 of 11 Deep Gate jobs).
+
+---
+
+## Phase 1 Closed (`2026-12-26`)
+
+- **Gate 4B:** **PASS** — the lead repeated the hand test after the third round of notes (numbering, "Order in Superset", offline label, reconnect on the phone) and signed off. This also closes Stage `1.3` Gate 4B and Stage `1.4`.
+- **Merge:** the lead merged PR #2 (`dev` → `main`) as `27b552b`.
+- **Next:** Phase 2, Stage `2.1`, in a new thread. Read "Carried into Phase 2" in the Stage `1.4` entry above first.
