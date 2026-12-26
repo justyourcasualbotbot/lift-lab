@@ -502,3 +502,18 @@
 - **Gate 4B:** **PASS** — the lead repeated the hand test after the third round of notes (numbering, "Order in Superset", offline label, reconnect on the phone) and signed off. This also closes Stage `1.3` Gate 4B and Stage `1.4`.
 - **Merge:** the lead merged PR #2 (`dev` → `main`) as `27b552b`.
 - **Next:** Phase 2, Stage `2.1`, in a new thread. Read "Carried into Phase 2" in the Stage `1.4` entry above first.
+
+---
+
+## Stage `2.1` Opened (`2026-12-27`)
+
+- **Briefs corrected before dispatch** (`docs/project_plan.md` Stage `2.1`), after checking them against the code:
+  - `CMakeLists.txt` lists the generated Protobuf sources by hand; Task `2.1.1` now adds the new file, plus a size test.
+  - The old Task `2.1.2` assumed an append-only ledger. `persistence` overwrites a session saved twice, does not check its mesocycle, and cannot store a skipped day. The task is split: `2.1.2` persistence ledger, `2.1.3` `session_sync` and routes. Later tasks now depend on `2.1.3`.
+  - Metadata merging follows lead decision D-B (newest whole row wins), not "per field".
+  - New shared contract: result per uploaded item, `mesocycle_not_found` for a deleted program (carried over from Stage `1.4`, with a test), unknown exercises refused, history trimmed first when the download is too large.
+  - E2E paths in later phases corrected from `ui/e2e/` to `ui/tests/e2e/`.
+- **Lead decisions (`2026-12-27`):**
+  - D-D: with several active programs, the lifter picks one on the phone.
+  - D-E: training days rotate in order; rest days are not tracked; workout and skip dates are kept for trends.
+- **Models while Gemini is unavailable (lead, `2026-12-27`):** Git and GitHub writes: Sonnet 5.6 `medium`. Code written by Sonnet: reviewed by a fresh Opus 5.6 `high`. Code written by Opus: reviewed by a fresh Opus 5.6 `high` and an external review on a temporary branch.

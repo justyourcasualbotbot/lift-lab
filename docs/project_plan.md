@@ -515,47 +515,82 @@
 
 ## Stage 2.1 — `session_sync` System & Protobuf Sync Protocol
 
-- **Stage ID:** `2.1`
-- **Goal:** Implement pre-session hydration packing, idempotent append-only session/schedule-adjustment ingestion, and LWW metadata merging on the C++23 backend.
-- **Delivers:** `schemas/proto/sync_api.proto`, `session_sync` system wired into `transport`, payload-size & idempotency verification.
-- **Depends on:** `1.3` (Phase 1 closed).
-- **Stage context:**
-  - Hydration bundle packs: active program & next scheduled split days, resolved active exercise registry (for swaps), equipment setup profiles, active pinned notes, sliding window of last $X$ sessions (`default 6`) per scheduled exercise + last $Y$ (`default 2`) for same-muscle swap candidates, current `MuscleGroupBalanceState`, and placeholder `MicroPolicyArtifact` slot.
-  - Hydration bundle typical size budget: `< 250 KB` target (`≤ 512 KB` CI ceiling); single live set delta `≤ 1 KB` hard cap.
-  - Session ingestion is strictly idempotent by client-generated UUIDv7 `session_id`; `ScheduleAdjustment` (`skipped_day | muscle_group_override`) updates `MuscleGroupBalanceState` without fabricating zero-set workouts.
-  - Pinned notes & equipment profile deltas merge via per-field LWW with version counters.
+- **Stage ID:** `2.1` *(brief corrected `2026-12-27` against the code after Stage `1.4`; the former Task `2.1.2` is split into `2.1.2` and `2.1.3`)*
+- **Goal:** Implement pre-session hydration packing, idempotent append-only session/schedule-adjustment ingestion, and newest-wins metadata merging on the C++23 backend.
+- **Delivers:** `schemas/proto/sync_api.proto`, append-only workout ledger in `persistence`, `session_sync` system wired into `transport`, payload-size & idempotency verification, `tests/stage_2_1_user_test.md`.
+- **Depends on:** `1.4` (Phase 1 closed).
+- **State of the code this stage starts from:**
+  - `persistence` has the tables (`workout_sessions`, `performed_*`, `session_log_notes`, `schedule_adjustments`), but `SaveWorkoutSession` **overwrites** a stored session, checks no mesocycle, and no command stores a `ScheduleAdjustment`. No route uses it yet.
+  - `compute_rolling_7d_balance` fails as a whole when one session names an unknown exercise, so such a session must never be stored.
+  - The core ↔ Protobuf mapping and the response helpers are private to `src/systems/transport/routes_catalog.cpp`; there is no mapping for sessions or adjustments.
+- **Lead decisions:**
+  - **D-D Program for the phone (`2026-12-27`):** Several programs can be `active` at once (it is the default for a new program). When more than one is active, the lifter picks one on the phone; the choice is remembered on the phone and only that program is downloaded.
+  - **D-E Next training day (`2026-12-27`):** Split days rotate by `day_index`, not by weekday, as described under "Next day". Rest days are not tracked for now: the next workout is the one after the workout just finished. The date of every workout and of every skipped day is kept, so later policies can follow progress and trends from what the lifter really did.
+- **Shared contract (binding on every task):**
+  - **Routes:** `POST /api/v1/sync/hydrate` (`HydrationRequest` → `HydrationBundle`) and `POST /api/v1/sync/upload` (`IngestSessionBundleRequest` → `IngestSessionBundleResponse`). Existing `/api/v1` rules apply (Host, Origin, `Content-Type`, tenant check). Request-level errors use the existing `CatalogApiErrorResponse` envelope.
+  - **Hydration content:** the chosen active program with all split days and its active mesocycle, `next_split_day_id`, master exercises, overlays (archived included, so old history keeps its names), equipment profiles, active pinned notes, muscle groups, exercise history, current `MuscleGroupBalanceState`, `hydration_epoch` (server time), and an optional `MicroPolicyArtifact` (absent until Phase 3).
+  - **Program choice (D-D):** the request has `optional program_id`; the bundle lists every active program (`program_id`, `name`). Without a usable `program_id`, a single active program is used; with none or several, the bundle has no program and still succeeds with everything else. A program without an active mesocycle is returned without `next_split_day_id`.
+  - **Next day (D-E):** look at the newest session or `skipped_day` of the active mesocycle (by `started_at` / `created_at`). After a session, or a skip with `skip_and_continue` or `redistribute_undertrained`, the next day is the following one by `day_index`, wrapping to the first. After `shift_schedule` it is the skipped day again. `muscle_group_override` does not move it. With no record, or when that day no longer exists in the program, it is the first day.
+  - **History:** grouped by `actual_exercise_ref_id`, newest first, across all programs and cycles. Each entry has session id, mesocycle id, split day id, phase, start time, the `PerformedExercise`, and its session notes. Limits: `Program.history_window_x` for exercises in the program; `2` for other non-archived exercises that share a primary muscle with them. The server clears IDs a read-only view does not need (`PerformedExercise.session_id`, `PerformedSet.id`, `PerformedSet.performed_exercise_id`).
+  - **Size:** typical bundle (`X = 6`) `< 250 KB` target, `≤ 512 KB` hard ceiling. `history_window_x` may be up to 20, so above the ceiling the server drops the oldest history entries first and sets `history_truncated = true`; it never drops anything else. One `LiveSetDelta` is `≤ 1 KB` (message only; its route comes in Phase 5).
+  - **Upload:** at most 20 sessions, 100 adjustments, and 100 metadata deltas per request, else `400`. Every item is stored on its own and gets one result (`id`, status, code, message), in request order. Status: `stored`, `already_stored`, `kept_newer`, `rejected`.
+  - **Rejected is final, faults are not:** `rejected` means a retry can never succeed. A temporary fault (bus timeout, database error) fails the whole request with `5xx`; the phone keeps its queue and sends everything again.
+  - **Append-only ledger:** the first stored version of a session or adjustment stays. The same `id` with the same content is `already_stored`; with other content it is `rejected`, code `content_conflict`. `sync_status` is ignored in the comparison and stored as `synced`.
+  - **Missing program:** a session or adjustment whose mesocycle does not exist for that user is `rejected`, code `mesocycle_not_found`. The check and the insert are one transaction, so a program delete cannot slip in between. A closed (earlier) mesocycle is accepted. A split day or slot that was since edited away is accepted.
+  - **Session validity:** `completed_at` set and not before `started_at`, at least one performed set, unique child IDs, every set passes `validate_performed_set`, weights within `0–2000 kg`, and `planned`/`actual` exercises exist in the user's catalog (archived ones count). Otherwise `rejected`, code `validation_failed`. A child ID that already belongs to another session is `content_conflict`.
+  - **Metadata:** `PinnedNote` and `EquipmentSetupProfile` deltas go through the existing `catalog_program` upserts. The newest whole row wins, newer meaning greater `(version, updated_at)` *(D-B; not per field)*. A dismissed note is sent with status `dismissed`.
+  - **Balance:** never stored; computed by `lift_core` at hydration. A skipped day adds no sets and no session.
 - **Stage gate:**
-  - Gate 1: `scripts/gen_proto.sh`, `scripts/build.sh debug`, `scripts/lint_cpp.sh` clean.
-  - Gate 2: `session_sync` standalone Catch2 tests (idempotency, LWW merge, skipped-day balance update, payload ceilings) pass.
-  - Gate 3: Full-app integration test (LAN hydration `< 500 ms` target / `< 1000 ms` CI, reconnect sync) + `asan`/`tsan` pass.
-  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_2_1_user_test.md`) → **Gate 4B** (lead verifies hydration pack, idempotent upload, LWW merge, and payload budgets before Stage `2.2`).
+  - Gate 1: `scripts/gen_proto.sh`, `scripts/build.sh debug`, `scripts/build.sh wasm`, `scripts/lint_cpp.sh`, `scripts/lint_ui.sh` clean.
+  - Gate 2: `persistence` ledger tests and `session_sync` standalone Catch2 tests (idempotency, conflicts, newest-wins merge, next day, skipped-day balance, payload ceilings) pass.
+  - Gate 3: Full-app integration test (hydration `< 500 ms` target / `< 1000 ms` CI, reconnect sync, late upload for a deleted program) + `clang-debug`/`asan`/`tsan` + WASM parity pass.
+  - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_2_1_user_test.md`) → **Gate 4B** (lead verifies hydration pack, idempotent upload, newest-wins merge, and payload budgets before Stage `2.2`).
 
 ### Task `2.1.1`
 - **Goal:** Author `schemas/proto/sync_api.proto` and regenerate C++/TS Protobuf contracts and `docs/api_projection.md`.
-- **Context:** Define `HydrationRequest`, `HydrationBundle`, `IngestSessionBundleRequest`, `IngestSessionBundleResponse`, `MetadataDeltaBatch`, `LiveSetDelta` (asserting serialized size `≤ 1 KB`), and sync status envelopes.
-- **Inputs:** `1.1.1`.
-- **Outputs:** `schemas/proto/sync_api.proto`, updated `docs/api_projection.md`, generated C++/TS proto outputs.
-- **Files touched:** `schemas/proto/sync_api.proto`, `docs/api_projection.md`.
+- **Context:** Implement the messages of the Stage shared contract: `HydrationRequest`, `HydrationBundle` (with history, active-program, and `MicroPolicyArtifact` messages), `IngestSessionBundleRequest`, `IngestSessionBundleResponse`, `MetadataDeltaBatch`, per-item result and status, `LiveSetDelta`. Reuse `domain.proto` entities; change no existing message. Every message has a leading comment (it feeds `docs/api_projection.md`).
+- **Inputs:** `1.1.1`, `1.4.2`.
+- **Outputs:** `schemas/proto/sync_api.proto`, updated `docs/api_projection.md`, generated C++/TS outputs (gitignored), size test.
+- **Files touched:** `schemas/proto/sync_api.proto`, `docs/api_projection.md`, `CMakeLists.txt`, `tests/cpp/sync_contract_test.cpp`.
 - **Steps:**
-  1. Author `schemas/proto/sync_api.proto` covering hydration snapshot, append-only session/schedule-adjustment upload, and LWW metadata deltas.
-  2. Run `scripts/gen_proto.sh` and verify clean diff and build.
-- **Tests:** `scripts/gen_proto.sh && scripts/build.sh debug && scripts/lint_ui.sh`.
-- **Depends on:** `1.3.3`.
-- **Handoff note:** Write `tmp/handoff/2.1.1.md` with exact Protobuf sync message names and size constraints.
+  1. Author `schemas/proto/sync_api.proto`; run `scripts/gen_proto.sh`.
+  2. Add `generated/cpp/sync_api.pb.cc` to `lift_lab_proto` in `CMakeLists.txt` (sources are listed by hand, so the new file is otherwise never compiled).
+  3. Add `tests/cpp/sync_contract_test.cpp`: round trip of each envelope, and a `LiveSetDelta` with UUID IDs, a full target snapshot, and 8 fully filled clusters serializes to `≤ 1024` bytes.
+- **Tests:** `scripts/gen_proto.sh && scripts/build.sh debug && scripts/test.sh debug && scripts/lint_cpp.sh && scripts/lint_ui.sh`.
+- **Depends on:** `1.4.6`.
+- **Handoff note:** Write `tmp/handoff/2.1.1.md` with exact message and field names and measured sizes.
 
 ### Task `2.1.2`
-- **Goal:** Implement `session_sync` C++23 system and wire `/api/v1/sync/hydrate` & `/api/v1/sync/upload` into `transport` and `app_api.cpp`.
-- **Context:** Communicate with `persistence` and `catalog_program` exclusively via bus commands/events. Verify idempotent re-submission, out-of-order LWW resolution, `user_id` isolation, and payload/latency budgets.
-- **Inputs:** `2.1.1`, `1.2.3`.
-- **Outputs:** `src/systems/session_sync/*`, `src/systems/transport/routes_sync.cpp`, updated `src/app/app_api.cpp`, `tests/cpp/session_sync_system_test.cpp`, `tests/cpp/phase2_sync_integration_test.cpp`.
-- **Files touched:** `CMakeLists.txt`, `src/app/app_api.cpp`, `src/systems/session_sync/session_sync_system.hpp`, `src/systems/session_sync/session_sync_system.cpp`, `src/systems/transport/transport_system.cpp`, `src/systems/transport/routes_sync.cpp`, `tests/cpp/session_sync_system_test.cpp`, `tests/cpp/phase2_sync_integration_test.cpp`.
+- **Goal:** Make the workout ledger in `persistence` append-only and add the queries hydration needs.
+- **Context:** No Protobuf and no HTTP in this task. Follow the Stage shared contract for `already_stored`, `content_conflict`, `mesocycle_not_found`, and session validity. Migrations `0001` and `0002` are never edited; add `0003` only if a query needs an index.
+- **Inputs:** `1.4.2`.
+- **Outputs:** updated `persistence`, `lift_core` validator and shared exercise-attribution helper, tests.
+- **Files touched:** `src/systems/persistence/**`, `src/core/lift_core/include/lift_core/validators.hpp`, `src/core/lift_core/include/lift_core/balance.hpp`, `src/core/lift_core/src/validators.cpp`, `src/core/lift_core/src/balance.cpp`, `src/systems/catalog_program/catalog_program_system.cpp` *(use the shared helper only)*, `migrations/0003_*.sql` *(only if needed)*, `tests/cpp/persistence_system_test.cpp`, `tests/cpp/data_integrity_test.cpp`, `tests/cpp/lift_core_domain_test.cpp`.
 - **Steps:**
-  1. Implement `BuildHydrationBundle`, `IngestSessionBundle`, and `MergeMetadataDeltas` in `session_sync` (updating `MuscleGroupBalanceState` via `lift_core`).
-  2. Wire `session_sync` into `app_api.cpp` and add Protobuf routes in `routes_sync.cpp`.
-  3. Write Catch2 standalone & integration tests asserting idempotency, LWW merge, skipped-day handling, hydration latency (`< 1000 ms` CI), and payload ceilings (`≤ 512 KB` hydration, `≤ 1 KB` single-set delta).
-- **Tests:** `scripts/build.sh debug && scripts/test.sh debug && scripts/test.sh integration && scripts/test.sh asan && scripts/test.sh tsan`.
-- **Depends on:** `2.1.1`.
-- **Handoff note:** Write `tmp/handoff/2.1.2.md` with exact sync HTTP routes and hydration response fields.
+  1. Replace `SaveWorkoutSession` with `AppendWorkoutSession` and add `AppendScheduleAdjustment`. Each reply says whether the row was inserted or already there. Mesocycle check, comparison, and insert share one transaction. A child-ID clash is a content conflict, not a database error.
+  2. Add the hydration queries: newest `N` performed exercises per exercise (`N` per exercise from the caller) with session header and notes, the newest session holding a working set for each exercise (for `days_since_last_hit`), and the newest session and `skipped_day` of a mesocycle.
+  3. Add `validate_workout_session` to `lift_core`, and move the master-plus-overlay attribution merge there so `catalog_program` and `session_sync` use one rule.
+  4. Give the existing session tests real mesocycles; the 1-year budget test keeps its limits.
+- **Tests:** one regression test per rule that fails on the old code, `user_id` isolation, and an append racing a program delete. `scripts/build.sh debug && scripts/test.sh debug && scripts/build.sh wasm && scripts/lint_cpp.sh`.
+- **Depends on:** `1.4.6`. *(Runs after `2.1.1` in the shared checkout: both build the same tree.)*
+- **Handoff note:** Write `tmp/handoff/2.1.2.md` with the new bus requests, replies, and error codes.
+
+### Task `2.1.3`
+- **Goal:** Implement the `session_sync` C++23 system and wire `/api/v1/sync/hydrate` & `/api/v1/sync/upload` into `transport` and `app_api.cpp`.
+- **Context:** Communicates with `persistence` and `catalog_program` only through the bus. The history limit for swap candidates is a `SessionSyncOptions` value (default `2`), not a config key. Each bus call has a 2 s timeout.
+- **Inputs:** `2.1.1`, `2.1.2`, `1.4.4`.
+- **Outputs:** `src/systems/session_sync/*`, `src/systems/transport/routes_sync.*`, shared transport mapping, updated `src/app/app_api.cpp`, tests, stage checklist.
+- **Files touched:** `CMakeLists.txt`, `src/app/app_api.cpp`, `src/systems/session_sync/session_sync_types.hpp`, `src/systems/session_sync/session_sync_system.hpp`, `src/systems/session_sync/session_sync_system.cpp`, `src/systems/transport/routes_sync.hpp`, `src/systems/transport/routes_sync.cpp`, `src/systems/transport/routes_catalog.hpp`, `src/systems/transport/routes_catalog.cpp`, `src/systems/transport/api_response.hpp`, `src/systems/transport/api_response.cpp`, `src/systems/transport/proto_mapping.hpp`, `src/systems/transport/proto_mapping.cpp`, `src/systems/transport/transport_system.cpp`, `tests/cpp/session_sync_system_test.cpp`, `tests/cpp/phase2_sync_integration_test.cpp`, `tests/stage_2_1_user_test.md`.
+- **Steps:**
+  1. Move the core ↔ Protobuf mapping and the response helpers out of `routes_catalog.cpp` into `proto_mapping.*` and `api_response.*` without changing behaviour; add mappings for sessions, adjustments, and hydration.
+  2. Implement `BuildHydrationBundle`, `IngestSessionBundle`, and `MergeMetadataDeltas` in `session_sync`. Size trimming uses the real serialized Protobuf size.
+  3. Register `session_sync` in `app_api.cpp` (start after `catalog_program`, stop before it, counted in health), add `session_sync_types.hpp` to the `user_types.h` header list, and dispatch `/api/v1/sync/*`.
+  4. Standalone tests against a simulated bus, and integration tests on the real server: retry after a lost response, conflicting content, newest-wins merge, skipped day without a fake workout, next-day rule, `user_id` isolation, a session with an unknown exercise refused while hydration keeps working, latency, and payload ceilings.
+  5. **Deleted program:** author a program, delete it, upload a session and an adjustment for it. Both are `rejected` with `mesocycle_not_found`, nothing is stored, and other items in the same request are stored.
+  6. Write `tests/stage_2_1_user_test.md`.
+- **Tests:** `scripts/build.sh debug && scripts/test.sh debug && scripts/test.sh integration && scripts/test.sh asan && scripts/test.sh tsan && scripts/lint_cpp.sh`.
+- **Depends on:** `2.1.1`, `2.1.2`.
+- **Handoff note:** Write `tmp/handoff/2.1.3.md` with exact sync HTTP routes, hydration response fields, and result codes.
 
 ---
 
@@ -612,7 +647,7 @@
 - **Stage ID:** `2.3`
 - **Goal:** Build the thumb-first offline Phone live execution experience and verify full Airplane-Mode gym logging, visuals, storage/network budgets, and reconnect sync end-to-end.
 - **Delivers:** Complete `/workout/today` UI, Playwright Airplane-Mode mobile E2E + visual/storage/network budget suite, and `tests/stage_2_3_user_test.md` (**Gym-Ready Milestone**).
-- **Depends on:** `2.2`, `2.1.2`.
+- **Depends on:** `2.2`, `2.1.3`.
 - **Stage context:**
   - Active D22 display classes (`testing_spec.md` §3.4.1): **Class 4** `Primary`; **Classes 1** (cap `2560px`), **2, 3a, 3b, 5** `Supported`. Visual reference: `docs/ui-blueprints/workout-today/` (and `/sync`) locked via `/ui-design-blueprint` ahead of `2.3.1`.
   - All primary coarse-pointer controls enforce `≥ 44×44 px` touch targets (`≥ 8 px` spacing), `≥ 16 px` inputs, zero hover-only actions/tooltips, `100dvh`, `env(safe-area-inset-*)`, `overscroll-behavior: contain` on drawers/sheets, `scrollbar-gutter: stable`, `scroll-padding`, Class 5 (`<=500px`) secondary-bar unsticking, and WCAG 2.2 AA contrast in both Light and Dark themes (high-contrast dark gym mode primary). `shell/` owns viewport-class macro layout & transitions; workout views adapt via `@container` + design tokens with viewport-safe Tier-2 clamping.
@@ -628,7 +663,7 @@
 ### Task `2.3.1`
 - **Goal:** Build the Phone `/workout/today` live execution UI (focus-locked cards, unified superset card, inline set/cluster rows, single-button timer, read-only swipe history, skipped-day/muscle-group swap controls, two-tier notes).
 - **Context:** Wires `accordionFsm`, `timerFsm`, `historyLookbackFsm`, and `workoutStore` from Stage 2.2. Must never auto-collapse on final keystroke.
-- **Inputs:** `2.2.1`, `2.2.2`, `2.1.2`.
+- **Inputs:** `2.2.1`, `2.2.2`, `2.1.3`.
 - **Outputs:** `ui/src/routes/workout.today.tsx`, `ui/src/components/workout/*`, `ui/tests/workout_today_view.test.tsx`.
 - **Files touched:** `ui/src/routes/workout.today.tsx`, `ui/src/components/workout/SessionHeader.tsx`, `ui/src/components/workout/SkipOrSwapMuscleDrawer.tsx`, `ui/src/components/workout/ExerciseAccordionCard.tsx`, `ui/src/components/workout/SupersetAccordionCard.tsx`, `ui/src/components/workout/InlineSetRow.tsx`, `ui/src/components/workout/RestRepTimerBar.tsx`, `ui/src/components/workout/HistoryLookbackCarousel.tsx`, `ui/src/components/workout/ExerciseOverflowSheet.tsx`, `ui/tests/workout_today_view.test.tsx`.
 - **Steps:**
@@ -637,15 +672,15 @@
   3. Build `InlineSetRow` (weight, reps, RIR, failure marker, inline intensifier cluster chips), `RestRepTimerBar` (single-button + opt-out toggle), and `HistoryLookbackCarousel` (CSS scroll-snap, strictly read-only, phase badge, one-tap `"Back to Today"`).
   4. Write Vitest L2 tests covering every FSM invariant, four UX states, tight/wide `@container` extremes, narrow-viewport error/banner wrapping, and set-entry interaction latency (`< 32 ms`).
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit`.
-- **Depends on:** `2.2.1`, `2.2.2`, `2.1.2`.
+- **Depends on:** `2.2.1`, `2.2.2`, `2.1.3`.
 - **Handoff note:** Write `tmp/handoff/2.3.1.md` with mobile test selectors and offline smoke flow.
 
 ### Task `2.3.2`
 - **Goal:** Author Playwright L3 Airplane-Mode offline PWA E2E suite (functionality, Light/Dark visuals, IndexedDB & network transfer budgets) and `tests/stage_2_3_user_test.md`.
 - **Context:** Runs against the live C++23 server. Verifies full offline gym workflow including browser reload while offline and reconnect sync back to Desktop views.
 - **Inputs:** `2.3.1`.
-- **Outputs:** `ui/e2e/phase2_offline_gym.spec.ts`, `tests/stage_2_3_user_test.md`.
-- **Files touched:** `ui/e2e/phase2_offline_gym.spec.ts`, `tests/stage_2_3_user_test.md`.
+- **Outputs:** `ui/tests/e2e/phase2_offline_gym.spec.ts`, `tests/stage_2_3_user_test.md`.
+- **Files touched:** `ui/tests/e2e/phase2_offline_gym.spec.ts`, `tests/stage_2_3_user_test.md`.
 - **Steps:**
   1. Write Playwright E2E spec: seed/author program on Desktop → hydrate on `390×844` mobile context → switch context offline → execute standard + superset + dropset + timer + swipe read-only history + swap + skipped-day/note → reload offline (verify durability) → go online → sync → verify session & muscle balance on server.
   2. Add Light/Dark **D22 Viewport Min/Max & Transition Matrix** assertions (`testing_spec.md` §3.4.1: min/max bounds of Classes `1, 2, 3a, 3b, 4, 5` + programmatic cross-class resize & portrait↔landscape transitions verifying zero overflow, `≥ 44×44 px` touch targets, `≥ 16 px` inputs, reachable `360px` bottom sheets, and preserved active card/timer/unsaved set inputs), IndexedDB (`≤ 10 MB`), and transfer-byte assertions.
@@ -693,7 +728,7 @@
 ### Task `3.1.2`
 - **Goal:** Implement the `adaptive_engine` C++23 system (deterministic Macro Policy, HITL Recommendation generator, `MicroPolicyArtifact` compiler) and wire it into `session_sync`, `transport`, and `app_api.cpp`.
 - **Context:** Triggered via bus events (`SessionSynced`, `ScheduleAdjustmentPersisted`); emits `PrescriptionsGenerated`, `MicroPolicyCompiled` (`≤ 50 KB`), `MuscleGroupBalanceUpdated`, `MuscleGroupGuardrailTriggered`, and advisory `RecommendationProposed` (never auto-mutating `Program`).
-- **Inputs:** `3.1.1`, `2.1.2`.
+- **Inputs:** `3.1.1`, `2.1.3`.
 - **Outputs:** `src/systems/adaptive_engine/*`, `src/systems/transport/routes_adaptive.cpp`, updated `src/app/app_api.cpp` & `src/systems/session_sync/session_sync_system.cpp`, `tests/cpp/adaptive_engine_system_test.cpp`.
 - **Files touched:** `CMakeLists.txt`, `src/app/app_api.cpp`, `src/systems/adaptive_engine/adaptive_engine_system.hpp`, `src/systems/adaptive_engine/adaptive_engine_system.cpp`, `src/systems/session_sync/session_sync_system.cpp`, `src/systems/transport/transport_system.cpp`, `src/systems/transport/routes_adaptive.cpp`, `tests/cpp/adaptive_engine_system_test.cpp`.
 - **Steps:**
@@ -740,8 +775,8 @@
 - **Goal:** Build Desktop `/analytics` (`uPlot` multi-series charts + Tailwind balance widgets) and `/recommendations` (HITL approval queue), Playwright L3 tests, and `tests/stage_3_2_user_test.md`.
 - **Context:** Runs in parallel with `3.2.1`. HITL approvals use pessimistic updates (`ResolveRecommendation` → `ApplyApprovedRecommendation`).
 - **Inputs:** `3.1.2`, `1.3.1`.
-- **Outputs:** `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/src/components/charts/UPlotTimeSeries.tsx`, `ui/src/components/analytics/*`, `ui/e2e/phase3_progression_analytics.spec.ts`, `tests/stage_3_2_user_test.md`.
-- **Files touched:** `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/src/components/charts/UPlotTimeSeries.tsx`, `ui/src/components/analytics/BenchmarkDeltaCard.tsx`, `ui/src/components/analytics/RecommendationQueue.tsx`, `ui/tests/analytics_hitl.test.tsx`, `ui/e2e/phase3_progression_analytics.spec.ts`, `tests/stage_3_2_user_test.md`.
+- **Outputs:** `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/src/components/charts/UPlotTimeSeries.tsx`, `ui/src/components/analytics/*`, `ui/tests/e2e/phase3_progression_analytics.spec.ts`, `tests/stage_3_2_user_test.md`.
+- **Files touched:** `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/src/components/charts/UPlotTimeSeries.tsx`, `ui/src/components/analytics/BenchmarkDeltaCard.tsx`, `ui/src/components/analytics/RecommendationQueue.tsx`, `ui/tests/analytics_hitl.test.tsx`, `ui/tests/e2e/phase3_progression_analytics.spec.ts`, `tests/stage_3_2_user_test.md`.
 - **Steps:**
   1. Build themed `UPlotTimeSeries.tsx` (syncing Tailwind Light/Dark CSS tokens, shaded mesocycle phase bands, synchronized crosshairs across e1RM, volume, and `avg_rep_time`).
   2. Build `BenchmarkDeltaCard` and `RecommendationQueue` (`Accept | Reject | Defer` with evidence summary and inline error/retry).
@@ -818,8 +853,8 @@
 - **Goal:** Add residual confidence/shadow-mode transparency panels, load-weighted muscle-group balance cards, and `residual_blending_enabled` config toggle to Desktop UI + `tests/stage_4_2_user_test.md`.
 - **Context:** Reuse `UPlotTimeSeries` and custom Tailwind meters; verify all 4 UX states and Light/Dark visuals.
 - **Inputs:** `4.1.2`, `3.2.2`.
-- **Outputs:** `ui/src/components/analytics/AdaptiveStatusPanel.tsx`, updated `ui/src/routes/analytics.tsx` & `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/e2e/phase4_adaptive.spec.ts`, `tests/stage_4_2_user_test.md`.
-- **Files touched:** `ui/src/components/analytics/AdaptiveStatusPanel.tsx`, `ui/src/routes/analytics.tsx`, `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/tests/adaptive_panel.test.tsx`, `ui/e2e/phase4_adaptive.spec.ts`, `tests/stage_4_2_user_test.md`.
+- **Outputs:** `ui/src/components/analytics/AdaptiveStatusPanel.tsx`, updated `ui/src/routes/analytics.tsx` & `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/tests/e2e/phase4_adaptive.spec.ts`, `tests/stage_4_2_user_test.md`.
+- **Files touched:** `ui/src/components/analytics/AdaptiveStatusPanel.tsx`, `ui/src/routes/analytics.tsx`, `ui/src/components/programs/MuscleBalanceStrip.tsx`, `ui/tests/adaptive_panel.test.tsx`, `ui/tests/e2e/phase4_adaptive.spec.ts`, `tests/stage_4_2_user_test.md`.
 - **Steps:**
   1. Build `AdaptiveStatusPanel` displaying per-exercise $\alpha(n, \sigma^2)$, shadow-mode evaluation status, Benchmark cycle score, and `residual_blending_enabled` toggle.
   2. Extend `MuscleBalanceStrip` to display optional load-weighted fatigue bars alongside frequency and effective sets.
@@ -852,9 +887,9 @@
 ### Task `5.1.1`
 - **Goal:** Implement live WebSocket Protobuf set-delta sync, `token_session` auth middleware, automated SQLite backup/export, Tailscale Caddy config, and multi-user isolation/hardening tests.
 - **Context:** Verify live Desktop analytics update on incoming phone set deltas and seamless offline fallback on socket drop.
-- **Inputs:** `4.2.1`, `2.1.2`.
-- **Outputs:** `src/systems/transport/ws_sync_handler.cpp`, `src/systems/transport/auth_middleware.cpp`, `ui/src/sync/liveWsClient.ts`, `deploy/Caddyfile.tailscale`, `tests/cpp/hardening_and_backup_test.cpp`, `ui/e2e/phase5_live_sync.spec.ts`.
-- **Files touched:** `src/systems/transport/ws_sync_handler.cpp`, `src/systems/transport/auth_middleware.cpp`, `src/systems/transport/transport_system.cpp`, `src/systems/session_sync/session_sync_system.cpp`, `src/systems/persistence/persistence_system.cpp`, `ui/src/sync/liveWsClient.ts`, `ui/src/sync/syncEngine.ts`, `deploy/Caddyfile.tailscale`, `tests/cpp/hardening_and_backup_test.cpp`, `ui/e2e/phase5_live_sync.spec.ts`.
+- **Inputs:** `4.2.1`, `2.1.3`.
+- **Outputs:** `src/systems/transport/ws_sync_handler.cpp`, `src/systems/transport/auth_middleware.cpp`, `ui/src/sync/liveWsClient.ts`, `deploy/Caddyfile.tailscale`, `tests/cpp/hardening_and_backup_test.cpp`, `ui/tests/e2e/phase5_live_sync.spec.ts`.
+- **Files touched:** `src/systems/transport/ws_sync_handler.cpp`, `src/systems/transport/auth_middleware.cpp`, `src/systems/transport/transport_system.cpp`, `src/systems/session_sync/session_sync_system.cpp`, `src/systems/persistence/persistence_system.cpp`, `ui/src/sync/liveWsClient.ts`, `ui/src/sync/syncEngine.ts`, `deploy/Caddyfile.tailscale`, `tests/cpp/hardening_and_backup_test.cpp`, `ui/tests/e2e/phase5_live_sync.spec.ts`.
 - **Steps:**
   1. Implement `IngestLiveSetDelta` & WebSocket event broadcast (`LiveSetDeltaAccepted`) plus `liveWsClient.ts` with automatic disconnect→stale-indicator→reconnect→re-snapshot lifecycle.
   2. Implement `token_session` auth middleware (HTTP-only cookie + in-memory token), automated SQLite online backup + JSON/CSV export, and `deploy/Caddyfile.tailscale`.
@@ -880,8 +915,8 @@
 - **Goal:** Build mobile-friendly authoring wizards, bottom sheets, and analytics/HITL cards for phone-only users + full Playwright D22 multi-display parity suite and `tests/stage_5_2_user_test.md`.
 - **Context:** `shell/` owns orientation-aware D22 macro transitions (`1, 2, 3a, 3b, 4, 5`) while `views/` & `ui-kit/` adapt via `@container` (no raw `< 768 px` width-only checks inside components); desktop layouts remain unchanged at Classes `1–2` while Class `4` renders guided step wizards and `85dvh` bottom sheets wired to the same stores with state preservation across class crossings.
 - **Inputs:** `5.1.1`, `1.3.2`, `1.3.3`, `3.2.2`, `4.2.1`.
-- **Outputs:** `ui/src/components/mobile/*`, responsive updates to `ui/src/routes/{programs,registry,analytics,recommendations}.tsx`, `ui/e2e/phase5_mobile_parity.spec.ts`, `tests/stage_5_2_user_test.md`.
-- **Files touched:** `ui/src/components/mobile/MobileProgramWizard.tsx`, `ui/src/components/mobile/MobileRegistrySheet.tsx`, `ui/src/components/mobile/MobileAnalyticsDeck.tsx`, `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/routes/registry.tsx`, `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/e2e/phase5_mobile_parity.spec.ts`, `tests/stage_5_2_user_test.md`.
+- **Outputs:** `ui/src/components/mobile/*`, responsive updates to `ui/src/routes/{programs,registry,analytics,recommendations}.tsx`, `ui/tests/e2e/phase5_mobile_parity.spec.ts`, `tests/stage_5_2_user_test.md`.
+- **Files touched:** `ui/src/components/mobile/MobileProgramWizard.tsx`, `ui/src/components/mobile/MobileRegistrySheet.tsx`, `ui/src/components/mobile/MobileAnalyticsDeck.tsx`, `ui/src/routes/programs.tsx`, `ui/src/routes/programs.$programId.tsx`, `ui/src/routes/registry.tsx`, `ui/src/routes/analytics.tsx`, `ui/src/routes/recommendations.tsx`, `ui/tests/e2e/phase5_mobile_parity.spec.ts`, `tests/stage_5_2_user_test.md`.
 - **Steps:**
   1. Implement `MobileProgramWizard` (step-by-step Goal → Split → Muscle-filtered exercises → Setup Profile drawer → Benchmark), `MobileRegistrySheet`, and `MobileAnalyticsDeck` (touch-scrubbable `uPlot` cards with single-pointer/keyboard fallback + HITL tap actions, `≥ 44×44 px` targets, `≥ 16 px` inputs, `overscroll-behavior: contain`).
   2. Wire orientation-aware D22 shell/container adaptation cleanly across route components without duplicating store logic and with viewport-safe Tier-2 pref clamping.
