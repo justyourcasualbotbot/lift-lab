@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactElement, useState } from "react";
+import { type FormEvent, type ReactElement, useEffect, useRef, useState } from "react";
 import { type CatalogApiError, makeCatalogApiError } from "@/api/errorMap";
 import type {
   FieldValidationIssue,
@@ -6,13 +6,26 @@ import type {
   SecondaryMuscleWeight,
   UserExerciseOverlay,
 } from "@/api/types";
+import { controlClass } from "@/components/forms/classes";
+import { ErrorSummary } from "@/components/forms/ErrorSummary";
+import { describedBy, FieldError, TextField } from "@/components/forms/TextField";
+import { confirmDiscard } from "@/components/guard/discardPrompt";
 import {
   CatalogErrorAlert,
   createClientId,
   useCatalogSelector,
 } from "@/components/registry/formatters";
+import { issueFor, summaryItems, withoutField } from "@/components/registry/registryForm";
+import { setUnsavedChanges, useUnsavedSource } from "@/pwa/unsavedChanges";
 
 const DEFAULT_SECONDARY_VOLUME_WEIGHT = 0.5;
+
+export const CUSTOM_EXERCISE_SOURCE = "registry-custom-exercise";
+
+const FIELD_IDS: Readonly<Record<string, string>> = {
+  "user_exercise_overlay.custom_name": "custom-exercise-name",
+  "user_exercise_overlay.custom_primary_muscle_id": "custom-exercise-primary-muscle",
+};
 
 export interface CustomExerciseFormProps {
   readonly muscleGroups: readonly MuscleGroup[];
@@ -28,6 +41,7 @@ export function CustomExerciseForm({
   onCancel,
 }: CustomExerciseFormProps): ReactElement {
   const upsertUserExerciseOverlay = useCatalogSelector((state) => state.upsertUserExerciseOverlay);
+  const clearMutationError = useCatalogSelector((state) => state.clearMutationError);
   const storeMutating = useCatalogSelector((state) => state.mutating);
 
   const [customName, setCustomName] = useState<string>("");
@@ -37,7 +51,42 @@ export function CustomExerciseForm({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<CatalogApiError | null>(initialError);
 
+  const [keptNewer, setKeptNewer] = useState<boolean>(false);
+  const [nameTouched, setNameTouched] = useState<boolean>(false);
+  const [failures, setFailures] = useState<number>(0);
+  const summaryRef = useRef<HTMLDivElement>(null);
+
   const disabled = submitting || storeMutating;
+
+  useUnsavedSource(
+    CUSTOM_EXERCISE_SOURCE,
+    customName.trim().length > 0 ||
+      customPrimaryMuscleId.length > 0 ||
+      selectedSecondaryIds.length > 0 ||
+      benchmarkEligible,
+  );
+
+  // Focus the first invalid control, else the summary.
+  useEffect(() => {
+    if (failures === 0) {
+      return;
+    }
+    const invalid = document.querySelector<HTMLElement>(
+      '[data-testid="custom-exercise-form"] [aria-invalid="true"]',
+    );
+    (invalid ?? summaryRef.current)?.focus();
+  }, [failures]);
+
+  const nameError =
+    issueFor(formError, "user_exercise_overlay.custom_name") ??
+    (nameTouched && customName.trim().length === 0 ? "Enter a name." : undefined);
+  const muscleError = issueFor(formError, "user_exercise_overlay.custom_primary_muscle_id");
+
+  const handleCancel = async (): Promise<void> => {
+    if (await confirmDiscard(CUSTOM_EXERCISE_SOURCE)) {
+      onCancel?.();
+    }
+  };
 
   const secondaryCandidates = muscleGroups.filter((mg) => mg.id !== customPrimaryMuscleId);
 
@@ -64,7 +113,7 @@ export function CustomExerciseForm({
       fieldErrors.push({
         fieldPath: "user_exercise_overlay.custom_name",
         code: "invalid_field",
-        message: "Exercise name is required.",
+        message: "Enter a name.",
       });
     }
 
@@ -72,7 +121,7 @@ export function CustomExerciseForm({
       fieldErrors.push({
         fieldPath: "user_exercise_overlay.custom_primary_muscle_id",
         code: "invalid_field",
-        message: "Primary muscle group is required.",
+        message: "Pick a primary muscle group.",
       });
     }
 
@@ -80,11 +129,12 @@ export function CustomExerciseForm({
       setFormError(
         makeCatalogApiError({
           code: "INVALID_ARGUMENT",
-          message: fieldErrors[0]?.message ?? "Review the custom exercise fields and retry.",
+          message: "Check the fields below.",
           source: "ui.CustomExerciseForm",
           fieldErrors,
         }),
       );
+      setFailures((value) => value + 1);
       return;
     }
 
@@ -110,10 +160,18 @@ export function CustomExerciseForm({
 
     setSubmitting(true);
     setFormError(null);
+    setKeptNewer(false);
     try {
       const result = await upsertUserExerciseOverlay(overlay);
+      // Shown here, not again in the page banner.
+      clearMutationError();
       if (!result.ok) {
         setFormError(result.error);
+        setFailures((value) => value + 1);
+        return;
+      }
+      if (result.keptNewer === true) {
+        setKeptNewer(true);
         return;
       }
 
@@ -121,7 +179,9 @@ export function CustomExerciseForm({
       setCustomPrimaryMuscleId("");
       setSelectedSecondaryIds([]);
       setBenchmarkEligible(false);
+      setNameTouched(false);
       setFormError(null);
+      setUnsavedChanges(CUSTOM_EXERCISE_SOURCE, false);
       onCreated?.(result.value);
     } finally {
       setSubmitting(false);
@@ -147,7 +207,9 @@ export function CustomExerciseForm({
         {onCancel !== undefined ? (
           <button
             type="button"
-            onClick={onCancel}
+            onClick={() => {
+              void handleCancel();
+            }}
             disabled={submitting}
             className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
           >
@@ -156,13 +218,34 @@ export function CustomExerciseForm({
         ) : null}
       </div>
 
+      {keptNewer ? (
+        <p
+          role="status"
+          data-testid="custom-exercise-kept-newer"
+          className="mt-3 rounded-md border-2 border-warning bg-bg px-3 py-2 text-sm text-text"
+        >
+          A newer version was kept. Your change was not saved. The list shows the newer version.
+        </p>
+      ) : null}
+
       {formError !== null ? (
         <div className="mt-3">
-          <CatalogErrorAlert
-            error={formError}
-            testId="custom-exercise-error"
-            onDismiss={() => setFormError(null)}
-          />
+          {formError.fieldErrors.length > 0 ? (
+            <ErrorSummary
+              ref={summaryRef}
+              testId="custom-exercise-error"
+              title="There is a problem"
+              items={summaryItems(formError.fieldErrors, FIELD_IDS)}
+              requestId={formError.requestId}
+              onDismiss={() => setFormError(null)}
+            />
+          ) : (
+            <CatalogErrorAlert
+              error={formError}
+              testId="custom-exercise-error"
+              onDismiss={() => setFormError(null)}
+            />
+          )}
         </div>
       ) : null}
 
@@ -174,24 +257,23 @@ export function CustomExerciseForm({
         noValidate
       >
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="custom-exercise-name" className="text-xs font-semibold text-text">
-              Exercise Name
-            </label>
-            <input
-              id="custom-exercise-name"
-              data-testid="custom-exercise-name-input"
-              type="text"
-              required
-              value={customName}
-              disabled={disabled}
-              onChange={(event) => setCustomName(event.target.value)}
-              placeholder="e.g. Chest-Supported Single-Arm Row"
-              className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text placeholder:text-text-muted disabled:opacity-60"
-            />
-          </div>
+          <TextField
+            id="custom-exercise-name"
+            testId="custom-exercise-name-input"
+            label="Exercise Name"
+            required
+            value={customName}
+            disabled={disabled}
+            error={nameError}
+            onChange={(value) => {
+              setCustomName(value);
+              setFormError((prev) => withoutField(prev, "user_exercise_overlay.custom_name"));
+            }}
+            onBlur={() => setNameTouched(true)}
+            placeholder="e.g. Chest-Supported Single-Arm Row"
+          />
 
-          <div className="flex flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1">
             <label
               htmlFor="custom-exercise-primary-muscle"
               className="text-xs font-semibold text-text"
@@ -204,8 +286,15 @@ export function CustomExerciseForm({
               required
               value={customPrimaryMuscleId}
               disabled={disabled}
-              onChange={(event) => handlePrimaryMuscleChange(event.target.value)}
-              className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text disabled:opacity-60"
+              aria-invalid={muscleError !== undefined}
+              aria-describedby={describedBy("custom-exercise-primary-muscle", muscleError)}
+              onChange={(event) => {
+                handlePrimaryMuscleChange(event.target.value);
+                setFormError((prev) =>
+                  withoutField(prev, "user_exercise_overlay.custom_primary_muscle_id"),
+                );
+              }}
+              className={controlClass(muscleError !== undefined)}
             >
               <option value="">Select primary muscle group…</option>
               {muscleGroups.map((mg) => (
@@ -214,6 +303,7 @@ export function CustomExerciseForm({
                 </option>
               ))}
             </select>
+            <FieldError id="custom-exercise-primary-muscle-error" message={muscleError} />
           </div>
         </div>
 
@@ -276,7 +366,9 @@ export function CustomExerciseForm({
             {onCancel !== undefined ? (
               <button
                 type="button"
-                onClick={onCancel}
+                onClick={() => {
+                  void handleCancel();
+                }}
                 disabled={submitting}
                 className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-4 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
               >

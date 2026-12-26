@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactElement, useState } from "react";
+import { type FormEvent, type ReactElement, useEffect, useRef, useState } from "react";
 import { type CatalogApiError, makeCatalogApiError } from "@/api/errorMap";
 import type {
   EquipmentSetupAttributes,
@@ -8,12 +8,25 @@ import type {
   ResolvedExercise,
   WeightUnit,
 } from "@/api/types";
+import { ErrorSummary } from "@/components/forms/ErrorSummary";
+import {
+  BOUNDS,
+  formatWeight,
+  formatWeightLimit,
+  MAX_LOAD_INCREMENT_KG,
+  parseDecimal,
+  toKg,
+} from "@/components/forms/numbers";
+import { TextField } from "@/components/forms/TextField";
+import { askToDiscard } from "@/components/guard/discardPrompt";
 import {
   CatalogErrorAlert,
   createClientId,
   formatLoadIncrement,
   useCatalogSelector,
 } from "@/components/registry/formatters";
+import { issueFor, summaryItems, withoutField } from "@/components/registry/registryForm";
+import { useUnsavedSource } from "@/pwa/unsavedChanges";
 
 export interface EquipmentProfileAccordionProps {
   readonly exercise: ResolvedExercise;
@@ -29,7 +42,10 @@ interface ProfileFormDraft {
   readonly editingProfileVersion: number;
   readonly existingCustomKv: Readonly<Record<string, string>>;
   readonly profileName: string;
-  readonly loadIncrementKg: string;
+  /** What was typed, in the unit it was typed in; null while untouched. */
+  readonly increment: { readonly text: string; readonly unit: WeightUnit } | null;
+  /** The stored increment of the profile being edited. */
+  readonly storedIncrementKg: number | null;
   readonly isDefault: boolean;
   readonly benchAngleDeg: string;
   readonly jHookHeight: string;
@@ -47,7 +63,8 @@ function createBlankProfileDraft(hasDefaultProfile: boolean): ProfileFormDraft {
     editingProfileVersion: 0,
     existingCustomKv: {},
     profileName: "",
-    loadIncrementKg: "2.5",
+    increment: null,
+    storedIncrementKg: null,
     isDefault: !hasDefaultProfile,
     benchAngleDeg: "",
     jHookHeight: "",
@@ -66,7 +83,8 @@ function createDraftFromProfile(profile: EquipmentSetupProfile): ProfileFormDraf
     editingProfileVersion: profile.version,
     existingCustomKv: profile.attributes.customKv,
     profileName: profile.profileName,
-    loadIncrementKg: String(profile.loadIncrementKg),
+    increment: null,
+    storedIncrementKg: profile.loadIncrementKg,
     isDefault: profile.isDefault,
     benchAngleDeg:
       profile.attributes.benchAngleDeg !== undefined
@@ -119,6 +137,66 @@ function optionalTrimmed(raw: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/** A new profile starts at a usual plate step of the shown unit. */
+function defaultIncrementKg(unit: WeightUnit): number {
+  return toKg(unit === "lb" ? 5 : 2.5, unit);
+}
+
+/** The increment to save, or null when the typed text is not a number. */
+function readIncrementKg(draft: ProfileFormDraft, unit: WeightUnit): number | null {
+  const base = draft.storedIncrementKg ?? defaultIncrementKg(draft.increment?.unit ?? unit);
+  // Retyping what was shown keeps the stored value exactly.
+  if (
+    draft.increment === null ||
+    draft.increment.text.trim() === formatWeight(base, draft.increment.unit)
+  ) {
+    return base;
+  }
+  const value = parseDecimal(draft.increment.text);
+  return value === null ? null : toKg(value, draft.increment.unit);
+}
+
+function incrementText(draft: ProfileFormDraft, unit: WeightUnit): string {
+  const typed = draft.increment;
+  // A readable value typed in the other unit is shown converted.
+  if (typed !== null && (typed.unit === unit || parseDecimal(typed.text) === null)) {
+    return typed.text;
+  }
+  const kg = readIncrementKg(draft, unit) ?? defaultIncrementKg(unit);
+  return formatWeight(kg, unit);
+}
+
+function incrementError(draft: ProfileFormDraft, unit: WeightUnit): string | undefined {
+  const kg = readIncrementKg(draft, unit);
+  return kg === null || !(kg > 0 && kg <= MAX_LOAD_INCREMENT_KG)
+    ? `Enter a number above 0, up to ${formatWeightLimit(MAX_LOAD_INCREMENT_KG, unit)} ${unit}.`
+    : undefined;
+}
+
+function benchAngleError(text: string): string | undefined {
+  const [min, max] = BOUNDS.benchAngleDeg;
+  const value = parseDecimal(text);
+  return text.trim().length > 0 && (value === null || value < min || value > max)
+    ? `Enter an angle from ${min} to ${max}, or leave it empty.`
+    : undefined;
+}
+
+/** What a save would store, without the parts the server sets. */
+function profileContent(draft: ProfileFormDraft, unit: WeightUnit): string {
+  return JSON.stringify([
+    draft.profileName.trim(),
+    readIncrementKg(draft, unit) ?? draft.increment?.text,
+    draft.isDefault,
+    draft.benchAngleDeg.trim(),
+    draft.jHookHeight.trim(),
+    draft.safetyPinSlot.trim(),
+    draft.cablePulleyHeight.trim(),
+    draft.seatSlot.trim(),
+    draft.attachment.trim(),
+    draft.gripWidth.trim(),
+  ]);
+}
+
 export function EquipmentProfileAccordion({
   exercise,
   weightUnit,
@@ -129,12 +207,19 @@ export function EquipmentProfileAccordion({
   const saveEquipmentSetupProfile = useCatalogSelector((state) => state.saveEquipmentSetupProfile);
   const upsertPinnedNote = useCatalogSelector((state) => state.upsertPinnedNote);
   const dismissPinnedNote = useCatalogSelector((state) => state.dismissPinnedNote);
+  const clearMutationError = useCatalogSelector((state) => state.clearMutationError);
   const storeMutating = useCatalogSelector((state) => state.mutating);
 
   const [expanded, setExpanded] = useState<boolean>(initialExpanded);
   const [draft, setDraft] = useState<ProfileFormDraft>(() =>
     createBlankProfileDraft(exercise.defaultEquipmentProfile !== undefined),
   );
+  /** The draft as it was opened, to tell whether anything changed. */
+  const [baseline, setBaseline] = useState<ProfileFormDraft>(draft);
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
+  const [keptNewer, setKeptNewer] = useState<"profile" | "note" | null>(null);
+  const [profileFailures, setProfileFailures] = useState<number>(0);
+  const profileSummaryRef = useRef<HTMLDivElement>(null);
   const [savingProfile, setSavingProfile] = useState<boolean>(false);
   const [profileError, setProfileError] = useState<CatalogApiError | null>(initialProfileError);
 
@@ -149,6 +234,47 @@ export function EquipmentProfileAccordion({
   const defaultProfile = exercise.defaultEquipmentProfile;
   const activeNotes = exercise.activePinnedNotes;
 
+  const profileSource = `registry-profile:${exercise.exerciseRefId}`;
+  const profileDirty = profileContent(draft, weightUnit) !== profileContent(baseline, weightUnit);
+  const noteDirty = noteContent.trim().length > 0;
+  useUnsavedSource(profileSource, profileDirty);
+  useUnsavedSource(`registry-note:${exercise.exerciseRefId}`, noteDirty);
+
+  const nameId = `profile-name-${safeId}`;
+  const incrementId = `profile-load-increment-${safeId}`;
+  const angleId = `profile-bench-angle-${safeId}`;
+  const profileFieldIds: Readonly<Record<string, string>> = {
+    "equipment_setup_profile.profile_name": nameId,
+    "equipment_setup_profile.load_increment_kg": incrementId,
+    "equipment_setup_profile.attributes.bench_angle_deg": angleId,
+  };
+  const touch = (field: string): void => setTouched((prev) => new Set(prev).add(field));
+  const editProfile = (patch: Partial<ProfileFormDraft>, fieldPath?: string): void => {
+    setDraft((prev) => ({ ...prev, ...patch }));
+    if (fieldPath !== undefined) {
+      setProfileError((prev) => withoutField(prev, fieldPath));
+    }
+  };
+  const nameError =
+    issueFor(profileError, "equipment_setup_profile.profile_name") ??
+    (touched.has("name") && draft.profileName.trim().length === 0 ? "Enter a name." : undefined);
+  const loadIncrementError =
+    issueFor(profileError, "equipment_setup_profile.load_increment_kg") ??
+    (touched.has("increment") ? incrementError(draft, weightUnit) : undefined);
+  const angleError =
+    issueFor(profileError, "equipment_setup_profile.attributes.bench_angle_deg") ??
+    (touched.has("angle") ? benchAngleError(draft.benchAngleDeg) : undefined);
+
+  useEffect(() => {
+    if (profileFailures === 0) {
+      return;
+    }
+    const invalid = document
+      .getElementById(panelId)
+      ?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    (invalid ?? profileSummaryRef.current)?.focus();
+  }, [profileFailures, panelId]);
+
   const summaryText =
     defaultProfile !== undefined
       ? `Default: ${defaultProfile.profileName} · ${formatLoadIncrement(defaultProfile.loadIncrementKg, weightUnit)}`
@@ -156,62 +282,52 @@ export function EquipmentProfileAccordion({
         ? `${exercise.equipmentProfiles.length} setup ${exercise.equipmentProfiles.length === 1 ? "profile" : "profiles"} (no default)`
         : "No setup profile";
 
-  const handleEditProfile = (profile: EquipmentSetupProfile): void => {
-    setDraft(createDraftFromProfile(profile));
+  const openDraft = (next: ProfileFormDraft): void => {
+    setDraft(next);
+    setBaseline(next);
+    setTouched(new Set());
     setProfileError(null);
   };
 
-  const handleResetProfileDraft = (): void => {
-    setDraft(createBlankProfileDraft(exercise.defaultEquipmentProfile !== undefined));
-    setProfileError(null);
+  /** Replacing the form with another profile drops unsaved edits, so ask first. */
+  const switchDraft = async (next: ProfileFormDraft): Promise<void> => {
+    if (profileDirty && !(await askToDiscard())) {
+      return;
+    }
+    setKeptNewer(null);
+    openDraft(next);
   };
 
   const handleSubmitProfile = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     const fieldErrors: FieldValidationIssue[] = [];
+    const invalid = (field: string, message: string | undefined): void => {
+      if (message !== undefined) {
+        fieldErrors.push({
+          fieldPath: `equipment_setup_profile.${field}`,
+          code: "invalid_field",
+          message,
+        });
+      }
+    };
 
     const trimmedName = draft.profileName.trim();
-    if (trimmedName.length === 0) {
-      fieldErrors.push({
-        fieldPath: "equipment_setup_profile.profile_name",
-        code: "invalid_field",
-        message: "Profile name is required.",
-      });
-    }
+    invalid("profile_name", trimmedName.length === 0 ? "Enter a name." : undefined);
+    const incrementKg = readIncrementKg(draft, weightUnit);
+    invalid("load_increment_kg", incrementError(draft, weightUnit));
+    invalid("attributes.bench_angle_deg", benchAngleError(draft.benchAngleDeg));
+    const parsedBenchAngle = parseDecimal(draft.benchAngleDeg) ?? undefined;
 
-    const parsedIncrement = Number(draft.loadIncrementKg);
-    if (!Number.isFinite(parsedIncrement) || parsedIncrement <= 0) {
-      fieldErrors.push({
-        fieldPath: "equipment_setup_profile.load_increment_kg",
-        code: "invalid_field",
-        message: "Load increment (kg) must be a positive number.",
-      });
-    }
-
-    let parsedBenchAngle: number | undefined;
-    const trimmedAngle = draft.benchAngleDeg.trim();
-    if (trimmedAngle.length > 0) {
-      const candidate = Number(trimmedAngle);
-      if (!Number.isFinite(candidate) || candidate < -90 || candidate > 90) {
-        fieldErrors.push({
-          fieldPath: "equipment_setup_profile.attributes.bench_angle_deg",
-          code: "invalid_field",
-          message: "Bench angle must be between -90 and 90 degrees.",
-        });
-      } else {
-        parsedBenchAngle = candidate;
-      }
-    }
-
-    if (fieldErrors.length > 0) {
+    if (fieldErrors.length > 0 || incrementKg === null) {
       setProfileError(
         makeCatalogApiError({
           code: "INVALID_ARGUMENT",
-          message: fieldErrors[0]?.message ?? "Review the equipment profile fields and retry.",
+          message: "Check the fields below.",
           source: "ui.EquipmentProfileAccordion",
           fieldErrors,
         }),
       );
+      setProfileFailures((value) => value + 1);
       return;
     }
 
@@ -240,25 +356,33 @@ export function EquipmentProfileAccordion({
       profileName: trimmedName,
       isDefault: draft.isDefault,
       attributes,
-      loadIncrementKg: parsedIncrement,
+      loadIncrementKg: incrementKg,
       updatedAtEpochMs: Date.now(),
       version: draft.editingProfileVersion + 1,
     };
 
     setSavingProfile(true);
     setProfileError(null);
+    setKeptNewer(null);
     try {
       const result = await saveEquipmentSetupProfile(payload);
+      // Shown here, not again in the page banner.
+      clearMutationError();
       if (!result.ok) {
         setProfileError(result.error);
+        setProfileFailures((value) => value + 1);
         return;
       }
-      setDraft(
+      if (result.keptNewer === true) {
+        setKeptNewer("profile");
+        openDraft(createDraftFromProfile(result.value));
+        return;
+      }
+      openDraft(
         createBlankProfileDraft(
           exercise.defaultEquipmentProfile !== undefined || payload.isDefault,
         ),
       );
-      setProfileError(null);
     } finally {
       setSavingProfile(false);
     }
@@ -297,10 +421,17 @@ export function EquipmentProfileAccordion({
 
     setSavingNote(true);
     setNoteError(null);
+    setKeptNewer(null);
     try {
       const result = await upsertPinnedNote(payload);
+      clearMutationError();
       if (!result.ok) {
         setNoteError(result.error);
+        return;
+      }
+      if (result.keptNewer === true) {
+        // The typed text stays in the box; the list shows the newer note.
+        setKeptNewer("note");
         return;
       }
       setNoteContent("");
@@ -315,6 +446,7 @@ export function EquipmentProfileAccordion({
     setNoteError(null);
     try {
       const result = await dismissPinnedNote(noteId);
+      clearMutationError();
       if (!result.ok) {
         setNoteError(result.error);
       }
@@ -343,6 +475,11 @@ export function EquipmentProfileAccordion({
           >
             {summaryText}
           </span>
+          {profileDirty || noteDirty ? (
+            <span className="inline-flex items-center rounded border border-warning bg-surface px-2 py-0.5 text-xs font-semibold text-warning">
+              Unsaved changes
+            </span>
+          ) : null}
           {activeNotes.length > 0 ? (
             <span
               data-testid={`pinned-notes-count-${exercise.exerciseRefId}`}
@@ -374,7 +511,11 @@ export function EquipmentProfileAccordion({
               {draft.editingProfileId !== null ? (
                 <button
                   type="button"
-                  onClick={handleResetProfileDraft}
+                  onClick={() => {
+                    void switchDraft(
+                      createBlankProfileDraft(exercise.defaultEquipmentProfile !== undefined),
+                    );
+                  }}
                   disabled={profileDisabled}
                   className="inline-flex min-h-11 items-center rounded-md border border-border bg-surface px-3 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
                 >
@@ -434,7 +575,9 @@ export function EquipmentProfileAccordion({
                         <button
                           type="button"
                           data-testid={`edit-profile-btn-${profile.id}`}
-                          onClick={() => handleEditProfile(profile)}
+                          onClick={() => {
+                            void switchDraft(createDraftFromProfile(profile));
+                          }}
                           disabled={profileDisabled}
                           className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
                         >
@@ -459,85 +602,88 @@ export function EquipmentProfileAccordion({
                 {draft.editingProfileId !== null ? "Edit Setup Profile" : "Add Setup Profile"}
               </h4>
 
+              {keptNewer === "profile" ? (
+                <p
+                  role="status"
+                  data-testid={`profile-kept-newer-${exercise.exerciseRefId}`}
+                  className="mt-2.5 rounded-md border-2 border-warning bg-bg px-3 py-2 text-sm text-text"
+                >
+                  A newer version was kept. Your change was not saved. The form now shows the newer
+                  version.
+                </p>
+              ) : null}
+
               {profileError !== null ? (
                 <div className="mt-2.5">
-                  <CatalogErrorAlert
-                    error={profileError}
-                    testId={`equipment-profile-error-${exercise.exerciseRefId}`}
-                    onDismiss={() => setProfileError(null)}
-                  />
+                  {profileError.fieldErrors.length > 0 ? (
+                    <ErrorSummary
+                      ref={profileSummaryRef}
+                      testId={`equipment-profile-error-${exercise.exerciseRefId}`}
+                      title="There is a problem"
+                      items={summaryItems(profileError.fieldErrors, profileFieldIds)}
+                      requestId={profileError.requestId}
+                      onDismiss={() => setProfileError(null)}
+                    />
+                  ) : (
+                    <CatalogErrorAlert
+                      error={profileError}
+                      testId={`equipment-profile-error-${exercise.exerciseRefId}`}
+                      onDismiss={() => setProfileError(null)}
+                    />
+                  )}
                 </div>
               ) : null}
 
-              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor={`profile-name-${safeId}`}
-                    className="text-xs font-semibold text-text"
-                  >
-                    Profile Name
-                  </label>
-                  <input
-                    id={`profile-name-${safeId}`}
-                    data-testid={`profile-name-input-${exercise.exerciseRefId}`}
-                    type="text"
-                    required
-                    value={draft.profileName}
-                    disabled={profileDisabled}
-                    onChange={(event) =>
-                      setDraft((prev) => ({ ...prev, profileName: event.target.value }))
-                    }
-                    placeholder="e.g. Home Rack"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text placeholder:text-text-muted disabled:opacity-60"
-                  />
-                </div>
+              <div className="mt-3 grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <TextField
+                  id={nameId}
+                  testId={`profile-name-input-${exercise.exerciseRefId}`}
+                  label="Profile Name"
+                  required
+                  value={draft.profileName}
+                  disabled={profileDisabled}
+                  error={nameError}
+                  onBlur={() => touch("name")}
+                  onChange={(profileName) =>
+                    editProfile({ profileName }, "equipment_setup_profile.profile_name")
+                  }
+                  placeholder="e.g. Home Rack"
+                />
 
-                <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor={`profile-load-increment-${safeId}`}
-                    className="text-xs font-semibold text-text"
-                  >
-                    Load Increment (kg)
-                  </label>
-                  <input
-                    id={`profile-load-increment-${safeId}`}
-                    data-testid={`profile-increment-input-${exercise.exerciseRefId}`}
-                    type="number"
-                    step="0.25"
-                    min="0.01"
-                    required
-                    value={draft.loadIncrementKg}
-                    disabled={profileDisabled}
-                    onChange={(event) =>
-                      setDraft((prev) => ({ ...prev, loadIncrementKg: event.target.value }))
-                    }
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text tabular-nums-metric disabled:opacity-60"
-                  />
-                </div>
+                <TextField
+                  id={incrementId}
+                  testId={`profile-increment-input-${exercise.exerciseRefId}`}
+                  label={`Load Increment (${weightUnit})`}
+                  inputMode="decimal"
+                  required
+                  value={incrementText(draft, weightUnit)}
+                  disabled={profileDisabled}
+                  error={loadIncrementError}
+                  onBlur={() => touch("increment")}
+                  onChange={(text) =>
+                    editProfile(
+                      { increment: { text, unit: weightUnit } },
+                      "equipment_setup_profile.load_increment_kg",
+                    )
+                  }
+                />
 
-                <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor={`profile-bench-angle-${safeId}`}
-                    className="text-xs font-semibold text-text"
-                  >
-                    Bench Angle (°)
-                  </label>
-                  <input
-                    id={`profile-bench-angle-${safeId}`}
-                    data-testid={`profile-bench-angle-input-${exercise.exerciseRefId}`}
-                    type="number"
-                    step="1"
-                    min="-90"
-                    max="90"
-                    value={draft.benchAngleDeg}
-                    disabled={profileDisabled}
-                    onChange={(event) =>
-                      setDraft((prev) => ({ ...prev, benchAngleDeg: event.target.value }))
-                    }
-                    placeholder="e.g. 30"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text placeholder:text-text-muted tabular-nums-metric disabled:opacity-60"
-                  />
-                </div>
+                <TextField
+                  id={angleId}
+                  testId={`profile-bench-angle-input-${exercise.exerciseRefId}`}
+                  label="Bench Angle (°)"
+                  value={draft.benchAngleDeg}
+                  disabled={profileDisabled}
+                  error={angleError}
+                  onBlur={() => touch("angle")}
+                  onChange={(benchAngleDeg) =>
+                    editProfile(
+                      { benchAngleDeg },
+                      "equipment_setup_profile.attributes.bench_angle_deg",
+                    )
+                  }
+                  placeholder="e.g. 30"
+                />
 
                 <div className="flex flex-col gap-1">
                   <label
@@ -556,7 +702,7 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, jHookHeight: event.target.value }))
                     }
                     placeholder="e.g. Hole 14"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text placeholder:text-text-muted disabled:opacity-60"
+                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
                   />
                 </div>
 
@@ -577,7 +723,7 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, safetyPinSlot: event.target.value }))
                     }
                     placeholder="e.g. Hole 7"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text placeholder:text-text-muted disabled:opacity-60"
+                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
                   />
                 </div>
 
@@ -598,7 +744,7 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, cablePulleyHeight: event.target.value }))
                     }
                     placeholder="e.g. Notch 12"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text placeholder:text-text-muted disabled:opacity-60"
+                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
                   />
                 </div>
 
@@ -619,7 +765,7 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, seatSlot: event.target.value }))
                     }
                     placeholder="e.g. Slot 3"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text placeholder:text-text-muted disabled:opacity-60"
+                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
                   />
                 </div>
 
@@ -640,7 +786,7 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, attachment: event.target.value }))
                     }
                     placeholder="e.g. MAG Medium"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text placeholder:text-text-muted disabled:opacity-60"
+                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
                   />
                 </div>
 
@@ -661,7 +807,7 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, gripWidth: event.target.value }))
                     }
                     placeholder="e.g. Pinky on rings"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text placeholder:text-text-muted disabled:opacity-60"
+                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
                   />
                 </div>
               </div>
@@ -720,6 +866,16 @@ export function EquipmentProfileAccordion({
               </div>
             ) : null}
 
+            {keptNewer === "note" ? (
+              <p
+                role="status"
+                data-testid={`note-kept-newer-${exercise.exerciseRefId}`}
+                className="mt-2.5 rounded-md border-2 border-warning bg-bg px-3 py-2 text-sm text-text"
+              >
+                A newer version was kept. Your change was not saved. The list shows the newer note.
+              </p>
+            ) : null}
+
             {activeNotes.length === 0 ? (
               <p className="mt-2 text-xs text-text-muted">
                 No active pinned notes. Pin setup cues or form reminders below.
@@ -773,9 +929,13 @@ export function EquipmentProfileAccordion({
                   type="text"
                   value={noteContent}
                   disabled={noteDisabled}
-                  onChange={(event) => setNoteContent(event.target.value)}
+                  aria-invalid={issueFor(noteError, "pinned_note.content") !== undefined}
+                  onChange={(event) => {
+                    setNoteContent(event.target.value);
+                    setNoteError((prev) => withoutField(prev, "pinned_note.content"));
+                  }}
                   placeholder="e.g. Pause 1s on chest, feet flat"
-                  className="min-h-11 w-full rounded-md border border-border bg-surface px-3 text-sm text-text placeholder:text-text-muted disabled:opacity-60"
+                  className="min-h-11 w-full rounded-md border border-border bg-surface px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
                 />
               </div>
               <button

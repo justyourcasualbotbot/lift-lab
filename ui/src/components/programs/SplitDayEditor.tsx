@@ -5,13 +5,27 @@ import type {
   ExerciseStructuralType,
   IntensifierType,
   MuscleGroup,
-  PlannedWarmupSet,
   ProgramExerciseSlot,
   ResolvedExercise,
   TargetRepSpec,
   WeightUnit,
   WorkoutSplitDay,
 } from "@/api/types";
+import { controlClass } from "@/components/forms/classes";
+import { formatWeight, parseDecimal, parseWholeNumber, toKg } from "@/components/forms/numbers";
+import { describedBy, FieldError, TextField } from "@/components/forms/TextField";
+import type { ProgramFormBinding } from "@/components/programs/programBinding";
+import {
+  createWarmup,
+  type DraftWarmup,
+  fieldDomId,
+  fieldKeys,
+  suggestSupersetGroup,
+  supersetGroup,
+  supersetMessage,
+  supersetProblems,
+  warmupKey,
+} from "@/components/programs/programForm";
 import {
   createClientId,
   formatEnumLabel,
@@ -117,24 +131,29 @@ function summarizeSetupAttributes(attributes: EquipmentSetupAttributes): readonl
   return parts;
 }
 
-function parseOptionalNonNegativeNumber(raw: string): number | undefined {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return undefined;
-  }
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    return undefined;
-  }
-  return parsed;
+interface WeightValue {
+  readonly kg: number | undefined;
+  readonly unit: WeightUnit;
 }
 
-function parsePositiveInt(raw: string, fallback: number): number {
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed < 1) {
-    return fallback;
+/**
+ * The stored weight for typed text, or null while the text is not a number.
+ * Retyping what was shown restores the stored value exactly.
+ */
+function readTypedWeight(
+  text: string,
+  unit: WeightUnit,
+  saved: WeightValue | undefined,
+): WeightValue | null {
+  const trimmed = text.trim();
+  if (saved !== undefined && trimmed === formatWeight(saved.kg, unit)) {
+    return saved;
   }
-  return parsed;
+  if (trimmed.length === 0) {
+    return { kg: undefined, unit };
+  }
+  const value = parseDecimal(trimmed);
+  return value === null ? null : { kg: toKg(value, unit), unit };
 }
 
 export interface SplitDayEditorProps {
@@ -143,7 +162,7 @@ export interface SplitDayEditorProps {
   readonly totalDays: number;
   readonly muscleGroups: readonly MuscleGroup[];
   readonly catalogSlice: CatalogExerciseSlice;
-  readonly weightUnit: WeightUnit;
+  readonly form: ProgramFormBinding;
   readonly disabled?: boolean | undefined;
   readonly initialExpandedSlotIds?: readonly string[] | undefined;
   readonly onChange: (nextDay: WorkoutSplitDay) => void;
@@ -158,7 +177,7 @@ export function SplitDayEditor({
   totalDays,
   muscleGroups,
   catalogSlice,
-  weightUnit,
+  form,
   disabled = false,
   initialExpandedSlotIds = [],
   onChange,
@@ -186,27 +205,11 @@ export function SplitDayEditor({
   });
 
   const [expandedSlotIds, setExpandedSlotIds] = useState<readonly string[]>(initialExpandedSlotIds);
-  const [warmupKeysBySlotId, setWarmupKeysBySlotId] = useState<
-    Readonly<Record<string, readonly string[]>>
-  >(() => {
-    const initial: Record<string, readonly string[]> = {};
-    for (const slot of day.slots) {
-      initial[slot.id] = slot.plannedWarmups.map(() => createClientId("wu"));
-    }
-    return initial;
-  });
+  const weightUnit = form.unit;
 
-  const supersetGroupCounts = new Map<string, number>();
-  for (const slot of day.slots) {
-    if (
-      slot.structuralType === "superset" &&
-      slot.supersetGroupId !== undefined &&
-      slot.supersetGroupId.trim().length > 0
-    ) {
-      const key = slot.supersetGroupId.trim();
-      supersetGroupCounts.set(key, (supersetGroupCounts.get(key) ?? 0) + 1);
-    }
-  }
+  const supersets = supersetProblems(day);
+  const dayNameKey = fieldKeys.dayName(day.id);
+  const addSlotKey = fieldKeys.daySlots(day.id);
 
   const updateSlotAt = (
     slotIdx: number,
@@ -276,8 +279,6 @@ export function SplitDayEditor({
     );
   };
 
-  const dayNameInputId = `split-day-name-${day.id}`;
-
   return (
     <article
       data-testid={`split-day-card-${dayIndex}`}
@@ -286,28 +287,19 @@ export function SplitDayEditor({
       {/* Split Day Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <div className="flex items-center gap-2">
-            <span className="rounded bg-surface-elevated px-2 py-0.5 font-mono text-xs font-semibold text-accent tabular-nums-metric">
-              Day {dayIndex + 1}
-            </span>
-            <label htmlFor={dayNameInputId} className="text-xs font-semibold text-text-muted">
-              Split Day Name
-            </label>
-          </div>
-          <input
-            id={dayNameInputId}
-            data-testid={`split-day-name-${dayIndex}`}
-            type="text"
-            value={day.name}
+          <span className="self-start rounded bg-surface-elevated px-2 py-0.5 font-mono text-xs font-semibold text-accent tabular-nums-metric">
+            Day {dayIndex + 1}
+          </span>
+          <TextField
+            id={fieldDomId(dayNameKey)}
+            testId={`split-day-name-${dayIndex}`}
+            label="Split Day Name"
             disabled={disabled}
-            onChange={(event) =>
-              onChange({
-                ...day,
-                name: event.target.value,
-              })
-            }
+            value={day.name}
+            error={form.error(dayNameKey)}
+            onBlur={() => form.blur(dayNameKey)}
+            onChange={(name) => onChange({ ...day, name })}
             placeholder="e.g. Lower A — Quad Focus"
-            className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm font-medium text-text placeholder:text-text-muted disabled:opacity-60"
           />
         </div>
 
@@ -393,14 +385,19 @@ export function SplitDayEditor({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-text">Exercise Slots ({day.slots.length})</h3>
           <button
+            id={fieldDomId(addSlotKey)}
             type="button"
             data-testid={`add-slot-btn-${dayIndex}`}
+            aria-describedby={describedBy(fieldDomId(addSlotKey), form.error(addSlotKey))}
             disabled={disabled}
             onClick={handleAddSlot}
             className="inline-flex min-h-11 items-center justify-center rounded-md border border-accent bg-surface-elevated px-3.5 text-xs font-semibold text-accent transition-colors hover:bg-accent hover:text-text-inverse disabled:opacity-60"
           >
             + Add Exercise Slot
           </button>
+          <div className="w-full">
+            <FieldError id={`${fieldDomId(addSlotKey)}-error`} message={form.error(addSlotKey)} />
+          </div>
         </div>
 
         {day.slots.length === 0 ? (
@@ -436,21 +433,49 @@ export function SplitDayEditor({
                   ? slotProfiles.find((profile) => profile.id === slot.equipmentProfileId)
                   : undefined;
 
-              const isSetupExpanded = expandedSlotIds.includes(slot.id);
               const benchmarkEligibility = getBenchmarkEligibilityState(slot, resolvedExercise);
+              const savedSlot = form.savedSlot(slot.id);
 
-              const supersetKey = slot.supersetGroupId?.trim() ?? "";
+              const slotKey = (field: string): string => fieldKeys.slot(slot.id, field);
+              const exerciseKey = slotKey("exercise_ref_id");
+              const exerciseError = form.error(exerciseKey);
+              const profileKey = slotKey("equipment_profile_id");
+              const profileError = form.error(profileKey);
+              const structuralKey = slotKey("structural_type");
+              const structuralError = form.error(structuralKey);
+              const supersetKey = slotKey("superset_group_id");
+              const supersetError = form.error(supersetKey);
+              const supersetProblem = supersets.get(slot.id);
+              const group = supersetGroup(slot);
               const supersetPairCount =
-                slot.structuralType === "superset" && supersetKey.length > 0
-                  ? (supersetGroupCounts.get(supersetKey) ?? 0)
+                group.length > 0
+                  ? day.slots.filter((item) => supersetGroup(item) === group).length
                   : 0;
+              const intensifierKey = slotKey("default_intensifier");
+              const intensifierError = form.error(intensifierKey);
+              const repModeKey = slotKey("rep_mode");
+              const repModeError = form.error(repModeKey);
+              const setsKey = slotKey("target_sets");
+              const minKey = slotKey("min_reps");
+              const maxKey = slotKey("max_reps");
+              const poolKey = slotKey("total_rep_pool");
+              const weightKey = slotKey("starting_weight_kg");
+              const benchmarkKey = slotKey("is_benchmark");
+              const benchmarkError = form.error(benchmarkKey);
+              const commentsKey = slotKey("program_comments");
+
+              // An error inside the panel opens it.
+              const isSetupExpanded =
+                expandedSlotIds.includes(slot.id) || profileError !== undefined;
 
               const setupChipText =
                 selectedProfile !== undefined
                   ? `Setup: ${selectedProfile.profileName} · ${formatLoadIncrement(selectedProfile.loadIncrementKg, weightUnit)}`
-                  : resolvedExercise !== undefined
-                    ? "Setup: None saved"
-                    : "Setup: Pick exercise first";
+                  : resolvedExercise === undefined
+                    ? "Setup: Pick exercise first"
+                    : slotProfiles.length > 0
+                      ? "Setup: No setup profile"
+                      : "Setup: None saved";
 
               const setupAttributes =
                 selectedProfile !== undefined
@@ -458,19 +483,12 @@ export function SplitDayEditor({
                   : [];
 
               const muscleSelectId = `slot-muscle-${day.id}-${slot.id}`;
-              const exerciseSelectId = `slot-exercise-${day.id}-${slot.id}`;
-              const profileSelectId = `slot-profile-${day.id}-${slot.id}`;
-              const structuralSelectId = `slot-structural-${day.id}-${slot.id}`;
-              const supersetGroupInputId = `slot-superset-${day.id}-${slot.id}`;
-              const intensifierSelectId = `slot-intensifier-${day.id}-${slot.id}`;
-              const targetSetsId = `slot-sets-${day.id}-${slot.id}`;
-              const repModeId = `slot-rep-mode-${day.id}-${slot.id}`;
-              const minRepsId = `slot-min-reps-${day.id}-${slot.id}`;
-              const maxRepsId = `slot-max-reps-${day.id}-${slot.id}`;
-              const repPoolId = `slot-rep-pool-${day.id}-${slot.id}`;
-              const startingWeightId = `slot-start-weight-${day.id}-${slot.id}`;
-              const benchmarkCheckboxId = `slot-benchmark-${day.id}-${slot.id}`;
-              const commentsId = `slot-comments-${day.id}-${slot.id}`;
+              const exerciseSelectId = fieldDomId(exerciseKey);
+              const profileSelectId = fieldDomId(profileKey);
+              const structuralSelectId = fieldDomId(structuralKey);
+              const intensifierSelectId = fieldDomId(intensifierKey);
+              const repModeId = fieldDomId(repModeKey);
+              const benchmarkCheckboxId = fieldDomId(benchmarkKey);
 
               return (
                 <li
@@ -487,13 +505,13 @@ export function SplitDayEditor({
                       <span className="text-sm font-bold text-text">
                         {resolvedExercise?.displayName ?? "Unassigned Exercise Slot"}
                       </span>
-                      {slot.structuralType === "superset" && supersetKey.length > 0 ? (
+                      {group.length > 0 ? (
                         <span
                           data-testid={`slot-superset-badge-${dayIndex}-${slotIdx}`}
                           className="rounded-full border border-accent bg-surface-elevated px-2.5 py-0.5 text-[11px] font-semibold text-accent"
                         >
-                          Superset {supersetKey}
-                          {supersetPairCount > 1 ? ` · Paired (${supersetPairCount})` : ""}
+                          Superset {group}
+                          {supersetProblem === undefined ? ` · Paired (${supersetPairCount})` : ""}
                         </span>
                       ) : null}
                       {benchmarkEligibility.allowed && slot.isBenchmark ? (
@@ -563,7 +581,7 @@ export function SplitDayEditor({
                             }));
                           }
                         }}
-                        className="min-h-11 w-full rounded-md border border-border bg-surface px-3 text-sm text-text disabled:opacity-60"
+                        className={controlClass(false, "bg-surface")}
                       >
                         <option value="">Select muscle group first…</option>
                         {muscleGroups.map((mg) => (
@@ -583,13 +601,22 @@ export function SplitDayEditor({
                         data-testid={`slot-exercise-select-${dayIndex}-${slotIdx}`}
                         value={slot.exerciseRefId}
                         disabled={disabled || selectedMuscleId.length === 0}
+                        aria-invalid={exerciseError !== undefined}
+                        aria-describedby={describedBy(exerciseSelectId, exerciseError)}
                         onChange={(event) => {
                           const nextExerciseRefId = event.target.value;
                           const nextResolved = exerciseByRefId.get(nextExerciseRefId);
-                          const defaultProfile =
-                            nextExerciseRefId.length > 0
-                              ? selectDefaultEquipmentProfile(catalogSlice, nextExerciseRefId)
+                          // Picking the saved exercise again restores its saved setup.
+                          const saved =
+                            savedSlot !== undefined && savedSlot.exerciseRefId === nextExerciseRefId
+                              ? savedSlot
                               : undefined;
+                          const profileId =
+                            saved !== undefined
+                              ? saved.equipmentProfileId
+                              : nextExerciseRefId.length > 0
+                                ? selectDefaultEquipmentProfile(catalogSlice, nextExerciseRefId)?.id
+                                : undefined;
                           const nextTargets =
                             selectedMuscleId.length > 0 &&
                             !day.targetMuscleGroupIds.includes(selectedMuscleId)
@@ -601,11 +628,13 @@ export function SplitDayEditor({
                                   ...item,
                                   orderIndex: idx,
                                   exerciseRefId: nextExerciseRefId,
-                                  equipmentProfileId: defaultProfile?.id,
+                                  equipmentProfileId: profileId,
                                   isBenchmark:
-                                    nextResolved?.isBenchmarkEligible === true
-                                      ? item.isBenchmark
-                                      : false,
+                                    saved !== undefined
+                                      ? saved.isBenchmark
+                                      : nextResolved?.isBenchmarkEligible === true
+                                        ? item.isBenchmark
+                                        : false,
                                 }
                               : { ...item, orderIndex: idx },
                           );
@@ -615,7 +644,7 @@ export function SplitDayEditor({
                             slots: nextSlots,
                           });
                         }}
-                        className="min-h-11 w-full rounded-md border border-border bg-surface px-3 text-sm text-text disabled:opacity-60"
+                        className={controlClass(exerciseError !== undefined, "bg-surface")}
                       >
                         <option value="">
                           {selectedMuscleId.length === 0
@@ -634,6 +663,7 @@ export function SplitDayEditor({
                           </option>
                         ))}
                       </select>
+                      <FieldError id={`${exerciseSelectId}-error`} message={exerciseError} />
                     </div>
                   </div>
 
@@ -643,7 +673,7 @@ export function SplitDayEditor({
                       type="button"
                       data-testid={`slot-setup-toggle-${dayIndex}-${slotIdx}`}
                       aria-expanded={isSetupExpanded}
-                      disabled={disabled || resolvedExercise === undefined}
+                      disabled={resolvedExercise === undefined}
                       onClick={() => toggleSetupExpanded(slot.id)}
                       className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 rounded-md px-2 text-left text-xs font-semibold text-text transition-colors hover:bg-surface-elevated disabled:opacity-60"
                     >
@@ -682,15 +712,21 @@ export function SplitDayEditor({
                             data-testid={`slot-profile-select-${dayIndex}-${slotIdx}`}
                             value={slot.equipmentProfileId ?? ""}
                             disabled={disabled}
+                            aria-invalid={profileError !== undefined}
+                            aria-describedby={describedBy(profileSelectId, profileError)}
                             onChange={(event) => {
                               const nextProfileId = event.target.value;
+                              // Stays open after the change clears an error that opened it.
+                              setExpandedSlotIds((prev) =>
+                                prev.includes(slot.id) ? prev : [...prev, slot.id],
+                              );
                               updateSlotAt(slotIdx, (current) => ({
                                 ...current,
                                 equipmentProfileId:
                                   nextProfileId.length > 0 ? nextProfileId : undefined,
                               }));
                             }}
-                            className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-xs text-text disabled:opacity-60"
+                            className={controlClass(profileError !== undefined)}
                           >
                             <option value="">No setup profile</option>
                             {slotProfiles.map((profile) => (
@@ -701,6 +737,7 @@ export function SplitDayEditor({
                               </option>
                             ))}
                           </select>
+                          <FieldError id={`${profileSelectId}-error`} message={profileError} />
                         </div>
 
                         {selectedProfile !== undefined ? (
@@ -733,8 +770,8 @@ export function SplitDayEditor({
                   </div>
 
                   {/* Step 3: Structure, Superset Grouping, Intensifier, Sets, Reps & Optional Starting Weight */}
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <div className="flex flex-col gap-1">
+                  <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="flex min-w-0 flex-col gap-1">
                       <label
                         htmlFor={structuralSelectId}
                         className="text-xs font-semibold text-text"
@@ -746,22 +783,29 @@ export function SplitDayEditor({
                         data-testid={`slot-structural-select-${dayIndex}-${slotIdx}`}
                         value={slot.structuralType}
                         disabled={disabled}
+                        aria-invalid={structuralError !== undefined}
+                        aria-describedby={describedBy(structuralSelectId, structuralError)}
                         onChange={(event) => {
                           const nextType = event.target.value as ExerciseStructuralType;
+                          const saved =
+                            savedSlot?.structuralType === nextType ? savedSlot : undefined;
                           updateSlotAt(slotIdx, (current) => ({
                             ...current,
                             structuralType: nextType,
+                            // Only superset slots may carry a group.
                             supersetGroupId:
                               nextType === "superset"
-                                ? current.supersetGroupId &&
-                                  current.supersetGroupId.trim().length > 0
-                                  ? current.supersetGroupId
-                                  : "A"
+                                ? (saved?.supersetGroupId ?? suggestSupersetGroup(day, slotIdx))
                                 : undefined,
-                            isBenchmark: nextType === "standard" ? current.isBenchmark : false,
+                            isBenchmark:
+                              saved !== undefined
+                                ? saved.isBenchmark
+                                : nextType === "standard"
+                                  ? current.isBenchmark
+                                  : false,
                           }));
                         }}
-                        className="min-h-11 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-text disabled:opacity-60"
+                        className={controlClass(structuralError !== undefined, "bg-surface")}
                       >
                         {STRUCTURAL_TYPES.map((st) => (
                           <option key={st} value={st}>
@@ -769,36 +813,34 @@ export function SplitDayEditor({
                           </option>
                         ))}
                       </select>
+                      <FieldError id={`${structuralSelectId}-error`} message={structuralError} />
                     </div>
 
                     {slot.structuralType === "superset" ? (
-                      <div className="flex flex-col gap-1">
-                        <label
-                          htmlFor={supersetGroupInputId}
-                          className="text-xs font-semibold text-text"
-                        >
-                          Superset Group ID
-                        </label>
-                        <input
-                          id={supersetGroupInputId}
-                          data-testid={`slot-superset-group-${dayIndex}-${slotIdx}`}
-                          type="text"
-                          value={slot.supersetGroupId ?? ""}
-                          disabled={disabled}
-                          onChange={(event) => {
-                            const nextVal = event.target.value;
-                            updateSlotAt(slotIdx, (current) => ({
-                              ...current,
-                              supersetGroupId: nextVal.trim().length > 0 ? nextVal : undefined,
-                            }));
-                          }}
-                          placeholder="e.g. A, B"
-                          className="min-h-11 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-text placeholder:text-text-muted disabled:opacity-60"
-                        />
-                      </div>
+                      <TextField
+                        id={fieldDomId(supersetKey)}
+                        testId={`slot-superset-group-${dayIndex}-${slotIdx}`}
+                        label="Superset Group ID"
+                        background="bg-surface"
+                        disabled={disabled}
+                        value={slot.supersetGroupId ?? ""}
+                        error={supersetError}
+                        hint={
+                          supersetError === undefined && supersetProblem !== undefined
+                            ? supersetMessage(supersetProblem)
+                            : undefined
+                        }
+                        placeholder="e.g. A"
+                        onChange={(value) => {
+                          updateSlotAt(slotIdx, (current) => ({
+                            ...current,
+                            supersetGroupId: value.trim().length > 0 ? value : undefined,
+                          }));
+                        }}
+                      />
                     ) : null}
 
-                    <div className="flex flex-col gap-1">
+                    <div className="flex min-w-0 flex-col gap-1">
                       <label
                         htmlFor={intensifierSelectId}
                         className="text-xs font-semibold text-text"
@@ -810,15 +852,22 @@ export function SplitDayEditor({
                         data-testid={`slot-intensifier-select-${dayIndex}-${slotIdx}`}
                         value={slot.defaultIntensifier}
                         disabled={disabled}
+                        aria-invalid={intensifierError !== undefined}
+                        aria-describedby={describedBy(intensifierSelectId, intensifierError)}
                         onChange={(event) => {
                           const nextIntensifier = event.target.value as IntensifierType;
                           updateSlotAt(slotIdx, (current) => ({
                             ...current,
                             defaultIntensifier: nextIntensifier,
-                            isBenchmark: nextIntensifier === "none" ? current.isBenchmark : false,
+                            isBenchmark:
+                              savedSlot?.defaultIntensifier === nextIntensifier
+                                ? savedSlot.isBenchmark
+                                : nextIntensifier === "none"
+                                  ? current.isBenchmark
+                                  : false,
                           }));
                         }}
-                        className="min-h-11 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-text disabled:opacity-60"
+                        className={controlClass(intensifierError !== undefined, "bg-surface")}
                       >
                         {INTENSIFIER_TYPES.map((intensifier) => (
                           <option key={intensifier} value={intensifier}>
@@ -826,36 +875,32 @@ export function SplitDayEditor({
                           </option>
                         ))}
                       </select>
+                      <FieldError id={`${intensifierSelectId}-error`} message={intensifierError} />
                     </div>
 
-                    <div className="flex flex-col gap-1">
-                      <label htmlFor={targetSetsId} className="text-xs font-semibold text-text">
-                        Working Sets
-                      </label>
-                      <input
-                        id={targetSetsId}
-                        data-testid={`slot-target-sets-${dayIndex}-${slotIdx}`}
-                        type="number"
-                        min={1}
-                        max={20}
-                        step={1}
-                        value={slot.targetSets}
-                        disabled={disabled}
-                        onChange={(event) => {
-                          const nextSets = parsePositiveInt(event.target.value, 1);
-                          updateSlotAt(slotIdx, (current) => ({
-                            ...current,
-                            targetSets: nextSets,
-                          }));
-                        }}
-                        className="min-h-11 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-text tabular-nums-metric disabled:opacity-60"
-                      />
-                    </div>
+                    <TextField
+                      id={fieldDomId(setsKey)}
+                      testId={`slot-target-sets-${dayIndex}-${slotIdx}`}
+                      label="Working Sets"
+                      background="bg-surface"
+                      inputMode="numeric"
+                      disabled={disabled}
+                      value={form.text(setsKey, String(slot.targetSets))}
+                      error={form.error(setsKey)}
+                      onBlur={() => form.blur(setsKey)}
+                      onChange={(text) => {
+                        form.setText(setsKey, text);
+                        const sets = parseWholeNumber(text);
+                        if (sets !== null) {
+                          updateSlotAt(slotIdx, (current) => ({ ...current, targetSets: sets }));
+                        }
+                      }}
+                    />
                   </div>
 
                   {/* Rep Spec & Optional Starting Weight */}
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <div className="flex flex-col gap-1">
+                  <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="flex min-w-0 flex-col gap-1">
                       <label htmlFor={repModeId} className="text-xs font-semibold text-text">
                         Rep Target Mode
                       </label>
@@ -864,144 +909,149 @@ export function SplitDayEditor({
                         data-testid={`slot-rep-mode-${dayIndex}-${slotIdx}`}
                         value={slot.targetRepSpec.kind}
                         disabled={disabled}
+                        aria-invalid={repModeError !== undefined}
+                        aria-describedby={describedBy(repModeId, repModeError)}
                         onChange={(event) => {
                           const nextKind = event.target.value as TargetRepSpec["kind"];
+                          const saved = savedSlot?.targetRepSpec;
+                          const nextSpec: TargetRepSpec =
+                            saved?.kind === nextKind
+                              ? saved
+                              : nextKind === "total_rep_pool"
+                                ? { kind: "total_rep_pool", totalRepPool: 30 }
+                                : { kind: "rep_range", minReps: 6, maxReps: 10 };
+                          // Text typed for the other mode no longer applies.
+                          if (nextSpec.kind === "rep_range") {
+                            form.setText(minKey, String(nextSpec.minReps));
+                            form.setText(maxKey, String(nextSpec.maxReps));
+                          } else {
+                            form.setText(poolKey, String(nextSpec.totalRepPool));
+                          }
                           updateSlotAt(slotIdx, (current) => ({
                             ...current,
-                            targetRepSpec:
-                              nextKind === "total_rep_pool"
-                                ? { kind: "total_rep_pool", totalRepPool: 30 }
-                                : { kind: "rep_range", minReps: 6, maxReps: 10 },
+                            targetRepSpec: nextSpec,
                           }));
                         }}
-                        className="min-h-11 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-text disabled:opacity-60"
+                        className={controlClass(repModeError !== undefined, "bg-surface")}
                       >
                         <option value="rep_range">Rep Range</option>
                         <option value="total_rep_pool">Total Rep Pool</option>
                       </select>
+                      <FieldError id={`${repModeId}-error`} message={repModeError} />
                     </div>
 
                     {slot.targetRepSpec.kind === "rep_range" ? (
                       <>
-                        <div className="flex flex-col gap-1">
-                          <label htmlFor={minRepsId} className="text-xs font-semibold text-text">
-                            Min Reps
-                          </label>
-                          <input
-                            id={minRepsId}
-                            data-testid={`slot-min-reps-${dayIndex}-${slotIdx}`}
-                            type="number"
-                            min={1}
-                            max={100}
-                            value={slot.targetRepSpec.minReps}
-                            disabled={disabled}
-                            onChange={(event) => {
-                              const nextMin = parsePositiveInt(event.target.value, 1);
-                              updateSlotAt(slotIdx, (current) => {
-                                const currentMax =
-                                  current.targetRepSpec.kind === "rep_range"
-                                    ? current.targetRepSpec.maxReps
-                                    : nextMin;
-                                return {
-                                  ...current,
-                                  targetRepSpec: {
-                                    kind: "rep_range",
-                                    minReps: nextMin,
-                                    maxReps: Math.max(nextMin, currentMax),
-                                  },
-                                };
-                              });
-                            }}
-                            className="min-h-11 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-text tabular-nums-metric disabled:opacity-60"
-                          />
-                        </div>
+                        <TextField
+                          id={fieldDomId(minKey)}
+                          testId={`slot-min-reps-${dayIndex}-${slotIdx}`}
+                          label="Min Reps"
+                          background="bg-surface"
+                          inputMode="numeric"
+                          disabled={disabled}
+                          value={form.text(minKey, String(slot.targetRepSpec.minReps))}
+                          error={form.error(minKey)}
+                          onBlur={() => form.blur(minKey)}
+                          onChange={(text) => {
+                            form.setText(minKey, text);
+                            const reps = parseWholeNumber(text);
+                            if (reps === null) {
+                              return;
+                            }
+                            // Max reps is never rewritten; validation reports a clash.
+                            updateSlotAt(slotIdx, (current) =>
+                              current.targetRepSpec.kind === "rep_range"
+                                ? {
+                                    ...current,
+                                    targetRepSpec: { ...current.targetRepSpec, minReps: reps },
+                                  }
+                                : current,
+                            );
+                          }}
+                        />
 
-                        <div className="flex flex-col gap-1">
-                          <label htmlFor={maxRepsId} className="text-xs font-semibold text-text">
-                            Max Reps
-                          </label>
-                          <input
-                            id={maxRepsId}
-                            data-testid={`slot-max-reps-${dayIndex}-${slotIdx}`}
-                            type="number"
-                            min={1}
-                            max={100}
-                            value={slot.targetRepSpec.maxReps}
-                            disabled={disabled}
-                            onChange={(event) => {
-                              const nextMax = parsePositiveInt(event.target.value, 1);
-                              updateSlotAt(slotIdx, (current) => {
-                                const currentMin =
-                                  current.targetRepSpec.kind === "rep_range"
-                                    ? current.targetRepSpec.minReps
-                                    : 1;
-                                return {
-                                  ...current,
-                                  targetRepSpec: {
-                                    kind: "rep_range",
-                                    minReps: currentMin,
-                                    maxReps: nextMax,
-                                  },
-                                };
-                              });
-                            }}
-                            className="min-h-11 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-text tabular-nums-metric disabled:opacity-60"
-                          />
-                        </div>
+                        <TextField
+                          id={fieldDomId(maxKey)}
+                          testId={`slot-max-reps-${dayIndex}-${slotIdx}`}
+                          label="Max Reps"
+                          background="bg-surface"
+                          inputMode="numeric"
+                          disabled={disabled}
+                          value={form.text(maxKey, String(slot.targetRepSpec.maxReps))}
+                          error={form.error(maxKey)}
+                          onBlur={() => form.blur(maxKey)}
+                          onChange={(text) => {
+                            form.setText(maxKey, text);
+                            const reps = parseWholeNumber(text);
+                            if (reps === null) {
+                              return;
+                            }
+                            updateSlotAt(slotIdx, (current) =>
+                              current.targetRepSpec.kind === "rep_range"
+                                ? {
+                                    ...current,
+                                    targetRepSpec: { ...current.targetRepSpec, maxReps: reps },
+                                  }
+                                : current,
+                            );
+                          }}
+                        />
                       </>
                     ) : (
-                      <div className="flex flex-col gap-1 sm:col-span-1 lg:col-span-2">
-                        <label htmlFor={repPoolId} className="text-xs font-semibold text-text">
-                          Total Rep Pool
-                        </label>
-                        <input
-                          id={repPoolId}
-                          data-testid={`slot-rep-pool-${dayIndex}-${slotIdx}`}
-                          type="number"
-                          min={1}
-                          max={200}
-                          value={slot.targetRepSpec.totalRepPool}
-                          disabled={disabled}
-                          onChange={(event) => {
-                            const nextPool = parsePositiveInt(event.target.value, 1);
+                      <TextField
+                        id={fieldDomId(poolKey)}
+                        testId={`slot-rep-pool-${dayIndex}-${slotIdx}`}
+                        label="Total Rep Pool"
+                        className="lg:col-span-2"
+                        background="bg-surface"
+                        inputMode="numeric"
+                        disabled={disabled}
+                        value={form.text(poolKey, String(slot.targetRepSpec.totalRepPool))}
+                        error={form.error(poolKey)}
+                        onBlur={() => form.blur(poolKey)}
+                        onChange={(text) => {
+                          form.setText(poolKey, text);
+                          const pool = parseWholeNumber(text);
+                          if (pool !== null) {
                             updateSlotAt(slotIdx, (current) => ({
                               ...current,
-                              targetRepSpec: { kind: "total_rep_pool", totalRepPool: nextPool },
+                              targetRepSpec: { kind: "total_rep_pool", totalRepPool: pool },
                             }));
-                          }}
-                          className="min-h-11 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-text tabular-nums-metric disabled:opacity-60"
-                        />
-                      </div>
+                          }
+                        }}
+                      />
                     )}
 
-                    <div className="flex flex-col gap-1">
-                      <label htmlFor={startingWeightId} className="text-xs font-semibold text-text">
-                        Starting Weight (kg)
-                      </label>
-                      <input
-                        id={startingWeightId}
-                        data-testid={`slot-starting-weight-${dayIndex}-${slotIdx}`}
-                        type="number"
-                        min={0}
-                        step="0.5"
-                        value={
-                          slot.startingWeightKg !== undefined ? String(slot.startingWeightKg) : ""
-                        }
-                        disabled={disabled}
-                        onChange={(event) => {
-                          const parsed = parseOptionalNonNegativeNumber(event.target.value);
+                    <TextField
+                      id={fieldDomId(weightKey)}
+                      testId={`slot-starting-weight-${dayIndex}-${slotIdx}`}
+                      label={`Starting Weight (${weightUnit})`}
+                      background="bg-surface"
+                      inputMode="decimal"
+                      disabled={disabled}
+                      value={form.text(weightKey, formatWeight(slot.startingWeightKg, weightUnit))}
+                      error={form.error(weightKey)}
+                      onBlur={() => form.blur(weightKey)}
+                      placeholder="Optional"
+                      hint="Optional — leave blank for Session 1 calibration"
+                      onChange={(text) => {
+                        form.setText(weightKey, text, weightUnit);
+                        const typed = readTypedWeight(
+                          text,
+                          weightUnit,
+                          savedSlot === undefined
+                            ? undefined
+                            : { kg: savedSlot.startingWeightKg, unit: savedSlot.weightUnit },
+                        );
+                        if (typed !== null) {
                           updateSlotAt(slotIdx, (current) => ({
                             ...current,
-                            startingWeightKg: parsed,
+                            startingWeightKg: typed.kg,
+                            weightUnit: typed.unit,
                           }));
-                        }}
-                        placeholder="Optional"
-                        className="min-h-11 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-text placeholder:text-text-muted tabular-nums-metric disabled:opacity-60"
-                      />
-                      <span className="text-[11px] text-text-muted">
-                        Optional — leave blank for Session 1 calibration
-                      </span>
-                    </div>
+                        }
+                      }}
+                    />
                   </div>
 
                   {/* Planned Warm-up Sets */}
@@ -1015,15 +1065,7 @@ export function SplitDayEditor({
                         data-testid={`slot-add-warmup-${dayIndex}-${slotIdx}`}
                         disabled={disabled}
                         onClick={() => {
-                          const nextWarmup: PlannedWarmupSet = {
-                            sets: 1,
-                            reps: 8,
-                            weightUnit: "kg",
-                          };
-                          setWarmupKeysBySlotId((prev) => ({
-                            ...prev,
-                            [slot.id]: [...(prev[slot.id] ?? []), createClientId("wu")],
-                          }));
+                          const nextWarmup = createWarmup(weightUnit);
                           updateSlotAt(slotIdx, (current) => ({
                             ...current,
                             plannedWarmups: [...current.plannedWarmups, nextWarmup],
@@ -1037,121 +1079,100 @@ export function SplitDayEditor({
 
                     {slot.plannedWarmups.length > 0 ? (
                       <div className="mt-2.5 flex flex-col gap-2">
-                        {slot.plannedWarmups.map((warmup, warmupIdx) => {
-                          const warmupKey =
-                            warmupKeysBySlotId[slot.id]?.[warmupIdx] ??
-                            `${slot.id}-w-${warmup.sets}-${warmup.reps}-${warmup.weightKg ?? "opt"}`;
-                          const wSetsId = `warmup-sets-${slot.id}-${warmupKey}`;
-                          const wRepsId = `warmup-reps-${slot.id}-${warmupKey}`;
-                          const wWeightId = `warmup-weight-${slot.id}-${warmupKey}`;
+                        {slot.plannedWarmups.map((warmup: DraftWarmup, warmupIdx) => {
+                          const rowKey = warmupKey(warmup, warmupIdx);
+                          const warmupField = (field: string): string =>
+                            fieldKeys.warmup(slot.id, rowKey, field);
+                          const wSetsKey = warmupField("sets");
+                          const wRepsKey = warmupField("reps");
+                          const wWeightKey = warmupField("weight_kg");
+                          const savedWarmup = savedSlot?.plannedWarmups.find(
+                            (item: DraftWarmup) => item.key === warmup.key,
+                          );
+                          const patchWarmup = (patch: Partial<DraftWarmup>): void => {
+                            updateSlotAt(slotIdx, (current) => ({
+                              ...current,
+                              plannedWarmups: current.plannedWarmups.map((item, idx) =>
+                                idx === warmupIdx ? { ...item, ...patch } : item,
+                              ),
+                            }));
+                          };
                           return (
                             <div
-                              key={warmupKey}
+                              key={rowKey}
                               data-testid={`slot-warmup-row-${dayIndex}-${slotIdx}-${warmupIdx}`}
-                              className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]"
+                              className="grid items-start gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]"
                             >
-                              <div className="flex flex-col gap-1">
-                                <label
-                                  htmlFor={wSetsId}
-                                  className="text-[11px] font-medium text-text-muted"
-                                >
-                                  Sets
-                                </label>
-                                <input
-                                  id={wSetsId}
-                                  type="number"
-                                  min={1}
-                                  max={10}
-                                  value={warmup.sets}
-                                  disabled={disabled}
-                                  onChange={(event) => {
-                                    const nextSets = parsePositiveInt(event.target.value, 1);
-                                    updateSlotAt(slotIdx, (current) => ({
-                                      ...current,
-                                      plannedWarmups: current.plannedWarmups.map((item, idx) =>
-                                        idx === warmupIdx ? { ...item, sets: nextSets } : item,
-                                      ),
-                                    }));
-                                  }}
-                                  className="min-h-11 w-full rounded-md border border-border bg-bg px-2.5 text-xs text-text tabular-nums-metric"
-                                />
-                              </div>
-
-                              <div className="flex flex-col gap-1">
-                                <label
-                                  htmlFor={wRepsId}
-                                  className="text-[11px] font-medium text-text-muted"
-                                >
-                                  Reps
-                                </label>
-                                <input
-                                  id={wRepsId}
-                                  type="number"
-                                  min={1}
-                                  max={50}
-                                  value={warmup.reps}
-                                  disabled={disabled}
-                                  onChange={(event) => {
-                                    const nextReps = parsePositiveInt(event.target.value, 1);
-                                    updateSlotAt(slotIdx, (current) => ({
-                                      ...current,
-                                      plannedWarmups: current.plannedWarmups.map((item, idx) =>
-                                        idx === warmupIdx ? { ...item, reps: nextReps } : item,
-                                      ),
-                                    }));
-                                  }}
-                                  className="min-h-11 w-full rounded-md border border-border bg-bg px-2.5 text-xs text-text tabular-nums-metric"
-                                />
-                              </div>
-
-                              <div className="flex flex-col gap-1">
-                                <label
-                                  htmlFor={wWeightId}
-                                  className="text-[11px] font-medium text-text-muted"
-                                >
-                                  Weight (kg, optional)
-                                </label>
-                                <input
-                                  id={wWeightId}
-                                  type="number"
-                                  min={0}
-                                  step="0.5"
-                                  value={
-                                    warmup.weightKg !== undefined ? String(warmup.weightKg) : ""
+                              <TextField
+                                id={fieldDomId(wSetsKey)}
+                                testId={`warmup-sets-${dayIndex}-${slotIdx}-${warmupIdx}`}
+                                label="Sets"
+                                inputMode="numeric"
+                                disabled={disabled}
+                                value={form.text(wSetsKey, String(warmup.sets))}
+                                error={form.error(wSetsKey)}
+                                onBlur={() => form.blur(wSetsKey)}
+                                onChange={(text) => {
+                                  form.setText(wSetsKey, text);
+                                  const sets = parseWholeNumber(text);
+                                  if (sets !== null) {
+                                    patchWarmup({ sets });
                                   }
-                                  disabled={disabled}
-                                  onChange={(event) => {
-                                    const parsedWeight = parseOptionalNonNegativeNumber(
-                                      event.target.value,
-                                    );
-                                    updateSlotAt(slotIdx, (current) => ({
-                                      ...current,
-                                      plannedWarmups: current.plannedWarmups.map((item, idx) =>
-                                        idx === warmupIdx
-                                          ? {
-                                              ...item,
-                                              weightKg: parsedWeight,
-                                              weightUnit: "kg",
-                                            }
-                                          : item,
-                                      ),
-                                    }));
-                                  }}
-                                  placeholder="Optional"
-                                  className="min-h-11 w-full rounded-md border border-border bg-bg px-2.5 text-xs text-text placeholder:text-text-muted tabular-nums-metric"
-                                />
-                              </div>
-
+                                }}
+                              />
+                              <TextField
+                                id={fieldDomId(wRepsKey)}
+                                testId={`warmup-reps-${dayIndex}-${slotIdx}-${warmupIdx}`}
+                                label="Reps"
+                                inputMode="numeric"
+                                disabled={disabled}
+                                value={form.text(wRepsKey, String(warmup.reps))}
+                                error={form.error(wRepsKey)}
+                                onBlur={() => form.blur(wRepsKey)}
+                                onChange={(text) => {
+                                  form.setText(wRepsKey, text);
+                                  const reps = parseWholeNumber(text);
+                                  if (reps !== null) {
+                                    patchWarmup({ reps });
+                                  }
+                                }}
+                              />
+                              <TextField
+                                id={fieldDomId(wWeightKey)}
+                                testId={`warmup-weight-${dayIndex}-${slotIdx}-${warmupIdx}`}
+                                label={`Weight (${weightUnit}, optional)`}
+                                inputMode="decimal"
+                                disabled={disabled}
+                                value={form.text(
+                                  wWeightKey,
+                                  formatWeight(warmup.weightKg, weightUnit),
+                                )}
+                                error={form.error(wWeightKey)}
+                                onBlur={() => form.blur(wWeightKey)}
+                                placeholder="Optional"
+                                onChange={(text) => {
+                                  form.setText(wWeightKey, text, weightUnit);
+                                  const typed = readTypedWeight(
+                                    text,
+                                    weightUnit,
+                                    savedWarmup === undefined
+                                      ? undefined
+                                      : {
+                                          kg: savedWarmup.weightKg,
+                                          unit: savedWarmup.weightUnit,
+                                        },
+                                  );
+                                  if (typed !== null) {
+                                    patchWarmup({ weightKg: typed.kg, weightUnit: typed.unit });
+                                  }
+                                }}
+                              />
                               <button
                                 type="button"
+                                data-testid={`remove-warmup-${dayIndex}-${slotIdx}-${warmupIdx}`}
+                                aria-label={`Remove warm-up ${warmupIdx + 1}`}
                                 disabled={disabled}
                                 onClick={() => {
-                                  setWarmupKeysBySlotId((prev) => ({
-                                    ...prev,
-                                    [slot.id]: (prev[slot.id] ?? []).filter(
-                                      (_, idx) => idx !== warmupIdx,
-                                    ),
-                                  }));
                                   updateSlotAt(slotIdx, (current) => ({
                                     ...current,
                                     plannedWarmups: current.plannedWarmups.filter(
@@ -1159,7 +1180,7 @@ export function SplitDayEditor({
                                     ),
                                   }));
                                 }}
-                                className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text-muted transition-colors hover:border-danger hover:text-danger"
+                                className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text-muted transition-colors hover:border-danger hover:text-danger disabled:opacity-60 sm:mt-5"
                               >
                                 Remove
                               </button>
@@ -1171,7 +1192,7 @@ export function SplitDayEditor({
                   </div>
 
                   {/* Step 4: Benchmark Toggle Guardrail & Program Comments */}
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid items-start gap-3 sm:grid-cols-2">
                     <div className="flex flex-col justify-center gap-1 rounded-md border border-border bg-surface p-3">
                       <label
                         htmlFor={benchmarkCheckboxId}
@@ -1187,6 +1208,8 @@ export function SplitDayEditor({
                           type="checkbox"
                           checked={benchmarkEligibility.allowed && slot.isBenchmark}
                           disabled={disabled || !benchmarkEligibility.allowed}
+                          aria-invalid={benchmarkError !== undefined}
+                          aria-describedby={describedBy(benchmarkCheckboxId, benchmarkError)}
                           onChange={(event) => {
                             const checked = event.target.checked;
                             updateSlotAt(slotIdx, (current) => ({
@@ -1198,6 +1221,7 @@ export function SplitDayEditor({
                         />
                         <span>Mark as Benchmark Slot</span>
                       </label>
+                      <FieldError id={`${benchmarkCheckboxId}-error`} message={benchmarkError} />
                       {!benchmarkEligibility.allowed &&
                       benchmarkEligibility.reason !== undefined ? (
                         <p
@@ -1213,27 +1237,19 @@ export function SplitDayEditor({
                       )}
                     </div>
 
-                    <div className="flex flex-col gap-1">
-                      <label htmlFor={commentsId} className="text-xs font-semibold text-text">
-                        Program Comments / Cues
-                      </label>
-                      <input
-                        id={commentsId}
-                        data-testid={`slot-comments-${dayIndex}-${slotIdx}`}
-                        type="text"
-                        value={slot.programComments}
-                        disabled={disabled}
-                        onChange={(event) => {
-                          const nextComments = event.target.value;
-                          updateSlotAt(slotIdx, (current) => ({
-                            ...current,
-                            programComments: nextComments,
-                          }));
-                        }}
-                        placeholder="e.g. 3s eccentric, 2 min rest"
-                        className="min-h-11 w-full rounded-md border border-border bg-surface px-3 text-xs text-text placeholder:text-text-muted disabled:opacity-60"
-                      />
-                    </div>
+                    <TextField
+                      id={fieldDomId(commentsKey)}
+                      testId={`slot-comments-${dayIndex}-${slotIdx}`}
+                      label="Program Comments / Cues"
+                      background="bg-surface"
+                      disabled={disabled}
+                      value={slot.programComments}
+                      error={form.error(commentsKey)}
+                      placeholder="e.g. 3s eccentric, 2 min rest"
+                      onChange={(programComments) => {
+                        updateSlotAt(slotIdx, (current) => ({ ...current, programComments }));
+                      }}
+                    />
                   </div>
                 </li>
               );

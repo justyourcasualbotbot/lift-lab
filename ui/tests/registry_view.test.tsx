@@ -1,5 +1,10 @@
+// @vitest-environment jsdom
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ok } from "ws-error-typescript";
+import type { CatalogApiClient } from "@/api/client";
 import { makeCatalogApiError } from "@/api/errorMap";
 import type {
   EquipmentSetupProfile,
@@ -9,9 +14,12 @@ import type {
   ResolvedExercise,
   UserExerciseOverlay,
 } from "@/api/types";
+import { DiscardDialog } from "@/components/guard/DiscardDialog";
+import { answerDiscardPrompt } from "@/components/guard/discardPrompt";
 import { CustomExerciseForm } from "@/components/registry/CustomExerciseForm";
 import { EquipmentProfileAccordion } from "@/components/registry/EquipmentProfileAccordion";
 import { ExerciseList } from "@/components/registry/ExerciseList";
+import { hasUnsavedChanges } from "@/pwa/unsavedChanges";
 import { RegistryRouteView, RegistryView } from "@/routes/registry";
 import { resetCatalogStore, selectResolvedExercises, useCatalogStore } from "@/stores/catalogStore";
 import { useShellStore } from "@/stores/shellStore";
@@ -431,10 +439,14 @@ describe("CustomExerciseForm accessibility & inline validation errors", () => {
     // Inline error banner with role="alert", formatted title/detail, fieldErrors, and requestId
     expect(html).toContain('role="alert"');
     expect(html).toContain('data-testid="custom-exercise-error"');
-    expect(html).toContain("Invalid Input");
-    expect(html).toContain("user_exercise_overlay.custom_name");
+    expect(html).toContain("There is a problem");
     expect(html).toContain("custom user exercise requires a non-empty custom_name");
-    expect(html).toContain("user_exercise_overlay.custom_primary_muscle_id");
+    expect(html).toContain("custom user exercise requires a non-empty custom_primary_muscle_id");
+    // Each message links to its control, which is marked invalid and described by it.
+    expect(html).toContain('href="#custom-exercise-name"');
+    expect(html).toContain('href="#custom-exercise-primary-muscle"');
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toContain('aria-describedby="custom-exercise-name-error"');
     expect(html).toContain("req-val-17");
   });
 });
@@ -470,5 +482,196 @@ describe("Muscle-group & search filtering via selectResolvedExercises + Exercise
     expect(searchHtml).toContain("Chest-Supported Single-Arm Row");
     expect(searchHtml).not.toContain("Barbell Bench Press");
     expect(searchHtml).not.toContain("Lat Pulldown");
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Interaction tests
+// -----------------------------------------------------------------------------
+
+function fakeApi() {
+  return {
+    listMuscleGroups: vi.fn(async () => ok(SAMPLE_MUSCLE_GROUPS)),
+    listExercises: vi.fn<CatalogApiClient["listExercises"]>(async () =>
+      ok({
+        masterExercises: SAMPLE_MASTER_EXERCISES,
+        overlays: SAMPLE_OVERLAYS,
+        equipmentProfiles: SAMPLE_PROFILES,
+        pinnedNotes: SAMPLE_PINNED_NOTES,
+      }),
+    ),
+    saveEquipmentSetupProfile: vi.fn<CatalogApiClient["saveEquipmentSetupProfile"]>(
+      async (profile) => ok(profile),
+    ),
+    upsertUserExerciseOverlay: vi.fn<CatalogApiClient["upsertUserExerciseOverlay"]>(
+      async (overlay) => ok(overlay),
+    ),
+    upsertPinnedNote: vi.fn<CatalogApiClient["upsertPinnedNote"]>(async (note) => ok(note)),
+  };
+}
+
+let api: ReturnType<typeof fakeApi>;
+
+describe("registry forms", () => {
+  beforeEach(() => {
+    resetCatalogStore();
+    useShellStore.getState().reset();
+    seedPopulatedCatalog();
+    api = fakeApi();
+    useCatalogStore.getState().setApiClient(api as unknown as CatalogApiClient);
+    useCatalogStore.getState().setCacheAdapter({
+      loadCatalog: async () => ok(null),
+      saveCatalog: async (value) => ok(value),
+      loadPrograms: async () => ok(null),
+      savePrograms: async (value) => ok(value),
+      loadProgramDetail: async () => ok(null),
+      saveProgramDetail: async (value) => ok(value),
+    });
+  });
+
+  afterEach(() => {
+    act(() => answerDiscardPrompt(false));
+  });
+
+  const input = (testId: string): HTMLInputElement =>
+    screen.getByTestId(testId) as HTMLInputElement;
+
+  async function openProfiles() {
+    const user = userEvent.setup();
+    render(
+      <>
+        <RegistryView />
+        <DiscardDialog />
+      </>,
+    );
+    await user.click(screen.getByTestId("equipment-toggle-ex-bench"));
+    return user;
+  }
+
+  const setUnit = (unit: "kg" | "lb") =>
+    act(() => useShellStore.getState().setWeightUnit(unit, { persist: false }));
+
+  it("keeps the stored increment when only the shown unit changes", async () => {
+    setUnit("lb");
+    const user = await openProfiles();
+    await user.click(screen.getByTestId("edit-profile-btn-prof-bench-home"));
+    expect(input("profile-increment-input-ex-bench").value).toBe("5.51");
+    expect(hasUnsavedChanges()).toBe(false);
+    await user.click(screen.getByTestId("save-profile-btn-ex-bench"));
+    await waitFor(() => expect(api.saveEquipmentSetupProfile).toHaveBeenCalled());
+    expect(api.saveEquipmentSetupProfile.mock.calls[0]?.[0].loadIncrementKg).toBe(2.5);
+  });
+
+  it("converts an increment entered in lb and checks the bounds", async () => {
+    setUnit("lb");
+    const user = await openProfiles();
+    const increment = input("profile-increment-input-ex-bench");
+    expect(increment.value).toBe("5");
+    await user.clear(increment);
+    await user.type(increment, "0");
+    await user.tab();
+    expect(increment.getAttribute("aria-invalid")).toBe("true");
+    await user.type(input("profile-name-input-ex-bench"), "Micro");
+    await user.click(screen.getByTestId("save-profile-btn-ex-bench"));
+    expect(api.saveEquipmentSetupProfile).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(increment));
+
+    await user.clear(increment);
+    await user.type(increment, "2.5");
+    await user.click(screen.getByTestId("save-profile-btn-ex-bench"));
+    await waitFor(() => expect(api.saveEquipmentSetupProfile).toHaveBeenCalled());
+    expect(api.saveEquipmentSetupProfile.mock.calls[0]?.[0].loadIncrementKg).toBeCloseTo(
+      1.133980925,
+      9,
+    );
+  });
+
+  it("says a newer profile was kept and shows it", async () => {
+    api.saveEquipmentSetupProfile.mockImplementation(async (profile) => ({
+      ...ok({ ...profile, profileName: "Newer Rack", loadIncrementKg: 5, version: 9 }),
+      keptNewer: true,
+    }));
+    const user = await openProfiles();
+    await user.click(screen.getByTestId("edit-profile-btn-prof-bench-home"));
+    await user.type(input("profile-name-input-ex-bench"), " mine");
+    await user.click(screen.getByTestId("save-profile-btn-ex-bench"));
+
+    expect((await screen.findByTestId("profile-kept-newer-ex-bench")).textContent).toContain(
+      "Your change was not saved",
+    );
+    expect(input("profile-name-input-ex-bench").value).toBe("Newer Rack");
+    expect(input("profile-increment-input-ex-bench").value).toBe("5");
+    expect(hasUnsavedChanges()).toBe(false);
+  });
+
+  it("says a newer pinned note was kept and keeps the typed text", async () => {
+    api.upsertPinnedNote.mockImplementation(async (note) => ({
+      ...ok({ ...note, content: "Newer cue", version: 9 }),
+      keptNewer: true,
+    }));
+    const user = await openProfiles();
+    await user.type(input("pinned-note-input-ex-bench"), "My cue");
+    await user.click(screen.getByTestId("submit-note-btn-ex-bench"));
+    await screen.findByTestId("note-kept-newer-ex-bench");
+    expect(screen.getByTestId("equipment-panel-ex-bench").textContent).toContain("Newer cue");
+    expect(input("pinned-note-input-ex-bench").value).toBe("My cue");
+  });
+
+  it("says a newer exercise was kept when an archive is refused", async () => {
+    api.upsertUserExerciseOverlay.mockImplementation(async (overlay) => ({
+      ...ok({ ...overlay, isArchived: false, version: 9 }),
+      keptNewer: true,
+    }));
+    const user = userEvent.setup();
+    render(<RegistryView />);
+    await user.click(screen.getByTestId("archive-toggle-ex-bench"));
+    expect((await screen.findByTestId("registry-kept-newer")).textContent).toContain(
+      "Barbell Bench Press",
+    );
+  });
+
+  it("asks before Cancel Edit or another Edit drops typed text", async () => {
+    const user = await openProfiles();
+    await user.click(screen.getByTestId("edit-profile-btn-prof-bench-home"));
+    await user.type(input("profile-name-input-ex-bench"), " x");
+    expect(hasUnsavedChanges()).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Cancel Edit" }));
+    await user.click(await screen.findByTestId("discard-cancel-btn"));
+    expect(input("profile-name-input-ex-bench").value).toBe("Home Rack x");
+
+    await user.click(screen.getByRole("button", { name: "Cancel Edit" }));
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    await waitFor(() => expect(input("profile-name-input-ex-bench").value).toBe(""));
+    expect(hasUnsavedChanges()).toBe(false);
+  });
+
+  it("keeps a row with typed text on screen through filtering and a refresh", async () => {
+    const user = await openProfiles();
+    await user.type(input("pinned-note-input-ex-bench"), "half a note");
+    await user.type(input("registry-search-input"), "pulldown");
+    await user.click(screen.getByTestId("registry-refresh-btn"));
+    expect(input("pinned-note-input-ex-bench").value).toBe("half a note");
+  });
+
+  it("asks before hiding a filled custom exercise form, and saves nothing", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <RegistryView />
+        <DiscardDialog />
+      </>,
+    );
+    await user.click(screen.getByTestId("toggle-custom-exercise-form"));
+    await user.type(input("custom-exercise-name-input"), "Row");
+    await user.click(screen.getByTestId("toggle-custom-exercise-form"));
+    await user.click(await screen.findByTestId("discard-cancel-btn"));
+    expect(input("custom-exercise-name-input").value).toBe("Row");
+
+    await user.click(screen.getByTestId("toggle-custom-exercise-form"));
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    await waitFor(() => expect(screen.queryByTestId("custom-exercise-form")).toBeNull());
+    expect(hasUnsavedChanges()).toBe(false);
+    expect(api.upsertUserExerciseOverlay).not.toHaveBeenCalled();
   });
 });

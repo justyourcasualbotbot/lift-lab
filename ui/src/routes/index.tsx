@@ -302,38 +302,6 @@ export function TodayWorkoutRouteView(): ReactElement {
   );
 }
 
-export function ProgramsRouteView(): ReactElement {
-  return (
-    <ModulePlaceholderView
-      phaseLabel="Phase 1–2 — Programming Module"
-      title="Training Programs & Mesocycles"
-      summary="Structured multi-week mesocycle templates, progression rules, and weekly split scheduling."
-      deliverables={[
-        "Mesocycle & workout day template authoring",
-        "Prescribed rep ranges, RIR targets, and progression bands",
-        "Schedule binding to Today's Workout queue",
-        "Deterministic export and versioned snapshots",
-      ]}
-    />
-  );
-}
-
-export function RegistryRouteView(): ReactElement {
-  return (
-    <ModulePlaceholderView
-      phaseLabel="Phase 1 — Domain Catalog Module"
-      title="Exercise Registry"
-      summary="Canonical exercise definitions, movement patterns, equipment profiles, and muscle volume weighting."
-      deliverables={[
-        "Searchable exercise catalog with custom lift creation",
-        "Primary and secondary muscle contribution weights",
-        "Equipment and bilateral/unilateral load rules",
-        "Protobuf-backed server synchronization",
-      ]}
-    />
-  );
-}
-
 export function AnalyticsRouteView(): ReactElement {
   return (
     <ModulePlaceholderView

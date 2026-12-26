@@ -1,5 +1,6 @@
 import { Link, Outlet } from "@tanstack/react-router";
 import type { ReactElement } from "react";
+import { LeaveGuard } from "@/components/guard/LeaveGuard";
 import { uiConfigErrorDisplayMap } from "@/config/uiConfig";
 import { UpdateBanner } from "@/pwa/UpdateBanner";
 import { useShellStore } from "@/stores/shellStore";
@@ -258,6 +259,8 @@ export function RootShellLayout(): ReactElement {
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-5 pb-24 sm:px-6 md:pb-10">
         <Outlet />
       </main>
+
+      <LeaveGuard />
 
       <nav
         aria-label="Mobile Navigation"

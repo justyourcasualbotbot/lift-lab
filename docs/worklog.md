@@ -448,3 +448,10 @@
 - **Handoff:** `tmp/handoff/1.4.5.md`
 - **Deliverables:** program versions, `VERSION_CONFLICT`, and `keptNewer` in the client; complete lists only in Dexie, single programs merged; stale responses dropped and committed writes kept; encoding errors release the form; cached data labelled as cache for catalog, list, and detail; `api_base_path` honoured; proto imports limited to `src/api/**`.
 - **Self-Verify:** **PASS** — unit `97/97`; bundle `195.34 KiB`; live store check against the real server.
+
+---
+
+### Task `1.4.6` — Program Builder & Registry UX (`2026-12-26`)
+- **Handoff:** `tmp/handoff/1.4.6.md`; hand test `tests/stage_1_4_user_test.md`
+- **Deliverables:** leave guard with in-page dialog and browser warning; Advance blocked while there are unsaved changes; version-conflict and newer-version messages that keep the draft; number fields that hold raw text and validate on blur; superset checks; "No setup profile" kept; cycle number and past cycles; kg/lb entry without drift; field-linked errors; cached and view-only states; unused placeholders removed.
+- **Self-Verify:** **PASS** — unit `132/132`; E2E `36/36` twice on one database; bundle `204.04 KiB`. The main agent replayed the audit reproductions in Chromium: all fixed.

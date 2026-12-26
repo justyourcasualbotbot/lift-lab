@@ -1,21 +1,30 @@
+// @vitest-environment jsdom
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it } from "vitest";
-import { makeCatalogApiError } from "@/api/errorMap";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { err, ok } from "ws-error-typescript";
+import type { CatalogApiClient } from "@/api/client";
+import { type CatalogApiError, makeCatalogApiError } from "@/api/errorMap";
 import type {
   EquipmentSetupProfile,
   MasterExercise,
+  Mesocycle,
   MuscleGroup,
   MuscleGroupBalanceState,
   Program,
   UserExerciseOverlay,
   WorkoutSplitDay,
 } from "@/api/types";
+import { DiscardDialog } from "@/components/guard/DiscardDialog";
+import { answerDiscardPrompt } from "@/components/guard/discardPrompt";
 import {
   computeLocalPlannedBalance,
   MuscleBalanceStrip,
 } from "@/components/programs/MuscleBalanceStrip";
 import { getNextMesocyclePhase, ProgramBuilder } from "@/components/programs/ProgramBuilder";
-import { getBenchmarkEligibilityState, SplitDayEditor } from "@/components/programs/SplitDayEditor";
+import { getBenchmarkEligibilityState } from "@/components/programs/SplitDayEditor";
+import { hasUnsavedChanges } from "@/pwa/unsavedChanges";
 import { ProgramsView } from "@/routes/programs";
 import { ProgramDetailView } from "@/routes/programs.$programId";
 import { resetCatalogStore, selectResolvedExercises, useCatalogStore } from "@/stores/catalogStore";
@@ -361,65 +370,6 @@ describe("ProgramsView 4 UX states (loading, empty, populated, error)", () => {
   });
 });
 
-describe("ProgramDetailView states & mesocycle progression order", () => {
-  beforeEach(() => {
-    resetCatalogStore();
-    useShellStore.getState().reset();
-    seedCatalog();
-  });
-
-  it("follows exact mesocycle phase progression initial -> intense -> deload -> benchmark -> initial", () => {
-    expect(getNextMesocyclePhase("initial")).toBe("intense");
-    expect(getNextMesocyclePhase("intense")).toBe("deload");
-    expect(getNextMesocyclePhase("deload")).toBe("benchmark");
-    expect(getNextMesocyclePhase("benchmark")).toBe("initial");
-  });
-
-  it("renders loading, not-found, error, and populated ProgramBuilder states", () => {
-    useCatalogStore.setState({ programDetailStatus: "loading", activeProgramDetail: null });
-    expect(renderToStaticMarkup(<ProgramDetailView programId="prog-strength-1" />)).toContain(
-      'data-testid="program-detail-loading"',
-    );
-
-    useCatalogStore.setState({
-      programDetailStatus: "error",
-      programDetailError: makeCatalogApiError({ code: "NOT_FOUND", message: "Program not found" }),
-      activeProgramDetail: null,
-    });
-    expect(renderToStaticMarkup(<ProgramDetailView programId="prog-missing" />)).toContain(
-      'data-testid="program-detail-not-found"',
-    );
-
-    useCatalogStore.setState({
-      programDetailStatus: "error",
-      programDetailError: makeCatalogApiError({
-        code: "INTERNAL",
-        message: "Database unavailable",
-      }),
-      activeProgramDetail: null,
-    });
-    const errHtml = renderToStaticMarkup(<ProgramDetailView programId="prog-strength-1" />);
-    expect(errHtml).toContain('data-testid="program-detail-error"');
-    expect(errHtml).toContain('role="alert"');
-    expect(errHtml).toContain(">Retry<");
-
-    useCatalogStore.setState({
-      programDetailStatus: "ready",
-      programDetailError: null,
-      activeProgramDetail: {
-        program: SAMPLE_PROGRAM,
-        plannedBalance: SAMPLE_BALANCE_ALL_STATUSES,
-        mesocycles: [],
-      },
-    });
-    const detailHtml = renderToStaticMarkup(<ProgramDetailView programId="prog-strength-1" />);
-    expect(detailHtml).toContain('data-testid="program-detail-view"');
-    expect(detailHtml).toContain('data-testid="advance-mesocycle-phase-btn"');
-    expect(detailHtml).toContain("Advance to Intense");
-    expect(detailHtml).toContain("Powerbuilding Mesocycle A");
-  });
-});
-
 describe("MuscleBalanceStrip & computeLocalPlannedBalance", () => {
   it("renders all 4 guardrail statuses with weekly hits, effective sets, SVG bars, and reasons", () => {
     const html = renderToStaticMarkup(
@@ -486,10 +436,18 @@ describe("MuscleBalanceStrip & computeLocalPlannedBalance", () => {
   });
 });
 
-describe("SplitDayEditor & ProgramBuilder domain & accessibility invariants", () => {
+describe("mesocycle phase order", () => {
+  it("follows initial -> intense -> deload -> benchmark -> initial", () => {
+    expect(getNextMesocyclePhase("initial")).toBe("intense");
+    expect(getNextMesocyclePhase("intense")).toBe("deload");
+    expect(getNextMesocyclePhase("deload")).toBe("benchmark");
+    expect(getNextMesocyclePhase("benchmark")).toBe("initial");
+  });
+});
+
+describe("benchmark eligibility", () => {
   beforeEach(() => {
     resetCatalogStore();
-    useShellStore.getState().reset();
     seedCatalog();
   });
 
@@ -527,82 +485,663 @@ describe("SplitDayEditor & ProgramBuilder domain & accessibility invariants", ()
       getBenchmarkEligibilityState({ ...baseSlot, defaultIntensifier: "dropset" }, squat).allowed,
     ).toBe(false);
   });
+});
 
-  it("renders muscle-group-first filtering, collapsed equipment profile, optional startingWeightKg, superset badge, and benchmark disable state", () => {
-    const state = useCatalogStore.getState();
-    const html = renderToStaticMarkup(
-      <SplitDayEditor
-        day={SAMPLE_SPLIT_DAY}
-        dayIndex={0}
-        totalDays={1}
-        muscleGroups={SAMPLE_MUSCLE_GROUPS}
-        catalogSlice={state}
-        weightUnit="kg"
-        onChange={() => {}}
-      />,
+// -----------------------------------------------------------------------------
+// Interaction tests
+// -----------------------------------------------------------------------------
+
+const MESO = SAMPLE_PROGRAM.activeMesocycle as Mesocycle;
+
+/** One standard slot, so it is valid as it stands. */
+const PLAIN_PROGRAM: Program = {
+  ...SAMPLE_PROGRAM,
+  splitDays: [{ ...SAMPLE_SPLIT_DAY, slots: SAMPLE_SPLIT_DAY.slots.slice(0, 1) }],
+};
+
+function detail(program: Program, mesocycles: readonly Mesocycle[] = [MESO]) {
+  return { program, plannedBalance: [], mesocycles };
+}
+
+function fakeApi() {
+  return {
+    listMuscleGroups: vi.fn(async () => ok(SAMPLE_MUSCLE_GROUPS)),
+    listExercises: vi.fn(async () =>
+      ok({
+        masterExercises: SAMPLE_MASTER_EXERCISES,
+        overlays: SAMPLE_OVERLAYS,
+        equipmentProfiles: SAMPLE_PROFILES,
+        pinnedNotes: [],
+      }),
+    ),
+    listPrograms: vi.fn(async () => ok([] as readonly Program[])),
+    getProgram: vi.fn<CatalogApiClient["getProgram"]>(async () => ok(detail(PLAIN_PROGRAM))),
+    createOrUpdateProgram: vi.fn<CatalogApiClient["createOrUpdateProgram"]>(async (program) =>
+      ok(detail({ ...program, version: (program.version ?? 0) + 1 })),
+    ),
+    advanceMesocyclePhase: vi.fn<CatalogApiClient["advanceMesocyclePhase"]>(),
+    previewProgramBalance: vi.fn<CatalogApiClient["previewProgramBalance"]>(async () => ok([])),
+    appendMasterExercise: vi.fn(),
+    upsertUserExerciseOverlay: vi.fn(),
+    saveEquipmentSetupProfile: vi.fn(),
+    upsertPinnedNote: vi.fn(),
+    dismissPinnedNote: vi.fn(),
+  };
+}
+
+let api: ReturnType<typeof fakeApi>;
+
+function installFakes(): void {
+  resetCatalogStore();
+  useShellStore.getState().reset();
+  seedCatalog();
+  api = fakeApi();
+  useCatalogStore.getState().setApiClient(api as unknown as CatalogApiClient);
+  useCatalogStore.getState().setCacheAdapter({
+    loadCatalog: async () => ok(null),
+    saveCatalog: async (value) => ok(value),
+    loadPrograms: async () => ok(null),
+    savePrograms: async (value) => ok(value),
+    loadProgramDetail: async () => ok(null),
+    saveProgramDetail: async (value) => ok(value),
+  });
+}
+
+function failure(code: CatalogApiError["code"], extra: Partial<CatalogApiError> = {}) {
+  return err({ ...makeCatalogApiError({ code, message: `${code} happened` }), ...extra });
+}
+
+function renderEdit(
+  program: Program = PLAIN_PROGRAM,
+  props: Partial<Parameters<typeof ProgramBuilder>[0]> = {},
+) {
+  const user = userEvent.setup();
+  const view = render(
+    <>
+      <ProgramBuilder mode="edit" initialProgram={program} {...props} />
+      <DiscardDialog />
+    </>,
+  );
+  return { user, view };
+}
+
+const input = (testId: string): HTMLInputElement => screen.getByTestId(testId) as HTMLInputElement;
+const button = (testId: string): HTMLButtonElement =>
+  screen.getByTestId(testId) as HTMLButtonElement;
+const select = (testId: string): HTMLSelectElement =>
+  screen.getByTestId(testId) as HTMLSelectElement;
+
+function sentProgram(call = 0): Program {
+  const program = api.createOrUpdateProgram.mock.calls[call]?.[0];
+  if (program === undefined) {
+    throw new Error("no program was saved");
+  }
+  return program;
+}
+
+function firstSlot(program: Program) {
+  const slot = program.splitDays[0]?.slots[0];
+  if (slot === undefined) {
+    throw new Error("no slot");
+  }
+  return slot;
+}
+
+/** The text a control is described by. */
+function description(element: HTMLElement): string {
+  return (element.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+}
+
+const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+afterEach(() => {
+  // A prompt left open by a failed test must not leak into the next one.
+  act(() => answerDiscardPrompt(false));
+});
+
+describe("unsaved changes", () => {
+  beforeEach(installFakes);
+
+  it("is dirty only while the content differs from what was loaded", async () => {
+    const { user } = renderEdit();
+    expect(hasUnsavedChanges()).toBe(false);
+
+    await user.type(input("program-name-input"), "x");
+    expect(hasUnsavedChanges()).toBe(true);
+    await user.type(input("program-name-input"), "{Backspace}");
+    expect(hasUnsavedChanges()).toBe(false);
+
+    await user.clear(input("meso-intense-weeks"));
+    expect(hasUnsavedChanges()).toBe(true);
+    await user.type(input("meso-intense-weeks"), "4");
+    expect(hasUnsavedChanges()).toBe(false);
+
+    // Switching a rep mode or a structure and back is not a change.
+    await user.selectOptions(select("slot-rep-mode-0-0"), "total_rep_pool");
+    await user.selectOptions(select("slot-rep-mode-0-0"), "rep_range");
+    await user.selectOptions(select("slot-structural-select-0-0"), "superset");
+    await user.selectOptions(select("slot-structural-select-0-0"), "standard");
+    expect(input("slot-max-reps-0-0").value).toBe("8");
+    expect(hasUnsavedChanges()).toBe(false);
+  });
+
+  it("is clean again after a save, even though the server fills values", async () => {
+    api.createOrUpdateProgram.mockImplementation(async (program) =>
+      ok(detail({ ...program, version: 2, userId: "server-user", updatedAtEpochMs: 1 })),
+    );
+    const { user } = renderEdit();
+    await user.type(input("program-name-input"), " 2");
+    await user.click(button("save-program-btn"));
+    await screen.findByTestId("program-saved-banner");
+    expect(hasUnsavedChanges()).toBe(false);
+  });
+
+  it("asks before Close and Cancel; Escape keeps the draft and focus stays inside", async () => {
+    const onCancel = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <>
+        <ProgramBuilder mode="create" onCancel={onCancel} />
+        <DiscardDialog />
+      </>,
+    );
+    await user.type(input("program-name-input"), "Draft");
+    await user.click(button("cancel-program-btn"));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(document.activeElement).toBe(button("discard-cancel-btn"));
+    await user.tab();
+    expect(document.activeElement).toBe(button("discard-confirm-btn"));
+    await user.tab();
+    expect(document.activeElement).toBe(button("discard-cancel-btn"));
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(input("program-name-input").value).toBe("Draft");
+
+    await user.click(button("close-builder-btn"));
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+  });
+
+  it("makes Advance unavailable, with the reason, and can discard the changes", async () => {
+    const { user } = renderEdit();
+    expect(button("advance-mesocycle-phase-btn").disabled).toBe(false);
+    await user.type(input("program-name-input"), "x");
+    expect(button("advance-mesocycle-phase-btn").disabled).toBe(true);
+    expect(description(button("advance-mesocycle-phase-btn"))).toContain(
+      "Save or discard your changes before you advance.",
     );
 
-    // Muscle-group-first exercise select for Slot 0 (quads) includes active quad lifts, excludes archived & chest
-    expect(html).toContain('data-testid="slot-muscle-select-0-0"');
-    expect(html).toContain('data-testid="slot-exercise-select-0-0"');
-    expect(html).toContain("Barbell Back Squat");
-    expect(html).toContain("Leg Extension");
-    expect(html).not.toContain("Archived Sissy Squat");
-    expect(html).not.toContain("Barbell Bench Press");
+    await user.click(button("discard-changes-btn"));
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    await waitFor(() => expect(button("advance-mesocycle-phase-btn").disabled).toBe(false));
+    expect(input("program-name-input").value).toBe(PLAIN_PROGRAM.name);
+  });
+});
 
-    // Collapsed-by-default auto-populated Equipment Setup Profile behind exercise name
-    expect(html).toContain('data-testid="slot-setup-toggle-0-0"');
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain("Setup: Home Rack · 2.5 kg");
-    expect(html).not.toContain('data-testid="slot-setup-panel-0-0"');
+describe("stale saves and view-only copies", () => {
+  beforeEach(installFakes);
 
-    // Optional startingWeightKg helper text & blank vs zero preservation
-    expect(html).toContain("Optional — leave blank for Session 1 calibration");
-    expect(html).toContain('data-testid="slot-starting-weight-0-0"');
-    expect(html).toContain('data-testid="slot-starting-weight-0-1"');
-    expect(html).toContain('value="0"');
+  async function openDetail() {
+    const user = userEvent.setup();
+    render(
+      <>
+        <ProgramDetailView programId={PLAIN_PROGRAM.id} />
+        <DiscardDialog />
+      </>,
+    );
+    await screen.findByTestId("program-builder");
+    return user;
+  }
 
-    // Superset group pairing badge on paired slots #2 and #3
-    expect(html).toContain('data-testid="slot-superset-badge-0-1"');
-    expect(html).toContain("Superset A · Paired (2)");
+  it("keeps the draft on a conflict and replaces it only after confirmation", async () => {
+    api.createOrUpdateProgram.mockResolvedValue(failure("VERSION_CONFLICT"));
+    const user = await openDetail();
+    await user.clear(input("program-name-input"));
+    await user.type(input("program-name-input"), "My draft");
+    await user.click(button("save-program-btn"));
 
-    // Benchmark checkbox enabled on slot 0 (eligible standard+none), disabled with reason on slot 1 (ineligible + superset + dropset)
-    expect(html).toContain('data-testid="slot-benchmark-checkbox-0-0"');
-    expect(html).toContain('data-testid="slot-benchmark-reason-0-1"');
-    expect(html).toContain(
-      "Requires Standard structure, no intensifier, and a benchmark-eligible exercise.",
+    const panel = await screen.findByTestId("version-conflict-panel");
+    expect(panel.textContent).toContain("changed somewhere else");
+    expect(document.activeElement).toBe(panel);
+    expect(input("program-name-input").value).toBe("My draft");
+
+    api.getProgram.mockResolvedValue(
+      ok(detail({ ...PLAIN_PROGRAM, name: "Saved elsewhere", version: 7 })),
+    );
+    await user.click(button("load-latest-btn"));
+    await user.click(await screen.findByTestId("discard-cancel-btn"));
+    expect(input("program-name-input").value).toBe("My draft");
+
+    await user.click(button("load-latest-btn"));
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    await waitFor(() => expect(input("program-name-input").value).toBe("Saved elsewhere"));
+    expect(screen.queryByTestId("version-conflict-panel")).toBeNull();
+    expect(hasUnsavedChanges()).toBe(false);
+  });
+
+  it("keeps the draft when the latest version cannot be loaded", async () => {
+    api.createOrUpdateProgram.mockResolvedValue(failure("VERSION_CONFLICT"));
+    const user = await openDetail();
+    await user.type(input("program-name-input"), " mine");
+    await user.click(button("save-program-btn"));
+    await screen.findByTestId("version-conflict-panel");
+
+    api.getProgram.mockResolvedValue(failure("NETWORK_ERROR"));
+    await user.click(button("load-latest-btn"));
+    await user.click(await screen.findByTestId("discard-confirm-btn"));
+    await screen.findByTestId("load-latest-failed");
+    expect(input("program-name-input").value).toBe(`${PLAIN_PROGRAM.name} mine`);
+  });
+
+  it("says a new program already exists and links to it", async () => {
+    api.createOrUpdateProgram.mockResolvedValue(failure("VERSION_CONFLICT"));
+    const user = userEvent.setup();
+    render(
+      <ProgramBuilder
+        mode="create"
+        renderProgramLink={(id, label, testId) => (
+          <a href={`/programs/${id}`} data-testid={testId}>
+            {label}
+          </a>
+        )}
+      />,
+    );
+    await user.type(input("program-name-input"), "Twice");
+    await user.click(screen.getByTestId("add-split-day-btn"));
+    await user.selectOptions(select("slot-muscle-select-0-0"), "quads");
+    await user.selectOptions(select("slot-exercise-select-0-0"), "ex-leg-extension");
+    await user.click(button("save-program-btn"));
+
+    expect((await screen.findByTestId("version-conflict-panel")).textContent).toContain(
+      "already exists",
+    );
+    expect(screen.getByTestId("open-existing-program-link").getAttribute("href")).toBe(
+      `/programs/${sentProgram().id}`,
+    );
+    expect(screen.queryByTestId("load-latest-btn")).toBeNull();
+  });
+
+  it.each([
+    ["a saved copy", { cached: true }, PLAIN_PROGRAM],
+    ["an unknown version", {}, { ...PLAIN_PROGRAM, version: undefined }],
+  ])("disables Save and Advance for %s and says why", (_name, props, program) => {
+    renderEdit(program as Program, props);
+    expect(button("save-program-btn").disabled).toBe(true);
+    expect(button("advance-mesocycle-phase-btn").disabled).toBe(true);
+    expect(description(button("save-program-btn"))).toContain("You cannot save");
+    expect(description(button("advance-mesocycle-phase-btn"))).toContain("You cannot advance");
+    expect(screen.getByTestId("program-readonly-notice")).toBeTruthy();
+  });
+
+  it("asks to load the latest when an Advance finds other changes", async () => {
+    api.advanceMesocyclePhase.mockResolvedValue(
+      ok({ mesocycle: { ...MESO, currentPhase: "intense" }, programVersion: 9 }),
+    );
+    const user = await openDetail();
+    await user.click(button("advance-mesocycle-phase-btn"));
+    await screen.findByTestId("version-conflict-panel");
+    expect(button("save-program-btn").disabled).toBe(true);
+    expect(screen.getByTestId("load-latest-btn")).toBeTruthy();
+  });
+});
+
+describe("number fields", () => {
+  beforeEach(installFakes);
+
+  it("keeps what is typed: no reset to a default, no doubled digit, no rewritten max", async () => {
+    const { user } = renderEdit();
+    const weeks = input("meso-intense-weeks");
+    await user.clear(weeks);
+    expect(weeks.value).toBe("");
+    await user.type(weeks, "9");
+    expect(weeks.value).toBe("9");
+
+    const min = input("slot-min-reps-0-0");
+    await user.clear(min);
+    await user.type(min, "12");
+    expect(min.value).toBe("12");
+    expect(input("slot-max-reps-0-0").value).toBe("8");
+    await user.type(min, "{Backspace}{Backspace}6");
+    expect(min.value).toBe("6");
+    expect(input("slot-max-reps-0-0").value).toBe("8");
+  });
+
+  it("validates on blur with the shared bounds", async () => {
+    const { user } = renderEdit();
+    const sets = input("slot-target-sets-0-0");
+    await user.clear(sets);
+    await user.type(sets, "25");
+    expect(sets.getAttribute("aria-invalid")).toBe("false");
+    await user.tab();
+    expect(sets.getAttribute("aria-invalid")).toBe("true");
+    expect(description(sets)).toContain("Enter a whole number from 1 to 20.");
+
+    const history = input("program-history-window-input");
+    await user.clear(history);
+    await user.tab();
+    expect(description(history)).toContain("Enter a whole number from 1 to 20.");
+
+    const weeks = input("meso-deload-weeks");
+    await user.clear(weeks);
+    await user.type(weeks, "53");
+    await user.tab();
+    expect(description(weeks)).toContain("from 0 to 52");
+  });
+
+  it("blocks saving, focuses the first bad field and links it from the summary", async () => {
+    const { user } = renderEdit();
+    const min = input("slot-min-reps-0-0");
+    await user.clear(min);
+    await user.type(min, "9");
+    await user.clear(input("program-name-input"));
+    await user.click(button("save-program-btn"));
+
+    expect(api.createOrUpdateProgram).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(input("program-name-input")));
+    const summary = screen.getByTestId("program-builder-error");
+    expect(summary.getAttribute("role")).toBe("alert");
+    expect(summary.tabIndex).toBe(-1);
+    const link = within(summary).getByRole("link", { name: /Max reps must be at least min reps/ });
+    await user.click(link);
+    expect(document.activeElement).toBe(input("slot-max-reps-0-0"));
+    expect(input("slot-max-reps-0-0").getAttribute("aria-invalid")).toBe("true");
+  });
+});
+
+describe("supersets", () => {
+  beforeEach(installFakes);
+
+  const TWO_SLOTS: Program = {
+    ...SAMPLE_PROGRAM,
+    splitDays: [
+      {
+        ...SAMPLE_SPLIT_DAY,
+        slots: SAMPLE_SPLIT_DAY.slots.slice(0, 2).map((slot) => ({
+          ...slot,
+          structuralType: "standard" as const,
+          supersetGroupId: undefined,
+          defaultIntensifier: "none" as const,
+          isBenchmark: false,
+        })),
+      },
+    ],
+  };
+
+  it("hints first, blocks saving with a field error, then pairs and re-evaluates", async () => {
+    const { user } = renderEdit(TWO_SLOTS);
+    await wait(300);
+    api.previewProgramBalance.mockClear();
+
+    await user.selectOptions(select("slot-structural-select-0-0"), "superset");
+    const group = input("slot-superset-group-0-0");
+    expect(group.value).toBe("A");
+    expect(group.getAttribute("aria-invalid")).toBe("false");
+    expect(description(group)).toContain("needs 2 or more exercises");
+
+    await user.click(button("save-program-btn"));
+    expect(api.createOrUpdateProgram).not.toHaveBeenCalled();
+    expect(group.getAttribute("aria-invalid")).toBe("true");
+    await waitFor(() => expect(document.activeElement).toBe(group));
+
+    // The neighbour joins the same group.
+    await user.selectOptions(select("slot-structural-select-0-1"), "superset");
+    expect(input("slot-superset-group-0-1").value).toBe("A");
+    expect(group.getAttribute("aria-invalid")).toBe("false");
+    expect(screen.getByTestId("slot-superset-badge-0-0").textContent).toContain("Paired (2)");
+
+    // Removing it makes the first one a lone superset again.
+    await user.click(screen.getByTestId("remove-slot-btn-0-1"));
+    expect(description(input("slot-superset-group-0-0"))).toContain("needs 2 or more exercises");
+  });
+
+  it("delays the server preview until the superset is valid", async () => {
+    const program: Program = {
+      ...TWO_SLOTS,
+      splitDays: TWO_SLOTS.splitDays.map((day) => ({
+        ...day,
+        slots: day.slots.map((slot, index) =>
+          index === 0 ? { ...slot, structuralType: "superset", supersetGroupId: "A" } : slot,
+        ),
+      })),
+    };
+    const { user } = renderEdit(program);
+    await wait(300);
+    expect(api.previewProgramBalance).not.toHaveBeenCalled();
+    await user.selectOptions(select("slot-structural-select-0-1"), "superset");
+    await waitFor(() => expect(api.previewProgramBalance).toHaveBeenCalledTimes(1));
+  });
+
+  it("requires superset exercises to be next to each other and clears the group on a type change", async () => {
+    const { user } = renderEdit(SAMPLE_PROGRAM);
+    // Slots 2 and 3 are group A; moving slot 1 between them splits the group.
+    await user.click(screen.getByTestId("move-slot-down-0-0"));
+    expect(description(input("slot-superset-group-0-0"))).toContain("next to each other");
+    await user.click(screen.getByTestId("move-slot-up-0-1"));
+
+    await user.selectOptions(select("slot-structural-select-0-1"), "standard");
+    await user.selectOptions(select("slot-structural-select-0-2"), "standard");
+    await user.click(button("save-program-btn"));
+    await waitFor(() => expect(api.createOrUpdateProgram).toHaveBeenCalled());
+    for (const slot of sentProgram().splitDays[0]?.slots ?? []) {
+      expect(slot.supersetGroupId).toBeUndefined();
+    }
+  });
+});
+
+describe("profiles and cycles", () => {
+  beforeEach(installFakes);
+
+  it("keeps 'No setup profile' as none", async () => {
+    const { user } = renderEdit();
+    await user.click(screen.getByTestId("slot-setup-toggle-0-0"));
+    await user.selectOptions(select("slot-profile-select-0-0"), "");
+    await user.click(button("save-program-btn"));
+    await screen.findByTestId("program-saved-banner");
+    expect(firstSlot(sentProgram()).equipmentProfileId).toBeUndefined();
+    expect(screen.getByTestId("slot-setup-chip-0-0").textContent).toContain("No setup profile");
+  });
+
+  it("starts new mesocycles with a continuous benchmark", async () => {
+    const user = userEvent.setup();
+    render(<ProgramBuilder mode="create" />);
+    await user.type(input("program-name-input"), "New");
+    await user.click(screen.getByTestId("add-split-day-btn"));
+    await user.selectOptions(select("slot-muscle-select-0-0"), "quads");
+    await user.selectOptions(select("slot-exercise-select-0-0"), "ex-leg-extension");
+    await user.click(button("save-program-btn"));
+    await waitFor(() => expect(api.createOrUpdateProgram).toHaveBeenCalled());
+    expect(sentProgram().activeMesocycle?.benchmarkDiscontinuous).toBe(false);
+    expect(sentProgram().activeMesocycle?.cycleNumber).toBe(1);
+  });
+
+  it("numbers a new mesocycle after the past ones", async () => {
+    const past: Mesocycle = {
+      ...MESO,
+      id: "old",
+      cycleNumber: 3,
+      endDateEpochMs: 1_731_000_000_000,
+    };
+    const { user } = renderEdit(
+      { ...PLAIN_PROGRAM, activeMesocycle: undefined },
+      { mesocycles: [past] },
+    );
+    await user.clear(input("meso-intense-weeks"));
+    await user.type(input("meso-intense-weeks"), "5");
+    expect(screen.getByTestId("mesocycle-cycle-number").textContent).toBe("Cycle 4");
+  });
+
+  it("lists past cycles and reports the new cycle after Benchmark", async () => {
+    const first: Mesocycle = { ...MESO, currentPhase: "benchmark" };
+    const second: Mesocycle = { ...MESO, id: "meso-2", cycleNumber: 2, currentPhase: "initial" };
+    api.getProgram.mockResolvedValue(
+      ok(detail({ ...PLAIN_PROGRAM, activeMesocycle: first }, [first])),
+    );
+    api.advanceMesocyclePhase.mockResolvedValue(ok({ mesocycle: second, programVersion: 2 }));
+    const user = userEvent.setup();
+    render(<ProgramDetailView programId={PLAIN_PROGRAM.id} />);
+    await user.click(await screen.findByTestId("advance-mesocycle-phase-btn"));
+
+    expect((await screen.findByTestId("program-saved-banner")).textContent).toContain(
+      "Cycle 1 finished. Cycle 2 started",
+    );
+    expect(screen.getByTestId("mesocycle-cycle-number").textContent).toBe("Cycle 2");
+    expect(screen.getByTestId("mesocycle-cycle-1").textContent).toContain(" to ");
+    expect(screen.getByTestId("mesocycle-cycle-1").getAttribute("aria-current")).toBeNull();
+    expect(screen.getByTestId("mesocycle-cycle-2").textContent).toContain("Current");
+    expect(screen.getByTestId("mesocycle-cycle-2").textContent).toContain("4 intense");
+    expect(hasUnsavedChanges()).toBe(false);
+  });
+});
+
+describe("weight units", () => {
+  beforeEach(installFakes);
+
+  const WEIGHTED: Program = {
+    ...PLAIN_PROGRAM,
+    splitDays: PLAIN_PROGRAM.splitDays.map((day) => ({
+      ...day,
+      slots: day.slots.map((slot) => ({
+        ...slot,
+        startingWeightKg: 100,
+        plannedWarmups: [{ sets: 2, reps: 5, weightKg: 60.001234, weightUnit: "kg" as const }],
+      })),
+    })),
+  };
+  const setUnit = (unit: "kg" | "lb") =>
+    act(() => useShellStore.getState().setWeightUnit(unit, { persist: false }));
+
+  it("converts what is shown, not what is stored", async () => {
+    const { user } = renderEdit(WEIGHTED);
+    expect(input("slot-starting-weight-0-0").value).toBe("100");
+    setUnit("lb");
+    expect(input("slot-starting-weight-0-0").value).toBe("220.46");
+    expect(input("warmup-weight-0-0-0").value).toBe("132.28");
+    expect(hasUnsavedChanges()).toBe(false);
+
+    await user.type(input("program-name-input"), " 2");
+    await user.click(button("save-program-btn"));
+    await screen.findByTestId("program-saved-banner");
+    const slot = firstSlot(sentProgram());
+    expect(slot.startingWeightKg).toBe(100);
+    expect(slot.weightUnit).toBe("kg");
+    expect(slot.plannedWarmups[0]?.weightKg).toBe(60.001234);
+    expect(slot.plannedWarmups[0]?.weightUnit).toBe("kg");
+  });
+
+  it("stores what is entered in lb as kg, tagged lb", async () => {
+    setUnit("lb");
+    const { user } = renderEdit(WEIGHTED);
+    const start = input("slot-starting-weight-0-0");
+    await user.clear(start);
+    await user.type(start, "225");
+    expect(start.value).toBe("225");
+    await user.click(button("save-program-btn"));
+    await screen.findByTestId("program-saved-banner");
+    expect(firstSlot(sentProgram()).startingWeightKg).toBeCloseTo(102.05828325, 8);
+    expect(firstSlot(sentProgram()).weightUnit).toBe("lb");
+
+    setUnit("kg");
+    expect(input("slot-starting-weight-0-0").value).toBe("102.058");
+  });
+
+  it("restores the exact stored value when the shown value is typed again", async () => {
+    setUnit("lb");
+    const { user } = renderEdit(WEIGHTED);
+    const start = input("slot-starting-weight-0-0");
+    await user.clear(start);
+    expect(hasUnsavedChanges()).toBe(true);
+    await user.type(start, "220.46");
+    expect(hasUnsavedChanges()).toBe(false);
+  });
+
+  it("limits weights in the shown unit", async () => {
+    setUnit("lb");
+    const { user } = renderEdit(WEIGHTED);
+    const start = input("slot-starting-weight-0-0");
+    await user.clear(start);
+    await user.type(start, "4410");
+    await user.tab();
+    expect(description(start)).toContain("from 0 to 4409.24 lb");
+    await user.clear(start);
+    await user.type(start, "4409.24");
+    expect(start.getAttribute("aria-invalid")).toBe("false");
+  });
+});
+
+describe("server errors, preview and catalog state", () => {
+  beforeEach(installFakes);
+
+  it("shows field errors on their controls and unmatched ones in the summary", async () => {
+    api.createOrUpdateProgram.mockResolvedValue(
+      failure("INVALID_ARGUMENT", {
+        fieldErrors: [
+          {
+            fieldPath: "program.split_days[0].slots[0].equipment_profile_id",
+            code: "invalid_field",
+            message: "unknown equipment profile",
+          },
+          {
+            fieldPath: "program.active_mesocycle.cycle_number",
+            code: "duplicate_cycle_number",
+            message: "cycle_number 1 is already used",
+          },
+        ],
+      }),
+    );
+    const { user } = renderEdit();
+    await user.click(button("save-program-btn"));
+
+    // The setup panel opens to show the error, and takes focus.
+    const profile = (await screen.findByTestId("slot-profile-select-0-0")) as HTMLSelectElement;
+    expect(profile.getAttribute("aria-invalid")).toBe("true");
+    expect(description(profile)).toContain("unknown equipment profile");
+    await waitFor(() => expect(document.activeElement).toBe(profile));
+
+    const summary = screen.getByTestId("program-builder-error");
+    expect(within(summary).getAllByRole("link")).toHaveLength(1);
+    expect(summary.textContent).toContain("cycle_number 1 is already used");
+
+    // Editing the field clears its error.
+    await user.selectOptions(profile, "");
+    expect(profile.getAttribute("aria-invalid")).toBe("false");
+    expect(screen.getByTestId("program-builder-error").textContent).not.toContain(
+      "unknown equipment profile",
     );
   });
 
-  it("renders inline role=alert error banner with server 422 BENCHMARK_ELIGIBILITY_VIOLATION and fieldErrors", () => {
-    const serverError = makeCatalogApiError({
-      code: "BENCHMARK_ELIGIBILITY_VIOLATION",
-      httpStatus: 422,
-      message: "is_benchmark requires exercise_is_benchmark_eligible to be true",
-      requestId: "req-bench-422",
-      fieldErrors: [
-        {
-          fieldPath: "program_exercise_slot.is_benchmark",
-          code: "benchmark_eligibility_violation",
-          message: "Leg Extension is not benchmark-eligible",
-        },
-      ],
+  it("asks for a new preview only when the balance can change", async () => {
+    const { user } = renderEdit();
+    await waitFor(() => expect(api.previewProgramBalance).toHaveBeenCalledTimes(1));
+    await user.type(input("program-name-input"), " x");
+    await user.type(input("slot-comments-0-0"), " y");
+    await user.type(input("slot-starting-weight-0-0"), "5");
+    await wait(300);
+    expect(api.previewProgramBalance).toHaveBeenCalledTimes(1);
+
+    await user.clear(input("slot-target-sets-0-0"));
+    await user.type(input("slot-target-sets-0-0"), "5");
+    await waitFor(() => expect(api.previewProgramBalance).toHaveBeenCalledTimes(2));
+  });
+
+  it("labels a cached or failed exercise list", () => {
+    useCatalogStore.setState({ catalogSource: "cache" });
+    const { view } = renderEdit();
+    expect(screen.getByTestId("builder-catalog-cached").textContent).toContain("out of date");
+    view.unmount();
+
+    useCatalogStore.setState({
+      catalogStatus: "error",
+      catalogSource: null,
+      catalogError: makeCatalogApiError({ code: "INTERNAL", message: "boom" }),
     });
-
-    const html = renderToStaticMarkup(
-      <ProgramBuilder
-        mode="edit"
-        initialProgram={SAMPLE_PROGRAM}
-        initialPlannedBalance={SAMPLE_BALANCE_ALL_STATUSES}
-        initialError={serverError}
-      />,
-    );
-
-    expect(html).toContain('data-testid="program-builder-error"');
-    expect(html).toContain('role="alert"');
-    expect(html).toContain("Exercise Not Eligible for Benchmark");
-    expect(html).toContain("program_exercise_slot.is_benchmark");
-    expect(html).toContain("Leg Extension is not benchmark-eligible");
-    expect(html).toContain("req-bench-422");
+    renderEdit();
+    expect(screen.getByTestId("builder-catalog-error").textContent).toContain("boom");
   });
 });

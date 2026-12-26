@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 const MIN_TOUCH_TARGET_PX = 44;
 
@@ -35,7 +35,8 @@ test.describe
       // 14 seeded muscle groups + 1 "All" filter pill = 15 filter buttons.
       await expect(page.getByTestId("registry-muscle-filters").locator("button")).toHaveCount(15);
 
-      // Exactly 32 seeded master exercises (independent of any custom exercises added in parallel).
+      // Exactly 32 seeded master exercises, counting any that a parallel test has archived.
+      await page.getByTestId("registry-show-archived").check();
       const masterBadges = page
         .locator('[data-testid^="exercise-tier-badge-"]')
         .filter({ hasText: /^Master$/ });
@@ -271,3 +272,400 @@ test.describe
       expect(pageErrors).toEqual([]);
     });
   });
+
+// -----------------------------------------------------------------------------
+// Stage 1.4: authoring fixes. Every test makes its own data, so the tests can run
+// in parallel and again against the same database.
+// -----------------------------------------------------------------------------
+
+/** A master exercise per project, so parallel projects never touch the same row. */
+const ARCHIVE_TARGETS: Readonly<Record<string, string>> = {
+  "desktop-chromium": "ex-farmers-carry",
+  "mobile-chromium": "ex-standing-calf-raise",
+};
+
+/** Creates a one-slot program through the UI and opens it. Returns its path. */
+async function createProgram(page: Page, name: string): Promise<string> {
+  await page.goto("/programs", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("toggle-new-program-builder").click();
+  await page.getByTestId("program-name-input").fill(name);
+  await page.getByTestId("add-split-day-btn").click();
+  await page.getByTestId("slot-muscle-select-0-0").selectOption("quads");
+  await page.getByTestId("slot-exercise-select-0-0").selectOption("ex-barbell-back-squat");
+  await page.getByTestId("save-program-btn").click();
+  await expect(page.getByTestId("program-created-banner")).toContainText(name);
+  await page.getByTestId("open-created-program-link").click();
+  await expect(page.getByTestId("program-detail-view")).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+async function save(page: Page): Promise<void> {
+  await page.getByTestId("save-program-btn").click();
+  await expect(page.getByTestId("program-saved-banner")).toContainText("saved");
+}
+
+/** Controls that are too small, too small to read, or a page that scrolls sideways. */
+async function layoutProblems(page: Page): Promise<readonly string[]> {
+  return page.evaluate((minTarget) => {
+    const problems: string[] = [];
+    // The 16px rule is for phones and touch screens, where small text makes iOS zoom.
+    const phone = window.innerWidth < 640 || window.matchMedia("(pointer: coarse)").matches;
+    if (document.documentElement.scrollWidth > window.innerWidth) {
+      problems.push(`overflow ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
+    }
+    const controls = document.querySelectorAll<HTMLElement>(
+      'main button, main input, main select, [role="alertdialog"] button, [data-testid="program-builder-error"] a',
+    );
+    for (const control of controls) {
+      const box = control.getBoundingClientRect();
+      if (box.width === 0 || control.getAttribute("type") === "checkbox") {
+        continue;
+      }
+      const label = control.dataset["testid"] ?? control.textContent?.trim().slice(0, 40) ?? "";
+      if (Math.round(box.height) < minTarget) {
+        problems.push(`${control.tagName} ${label} is ${box.height}px high`);
+      }
+      if (
+        phone &&
+        control.matches("input, select") &&
+        Number.parseFloat(getComputedStyle(control).fontSize) < 16
+      ) {
+        problems.push(`${control.tagName} ${label} has text under 16px`);
+      }
+    }
+    return problems;
+  }, MIN_TOUCH_TARGET_PX);
+}
+
+test.describe("Stage 1.4 authoring fixes", () => {
+  test("archives and restores a master exercise and a custom exercise", async ({
+    page,
+  }, testInfo) => {
+    const masterId = ARCHIVE_TARGETS[testInfo.project.name] ?? "ex-farmers-carry";
+    const customName = `Archive Me ${makeRunTag(testInfo.project.name)}`;
+
+    await page.goto("/registry", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("registry-list")).toBeVisible();
+    await page.getByTestId("toggle-custom-exercise-form").click();
+    await page.getByTestId("custom-exercise-name-input").fill(customName);
+    await page.getByTestId("custom-exercise-primary-muscle-select").selectOption("abs");
+    await page.getByTestId("custom-exercise-submit").click();
+    await expect(page.getByTestId("custom-exercise-form")).toHaveCount(0);
+
+    await page.getByTestId("registry-show-archived").check();
+    const master = page.getByTestId(`archive-toggle-${masterId}`);
+    await expect(master).toBeVisible();
+    // Left archived by an interrupted run.
+    if ((await master.textContent()) === "Restore") {
+      await master.click();
+    }
+    await expect(master).toHaveText("Archive");
+    const custom = page
+      .locator('[data-testid^="exercise-row-"]')
+      .filter({ hasText: customName })
+      .locator('[data-testid^="archive-toggle-"]');
+
+    for (const toggle of [master, custom]) {
+      await toggle.click();
+      await expect(toggle).toHaveText("Restore");
+    }
+    await page.reload({ waitUntil: "domcontentloaded" });
+    // Archived rows are hidden until asked for.
+    await expect(page.getByTestId("registry-list")).toBeVisible();
+    await expect(master).toHaveCount(0);
+    await page.getByTestId("registry-show-archived").check();
+    for (const toggle of [master, custom]) {
+      await expect(toggle).toHaveText("Restore");
+      await toggle.click();
+      await expect(toggle).toHaveText("Archive");
+    }
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(master).toHaveText("Archive");
+  });
+
+  test("never overwrites a change made in another tab", async ({ page, context }, testInfo) => {
+    const name = `Two Tabs ${makeRunTag(testInfo.project.name)}`;
+    const path = await createProgram(page, name);
+    const other = await context.newPage();
+    await other.goto(path, { waitUntil: "domcontentloaded" });
+    await expect(other.getByTestId("program-detail-view")).toBeVisible();
+
+    await page.getByTestId("program-name-input").fill(`${name} from tab one`);
+    await save(page);
+
+    await other.getByTestId("program-name-input").fill(`${name} from tab two`);
+    await other.getByTestId("save-program-btn").click();
+    await expect(other.getByTestId("version-conflict-panel")).toContainText(
+      "changed somewhere else",
+    );
+    await expect(other.getByTestId("program-name-input")).toHaveValue(`${name} from tab two`);
+
+    await other.getByTestId("load-latest-btn").click();
+    await other.getByTestId("discard-cancel-btn").click();
+    await expect(other.getByTestId("program-name-input")).toHaveValue(`${name} from tab two`);
+    await other.getByTestId("load-latest-btn").click();
+    await other.getByTestId("discard-confirm-btn").click();
+    await expect(other.getByTestId("program-name-input")).toHaveValue(`${name} from tab one`);
+
+    await other.getByTestId("program-name-input").fill(`${name} merged`);
+    await save(other);
+  });
+
+  test("runs a full mesocycle into cycle 2", async ({ page }, testInfo) => {
+    await createProgram(page, `Loop ${makeRunTag(testInfo.project.name)}`);
+    const advance = page.getByTestId("advance-mesocycle-phase-btn");
+    const phase = page.getByTestId("mesocycle-current-phase");
+
+    for (const next of ["Intense", "Deload", "Benchmark"]) {
+      await advance.click();
+      await expect(phase).toHaveText(`Phase: ${next}`);
+    }
+    await advance.click();
+    await expect(page.getByTestId("program-saved-banner")).toContainText(
+      "Cycle 1 finished. Cycle 2 started in the Initial phase.",
+    );
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("mesocycle-cycle-number")).toHaveText("Cycle 2");
+    await expect(phase).toHaveText("Phase: Initial");
+    await expect(page.getByTestId("mesocycle-cycle-1")).toContainText(" to ");
+    await expect(page.getByTestId("mesocycle-cycle-2")).toContainText("Current");
+    // The new cycle can be edited and saved.
+    await page.getByTestId("meso-intense-weeks").fill("5");
+    await save(page);
+  });
+
+  test("keeps typed numbers, 'No setup profile', supersets and lb entry after saving", async ({
+    page,
+  }, testInfo) => {
+    const tag = makeRunTag(testInfo.project.name);
+    const exerciseName = `Own Squat ${tag}`;
+
+    // An exercise of our own with a default profile.
+    await page.goto("/registry", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("registry-list")).toBeVisible();
+    await page.getByTestId("toggle-custom-exercise-form").click();
+    await page.getByTestId("custom-exercise-name-input").fill(exerciseName);
+    await page.getByTestId("custom-exercise-primary-muscle-select").selectOption("quads");
+    await page.getByTestId("custom-exercise-submit").click();
+    await expect(page.getByTestId("custom-exercise-form")).toHaveCount(0);
+    await page.getByTestId("registry-search-input").fill(exerciseName);
+    await page.locator('[data-testid^="equipment-toggle-"]').click();
+    await page.locator('[data-testid^="profile-name-input-"]').fill("Rack");
+    await page.locator('[data-testid^="save-profile-btn-"]').click();
+    await expect(page.locator('[data-testid^="default-profile-chip-"]')).toContainText(
+      "Default: Rack",
+    );
+
+    await page.goto("/programs", { waitUntil: "domcontentloaded" });
+    await page.getByTestId("toggle-new-program-builder").click();
+    await page.getByTestId("program-name-input").fill(`Fixes ${tag}`);
+    await page.getByTestId("add-split-day-btn").click();
+    await page.getByTestId("slot-muscle-select-0-0").selectOption("quads");
+    await page.getByTestId("slot-exercise-select-0-0").selectOption({ label: exerciseName });
+    await expect(page.getByTestId("slot-setup-chip-0-0")).toContainText("Rack");
+    await page.getByTestId("slot-setup-toggle-0-0").click();
+    await page.getByTestId("slot-profile-select-0-0").selectOption("");
+
+    const weeks = page.getByTestId("meso-intense-weeks");
+    await weeks.press("ControlOrMeta+a");
+    await weeks.pressSequentially("9");
+    await expect(weeks).toHaveValue("9");
+    const minReps = page.getByTestId("slot-min-reps-0-0");
+    await minReps.press("End");
+    await minReps.press("Backspace");
+    await minReps.pressSequentially("8");
+    await expect(minReps).toHaveValue("8");
+    await expect(page.getByTestId("slot-max-reps-0-0")).toHaveValue("10");
+
+    await page.getByTestId("unit-toggle").click();
+    await page.getByTestId("slot-starting-weight-0-0").fill("225");
+
+    // A lone superset blocks saving until a neighbour joins it.
+    await page.getByTestId("slot-structural-select-0-0").selectOption("superset");
+    await page.getByTestId("save-program-btn").click();
+    await expect(page.getByTestId("slot-superset-group-0-0")).toBeFocused();
+    await page.getByTestId("add-slot-btn-0").click();
+    await page.getByTestId("slot-muscle-select-0-1").selectOption("quads");
+    await page.getByTestId("slot-exercise-select-0-1").selectOption("ex-barbell-back-squat");
+    await page.getByTestId("slot-structural-select-0-1").selectOption("superset");
+    await expect(page.getByTestId("slot-superset-badge-0-1")).toContainText("Paired (2)");
+
+    await page.getByTestId("save-program-btn").click();
+    await page.getByTestId("open-created-program-link").click();
+    await expect(page.getByTestId("program-detail-view")).toBeVisible();
+    await page.reload({ waitUntil: "domcontentloaded" });
+
+    await expect(page.getByTestId("slot-setup-chip-0-0")).toContainText("No setup profile");
+    await expect(page.getByTestId("meso-intense-weeks")).toHaveValue("9");
+    await expect(page.getByTestId("slot-min-reps-0-0")).toHaveValue("8");
+    await expect(page.getByTestId("slot-starting-weight-0-0")).toHaveValue("225");
+    await page.getByTestId("unit-toggle").click();
+    await expect(page.getByTestId("slot-starting-weight-0-0")).toHaveValue("102.058");
+    // Changing the unit is not a change to the program.
+    await expect(page.getByTestId("advance-mesocycle-phase-btn")).toBeEnabled();
+  });
+
+  test("asks before a link, Back or reload drops unsaved changes", async ({ page }) => {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("shell-dashboard")).toBeVisible();
+    const registryLink = page.locator('nav a[href="/registry"]:visible');
+    await page.locator('nav a[href="/programs"]:visible').click();
+    await page.getByTestId("toggle-new-program-builder").click();
+    const name = page.getByTestId("program-name-input");
+    await name.fill("Not saved yet");
+
+    await registryLink.click();
+    await expect(page.getByTestId("discard-dialog")).toBeVisible();
+    await expect(page.getByTestId("discard-cancel-btn")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("discard-dialog")).toHaveCount(0);
+    await expect(name).toHaveValue("Not saved yet");
+
+    await page.evaluate(() => window.history.back());
+    await page.getByTestId("discard-cancel-btn").click();
+    await expect(page).toHaveURL(/\/programs$/);
+    await expect(name).toHaveValue("Not saved yet");
+
+    const warning = page.waitForEvent("dialog");
+    await page.evaluate(() => {
+      window.setTimeout(() => window.location.reload(), 0);
+    });
+    const dialog = await warning;
+    expect(dialog.type()).toBe("beforeunload");
+    await dialog.dismiss();
+    await expect(name).toHaveValue("Not saved yet");
+
+    await registryLink.click();
+    await page.getByTestId("discard-confirm-btn").click();
+    await expect(page.getByTestId("registry-view")).toBeVisible();
+    // Nothing left to lose: a reload asks nothing.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("registry-view")).toBeVisible();
+  });
+
+  test("shows the registry and programs as cached when offline", async ({
+    page,
+    context,
+  }, testInfo) => {
+    const name = `Offline ${makeRunTag(testInfo.project.name)}`;
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await expect
+      .poll(async () => page.evaluate(() => navigator.serviceWorker.controller !== null))
+      .toBe(true);
+
+    const path = await createProgram(page, name);
+    await page.goto("/registry", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("registry-source-badge")).toContainText("Live Catalog");
+    await page.goto("/programs", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("programs-source-badge")).toContainText("Live Programs");
+    await page.goto(path, { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("program-detail-view")).toBeVisible();
+
+    await context.setOffline(true);
+    await page.goto("/registry", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("registry-source-badge")).toContainText("Cached Snapshot");
+    await page.goto("/programs", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("programs-source-badge")).toContainText("Cached Snapshot");
+    await expect(page.getByTestId("programs-list")).toContainText(name);
+    await page.goto(path, { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("detail-cached-badge")).toBeVisible();
+    await expect(page.getByTestId("builder-catalog-cached")).toBeVisible();
+    await expect(page.getByTestId("save-program-btn")).toBeDisabled();
+    await expect(page.getByTestId("save-program-btn")).toHaveAccessibleDescription(
+      /You cannot save a saved copy/,
+    );
+    await expect(page.getByTestId("advance-mesocycle-phase-btn")).toBeDisabled();
+    await page.getByTestId("reload-program-btn").click();
+    await expect(page.getByTestId("reload-program-failed")).toBeVisible();
+
+    await context.setOffline(false);
+    await page.getByTestId("reload-program-btn").click();
+    await expect(page.getByTestId("detail-cached-badge")).toHaveCount(0);
+    await expect(page.getByTestId("save-program-btn")).toBeEnabled();
+  });
+
+  test("fits a 360px phone in both themes", async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await createProgram(page, `Narrow ${makeRunTag(testInfo.project.name)}`);
+    await page.getByTestId("slot-add-warmup-0-0").click();
+    await page.getByTestId("slot-setup-toggle-0-0").click();
+    await page.getByTestId("slot-structural-select-0-0").selectOption("superset");
+    await page.getByTestId("program-name-input").fill("");
+    await page.getByTestId("save-program-btn").click();
+    await expect(page.getByTestId("program-builder-error")).toBeVisible();
+
+    for (const theme of ["dark", "light"] as const) {
+      const current = await page.evaluate(() => document.documentElement.dataset["theme"]);
+      if (current !== theme) {
+        await page.getByTestId("theme-toggle").click();
+      }
+      expect(await layoutProblems(page), `builder, ${theme}`).toEqual([]);
+    }
+    await page.getByTestId("back-to-programs-link").click();
+    await expect(page.getByTestId("discard-dialog")).toBeVisible();
+    expect(await layoutProblems(page), "dialog").toEqual([]);
+    await page.getByTestId("discard-confirm-btn").click();
+
+    await page.goto("/registry", { waitUntil: "domcontentloaded" });
+    await page.getByTestId("registry-search-input").fill("Barbell Back Squat");
+    await page.getByTestId("equipment-toggle-ex-barbell-back-squat").click();
+    await expect(page.getByTestId("equipment-panel-ex-barbell-back-squat")).toBeVisible();
+    expect(await layoutProblems(page), "registry").toEqual([]);
+  });
+});
+
+test.describe("Stage 1.4 rejected saves", () => {
+  // Routed requests are only seen reliably without a service worker.
+  test.use({ serviceWorkers: "block" });
+
+  test("keeps the draft and points at the field when a save is rejected", async ({
+    page,
+  }, testInfo) => {
+    const name = `Rejected ${makeRunTag(testInfo.project.name)}`;
+    await createProgram(page, name);
+
+    // Rejected in the browser: an empty name never reaches the server.
+    await page.getByTestId("program-name-input").fill("");
+    await page.getByTestId("save-program-btn").click();
+    await expect(page.getByTestId("program-name-input")).toBeFocused();
+    await expect(page.getByTestId("program-builder-error")).toContainText("Enter a program name.");
+    await page.getByTestId("program-name-input").fill(`${name} v2`);
+
+    // Rejected by the server: the error lands on its field.
+    await page.route("**/api/v1/programs", (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({
+            status: 422,
+            contentType: "application/json",
+            body: JSON.stringify({
+              message: "target_sets must be within [1, 20]",
+              field_errors: [
+                {
+                  field_path: "program.split_days[0].slots[0].target_sets",
+                  code: "invalid_field",
+                  message: "The server refused this value.",
+                },
+              ],
+            }),
+          })
+        : route.fallback(),
+    );
+    await page.getByTestId("save-program-btn").click();
+    const sets = page.getByTestId("slot-target-sets-0-0");
+    await expect(sets).toHaveAttribute("aria-invalid", "true");
+    await expect(sets).toBeFocused();
+    await expect(sets).toHaveAccessibleDescription(/The server refused this value\./);
+    await expect(page.getByTestId("program-name-input")).toHaveValue(`${name} v2`);
+    expect(await layoutProblems(page)).toEqual([]);
+
+    await page.unroute("**/api/v1/programs");
+    await sets.fill("4");
+    await save(page);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("slot-target-sets-0-0")).toHaveValue("4");
+  });
+});

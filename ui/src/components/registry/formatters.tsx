@@ -1,6 +1,7 @@
 import { type ReactElement, useSyncExternalStore } from "react";
 import { type CatalogApiError, formatCatalogError } from "@/api/errorMap";
 import type { WeightUnit } from "@/api/types";
+import { fromKg } from "@/components/forms/numbers";
 import { type CatalogStore, useCatalogStore } from "@/stores/catalogStore";
 import { type ShellStore, useShellStore } from "@/stores/shellStore";
 
@@ -20,7 +21,6 @@ export function useShellSelector<T>(selector: (state: ShellStore) => T): T {
   );
 }
 
-const KG_TO_LB = 2.20462262185;
 let clientIdSequence = 0;
 
 export function formatEnumLabel(value: string): string {
@@ -39,7 +39,7 @@ export function formatLoadIncrement(loadIncrementKg: number, weightUnit: WeightU
     return `0 ${weightUnit}`;
   }
   if (weightUnit === "lb") {
-    const lbValue = Math.round(loadIncrementKg * KG_TO_LB * 10) / 10;
+    const lbValue = Math.round(fromKg(loadIncrementKg, "lb") * 10) / 10;
     return `${lbValue} lb`;
   }
   const kgValue = Math.round(loadIncrementKg * 100) / 100;

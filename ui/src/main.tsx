@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { DEFAULT_UI_CONFIG, fetchUiRuntimeConfig } from "@/config/uiConfig";
 import { registerServiceWorker } from "@/pwa/registerSw";
+import { allowUnload } from "@/pwa/unsavedChanges";
 import { RootShellLayout } from "@/routes/__root";
 import {
   AnalyticsRouteView,
@@ -156,14 +157,21 @@ export async function bootstrapShell(): Promise<void> {
   }
 
   // 4. Register custom Service Worker for offline Airplane-Mode shell caching.
-  void registerServiceWorker((swState) => {
-    useShellStore.getState().setSwState({
-      status: swState.status,
-      cacheVersion: swState.cacheVersion,
-      cachedAssetCount: swState.cachedAssetCount,
-      update: swState.update,
-    });
-  });
+  void registerServiceWorker(
+    (swState) => {
+      useShellStore.getState().setSwState({
+        status: swState.status,
+        cacheVersion: swState.cacheVersion,
+        cachedAssetCount: swState.cachedAssetCount,
+        update: swState.update,
+      });
+    },
+    // The worker reloads only a clean tab, or after "Discard and reload".
+    () => {
+      allowUnload();
+      window.location.reload();
+    },
+  );
 }
 
 const rootElement = document.getElementById("root");

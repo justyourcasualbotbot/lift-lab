@@ -1,13 +1,18 @@
 import { type ReactElement, useEffect, useState } from "react";
 import { makeCatalogApiError } from "@/api/errorMap";
 import type { ResolvedExercise, UserExerciseOverlay } from "@/api/types";
-import { CustomExerciseForm } from "@/components/registry/CustomExerciseForm";
+import { confirmDiscard } from "@/components/guard/discardPrompt";
+import {
+  CUSTOM_EXERCISE_SOURCE,
+  CustomExerciseForm,
+} from "@/components/registry/CustomExerciseForm";
 import { ExerciseList } from "@/components/registry/ExerciseList";
 import {
   CatalogErrorAlert,
   useCatalogSelector,
   useShellSelector,
 } from "@/components/registry/formatters";
+import { useUnsavedSources } from "@/pwa/unsavedChanges";
 import { selectResolvedExercises } from "@/stores/catalogStore";
 
 export interface RegistryViewProps {
@@ -90,6 +95,8 @@ export function RegistryView({
   const [showArchived, setShowArchived] = useState<boolean>(initialShowArchived);
   const [showCustomForm, setShowCustomForm] = useState<boolean>(initialShowCustomForm);
   const [pendingArchiveId, setPendingArchiveId] = useState<string | null>(null);
+  const [keptNewerName, setKeptNewerName] = useState<string | null>(null);
+  const unsavedSources = useUnsavedSources().split("\n");
 
   useEffect(() => {
     if (catalogStatus === "idle") {
@@ -110,11 +117,22 @@ export function RegistryView({
   const exercisesInArchiveScope = selectResolvedExercises(catalogSlice, {
     includeArchived: showArchived,
   });
-  const filteredExercises = selectResolvedExercises(catalogSlice, {
+  const matching = selectResolvedExercises(catalogSlice, {
     ...(selectedMuscleGroupId.length > 0 ? { muscleGroupId: selectedMuscleGroupId } : {}),
     includeArchived: showArchived,
     ...(searchQuery.trim().length > 0 ? { searchQuery } : {}),
   });
+  // A row with unsaved text stays on screen, whatever the filters say.
+  const matchingIds = new Set(matching.map((item) => item.exerciseRefId));
+  const filteredExercises = [
+    ...matching,
+    ...allExercisesIncludingArchived.filter(
+      (item) =>
+        !matchingIds.has(item.exerciseRefId) &&
+        (unsavedSources.includes(`registry-profile:${item.exerciseRefId}`) ||
+          unsavedSources.includes(`registry-note:${item.exerciseRefId}`)),
+    ),
+  ];
 
   const countByMuscleGroup = new Map<string, number>();
   for (const exercise of exercisesInArchiveScope) {
@@ -124,6 +142,7 @@ export function RegistryView({
     );
   }
 
+  const hasData = allExercisesIncludingArchived.length > 0;
   const archivedCount = allExercisesIncludingArchived.filter((item) => item.isArchived).length;
   const hasActiveFilters = selectedMuscleGroupId.length > 0 || searchQuery.trim().length > 0;
 
@@ -133,10 +152,22 @@ export function RegistryView({
 
   const handleToggleArchive = async (exercise: ResolvedExercise): Promise<void> => {
     setPendingArchiveId(exercise.exerciseRefId);
+    setKeptNewerName(null);
     try {
-      await upsertUserExerciseOverlay(buildArchiveOverlay(exercise));
+      const result = await upsertUserExerciseOverlay(buildArchiveOverlay(exercise));
+      if (result.ok && result.keptNewer === true) {
+        setKeptNewerName(exercise.displayName);
+      }
     } finally {
       setPendingArchiveId(null);
+    }
+  };
+
+  const handleToggleCustomForm = async (): Promise<void> => {
+    if (!showCustomForm) {
+      setShowCustomForm(true);
+    } else if (await confirmDiscard(CUSTOM_EXERCISE_SOURCE)) {
+      setShowCustomForm(false);
     }
   };
 
@@ -203,7 +234,9 @@ export function RegistryView({
               type="button"
               data-testid="toggle-custom-exercise-form"
               aria-expanded={showCustomForm}
-              onClick={() => setShowCustomForm((prev) => !prev)}
+              onClick={() => {
+                void handleToggleCustomForm();
+              }}
               className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover"
             >
               {showCustomForm ? "Hide Custom Form" : "+ New Custom Exercise"}
@@ -219,6 +252,17 @@ export function RegistryView({
           testId="registry-mutation-error"
           onDismiss={clearMutationError}
         />
+      ) : null}
+
+      {keptNewerName !== null ? (
+        <p
+          role="status"
+          data-testid="registry-kept-newer"
+          className="rounded-lg border-2 border-warning bg-surface px-4 py-3 text-sm text-text"
+        >
+          A newer version of {keptNewerName} was kept. Your change was not saved. The newer version
+          is shown.
+        </p>
       ) : null}
 
       {/* Inline Custom Exercise Authoring Card */}
@@ -250,7 +294,7 @@ export function RegistryView({
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Search by name, biomechanics, or ID…"
-              className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm text-text placeholder:text-text-muted"
+              className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted"
             />
           </div>
 
@@ -317,7 +361,23 @@ export function RegistryView({
       </section>
 
       {/* Main Content: 4 UX States (loading, error, empty, populated) */}
-      {catalogStatus === "loading" || catalogStatus === "idle" ? (
+      {catalogStatus === "error" && hasData ? (
+        <CatalogErrorAlert
+          error={
+            catalogError ??
+            makeCatalogApiError({
+              code: "UNKNOWN_ERROR",
+              message: "Unable to refresh the exercise registry.",
+              source: "ui.RegistryView",
+            })
+          }
+          testId="registry-refresh-error"
+          onRetry={handleRefresh}
+          retryLabel="Retry"
+        />
+      ) : null}
+
+      {!hasData && (catalogStatus === "loading" || catalogStatus === "idle") ? (
         <section
           data-testid="registry-loading"
           aria-busy="true"
@@ -338,7 +398,7 @@ export function RegistryView({
             ))}
           </div>
         </section>
-      ) : catalogStatus === "error" ? (
+      ) : !hasData && catalogStatus === "error" ? (
         <section data-testid="registry-error">
           <CatalogErrorAlert
             error={

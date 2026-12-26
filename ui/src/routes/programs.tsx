@@ -2,7 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { type ReactElement, useEffect, useState } from "react";
 import { makeCatalogApiError } from "@/api/errorMap";
 import type { Program, ProgramStatus, ProgramWithBalance } from "@/api/types";
-import { ProgramBuilder } from "@/components/programs/ProgramBuilder";
+import { confirmDiscard } from "@/components/guard/discardPrompt";
+import { PROGRAM_BUILDER_SOURCE, ProgramBuilder } from "@/components/programs/ProgramBuilder";
 import {
   CatalogErrorAlert,
   formatEnumLabel,
@@ -82,6 +83,14 @@ export function ProgramsView({
     void loadPrograms({ includeArchived: true });
   };
 
+  const handleToggleBuilder = async (): Promise<void> => {
+    if (!showBuilder) {
+      setShowBuilder(true);
+    } else if (await confirmDiscard(PROGRAM_BUILDER_SOURCE)) {
+      setShowBuilder(false);
+    }
+  };
+
   const handleProgramSaved = (saved: ProgramWithBalance): void => {
     setRecentlySaved(saved);
     setShowBuilder(false);
@@ -147,7 +156,9 @@ export function ProgramsView({
               type="button"
               data-testid="toggle-new-program-builder"
               aria-expanded={showBuilder}
-              onClick={() => setShowBuilder((prev) => !prev)}
+              onClick={() => {
+                void handleToggleBuilder();
+              }}
               className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover"
             >
               {showBuilder ? "Hide Program Builder" : "+ New Program"}
@@ -189,6 +200,7 @@ export function ProgramsView({
           mode="create"
           onSaved={handleProgramSaved}
           onCancel={() => setShowBuilder(false)}
+          renderProgramLink={renderProgramLink}
         />
       ) : null}
 
