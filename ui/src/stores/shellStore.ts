@@ -7,7 +7,7 @@ import {
   type UiRuntimeConfig,
   type WeightUnit,
 } from "@/config/uiConfig";
-import type { SwStatus } from "@/pwa/registerSw";
+import type { SwStatus, SwUpdatePhase } from "@/pwa/registerSw";
 import {
   getStorageSummary,
   type ShellPreferences,
@@ -25,6 +25,10 @@ export interface ShellState {
   readonly swStatus: SwStatus;
   readonly swCacheVersion: string | null;
   readonly swCachedAssetCount: number;
+  readonly swUpdate: SwUpdatePhase;
+  /** True once the user picked or saved this preference; config defaults then keep off it. */
+  readonly themeChosen: boolean;
+  readonly weightUnitChosen: boolean;
   readonly uiConfig: UiRuntimeConfig;
   readonly configSource: UiConfigSource;
   readonly configError: UiConfigError | null;
@@ -42,7 +46,9 @@ export interface ShellActions {
     readonly status: SwStatus;
     readonly cacheVersion?: string | null;
     readonly cachedAssetCount?: number;
+    readonly update?: SwUpdatePhase;
   }) => void;
+  applyConfigDefaults: (config: UiRuntimeConfig) => void;
   applyLiveConfig: (config: UiRuntimeConfig) => void;
   applyFallbackConfig: (config: UiRuntimeConfig, source: "cached" | "default") => void;
   setConfigError: (error: UiConfigError | null) => void;
@@ -96,6 +102,9 @@ function createInitialState(): ShellState {
     swStatus: "registering",
     swCacheVersion: null,
     swCachedAssetCount: 0,
+    swUpdate: "none",
+    themeChosen: false,
+    weightUnitChosen: false,
     uiConfig: DEFAULT_UI_CONFIG,
     configSource: "default",
     configError: null,
@@ -125,6 +134,7 @@ export const useShellStore = create<ShellStore>((set, get) => ({
     applyThemeToDocument(resolvedTheme);
     set({ theme, resolvedTheme });
     if (options?.persist !== false) {
+      set({ themeChosen: true });
       persistPreferencesAsync(theme, get().weightUnit);
     }
   },
@@ -137,6 +147,7 @@ export const useShellStore = create<ShellStore>((set, get) => ({
   setWeightUnit: (weightUnit, options) => {
     set({ weightUnit });
     if (options?.persist !== false) {
+      set({ weightUnitChosen: true });
       persistPreferencesAsync(get().theme, weightUnit);
     }
   },
@@ -157,7 +168,23 @@ export const useShellStore = create<ShellStore>((set, get) => ({
         update.cacheVersion !== undefined ? update.cacheVersion : state.swCacheVersion,
       swCachedAssetCount:
         update.cachedAssetCount !== undefined ? update.cachedAssetCount : state.swCachedAssetCount,
+      swUpdate: update.update ?? state.swUpdate,
     }));
+  },
+
+  applyConfigDefaults: (config) => {
+    const { themeChosen, weightUnitChosen } = get();
+    if (!themeChosen) {
+      get().setTheme(config.default_theme, { persist: false });
+    }
+    if (!weightUnitChosen) {
+      get().setWeightUnit(config.default_weight_unit, { persist: false });
+    }
+    // A choice made before the config arrived was saved with the built-in value
+    // of the other preference; save again with the server default.
+    if (themeChosen !== weightUnitChosen) {
+      persistPreferencesAsync(get().theme, get().weightUnit);
+    }
   },
 
   applyLiveConfig: (uiConfig) => {
@@ -185,18 +212,27 @@ export const useShellStore = create<ShellStore>((set, get) => ({
   },
 
   markHydrated: (prefs) => {
-    if (prefs) {
-      const resolvedTheme = resolveTheme(prefs.theme);
-      applyThemeToDocument(resolvedTheme);
-      set({
-        theme: prefs.theme,
-        resolvedTheme,
-        weightUnit: prefs.weightUnit,
-        hydrated: true,
-      });
+    if (!prefs) {
+      set({ hydrated: true });
       return;
     }
-    set({ hydrated: true });
+    // A choice made while the saved preferences were loading wins over them.
+    const { themeChosen, weightUnitChosen } = get();
+    const theme = themeChosen ? get().theme : prefs.theme;
+    const weightUnit = weightUnitChosen ? get().weightUnit : prefs.weightUnit;
+    const resolvedTheme = resolveTheme(theme);
+    applyThemeToDocument(resolvedTheme);
+    set({
+      theme,
+      resolvedTheme,
+      weightUnit,
+      themeChosen: true,
+      weightUnitChosen: true,
+      hydrated: true,
+    });
+    if (themeChosen || weightUnitChosen) {
+      persistPreferencesAsync(theme, weightUnit);
+    }
   },
 
   reset: () => {

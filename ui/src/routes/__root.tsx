@@ -1,6 +1,7 @@
 import { Link, Outlet } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { uiConfigErrorDisplayMap } from "@/config/uiConfig";
+import { UpdateBanner } from "@/pwa/UpdateBanner";
 import { useShellStore } from "@/stores/shellStore";
 
 interface NavItem {
@@ -148,7 +149,7 @@ export function RootShellLayout(): ReactElement {
     configError !== null ? uiConfigErrorDisplayMap.resolve(configError) : null;
 
   return (
-    <div className="flex min-h-screen w-full flex-col overflow-x-hidden bg-bg text-text">
+    <div className="flex min-h-dvh w-full flex-col overflow-x-clip bg-bg text-text">
       <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur">
         <div className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 px-3 py-2 sm:flex sm:items-center sm:justify-between sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
@@ -225,6 +226,7 @@ export function RootShellLayout(): ReactElement {
             </span>
           </div>
         </div>
+        <UpdateBanner />
       </header>
 
       {configError !== null && resolvedErrorDisplay !== null ? (

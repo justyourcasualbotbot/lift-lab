@@ -132,11 +132,9 @@ export async function bootstrapShell(): Promise<void> {
       const liveConfig = liveConfigResult.value;
       useShellStore.getState().applyLiveConfig(liveConfig);
 
-      // Apply server defaults only when user has not persisted preferences yet.
-      if (savedPrefs === null) {
-        useShellStore.getState().setTheme(liveConfig.default_theme, { persist: false });
-        useShellStore.getState().setWeightUnit(liveConfig.default_weight_unit, { persist: false });
-      }
+      // Server defaults only fill preferences the user has not chosen, including
+      // one picked while this request was in flight.
+      useShellStore.getState().applyConfigDefaults(liveConfig);
 
       await saveCachedUiConfig(liveConfig);
     } else if (liveConfigResult.error.code === "ConfigNetworkError") {
@@ -163,6 +161,7 @@ export async function bootstrapShell(): Promise<void> {
       status: swState.status,
       cacheVersion: swState.cacheVersion,
       cachedAssetCount: swState.cachedAssetCount,
+      update: swState.update,
     });
   });
 }
