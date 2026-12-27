@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <lift_core/validators.hpp>
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -1151,6 +1152,175 @@ parse_secondary_muscles_json(std::string_view raw) {
   };
 }
 
+// Columns of the ledger row decoders below, in the order they read them.
+constexpr std::string_view kSessionColumns =
+    "user_id, id, mesocycle_id, split_day_id, phase_tag, started_at_epoch_ms,"
+    " completed_at_epoch_ms, device_id, sync_status, readiness_tag, context_tags_json";
+constexpr std::string_view kPerformedExerciseColumns =
+    "pe.id, pe.session_id, pe.program_slot_id, pe.planned_exercise_ref_id,"
+    " pe.actual_exercise_ref_id, pe.swap_reason, pe.superset_group_id, pe.execution_order,"
+    " pe.structural_type, pe.equipment_profile_snapshot_json, pe.rep_target_established,"
+    " pe.total_rep_pool_target, pe.timer_enabled, pe.joint_flag, pe.stimulus_rating";
+constexpr int kPerformedExerciseColumnCount = 15;
+constexpr std::string_view kSetAndClusterColumns =
+    "ps.id, ps.performed_exercise_id, ps.set_index, ps.set_kind, ps.rest_before_sec,"
+    " ps.set_duration_sec, ps.avg_rep_time_sec, ps.prescribed_target_weight_kg,"
+    " ps.prescribed_target_reps, ps.prescribed_target_rir, ps.prescribed_policy_version,"
+    " pc.cluster_index, pc.cluster_type, pc.weight_kg, pc.weight_unit, pc.reps_completed, pc.rir,"
+    " pc.failure_rep_marker, pc.predicted_failure_rep, pc.followup_next_cluster_type,"
+    " pc.followup_target_weight_kg, pc.followup_target_reps, pc.intra_cluster_rest_sec";
+constexpr std::string_view kSessionNoteColumns =
+    "sn.user_id, sn.id, sn.session_id, sn.performed_exercise_id, sn.content,"
+    " sn.created_at_epoch_ms";
+constexpr std::string_view kAdjustmentColumns =
+    "user_id, id, mesocycle_id, planned_split_day_id, occurred_date, kind, resolution_mode,"
+    " replaced_muscle_group_id, substitute_muscle_group_id, reason,"
+    " apply_to_future_proposal_flag, created_at_epoch_ms";
+
+template <typename... Parts>
+[[nodiscard]] std::string sql_of(Parts... parts) {
+  std::string sql;
+  (sql.append(parts), ...);
+  return sql;
+}
+
+template <typename EnumT>
+[[nodiscard]] std::optional<EnumT> col_optional_enum(sqlite3_stmt* stmt, int col) noexcept {
+  const auto raw = col_optional_int(stmt, col);
+  return raw.has_value() ? std::optional<EnumT>(int_to_enum<EnumT>(*raw)) : std::nullopt;
+}
+
+[[nodiscard]] PersistenceResult<core::WorkoutSession> decode_session_row(sqlite3_stmt* stmt) {
+  auto tags_res = parse_string_array_json(col_text_view(stmt, 10), "context_tags_json");
+  if (!tags_res.has_value()) {
+    return ws::unexpected_error(std::move(tags_res.error()));
+  }
+  return core::WorkoutSession{
+      .id = col_text(stmt, 1),
+      .user_id = col_text(stmt, 0),
+      .mesocycle_id = col_text(stmt, 2),
+      .split_day_id = col_text(stmt, 3),
+      .phase_tag = int_to_enum<core::MesocyclePhase>(col_int(stmt, 4)),
+      .started_at_epoch_ms = col_int64(stmt, 5),
+      .completed_at_epoch_ms = col_optional_int64(stmt, 6),
+      .device_id = col_text(stmt, 7),
+      .sync_status = int_to_enum<core::SessionSyncStatus>(col_int(stmt, 8)),
+      .readiness_tag = col_optional_enum<core::ReadinessTag>(stmt, 9),
+      .context_tags = std::move(*tags_res),
+      .exercises = {},
+      .notes = {},
+  };
+}
+
+[[nodiscard]] PersistenceResult<core::PerformedExercise> decode_performed_exercise_row(
+    sqlite3_stmt* stmt) {
+  std::optional<core::EquipmentSetupProfile> equip_snap = std::nullopt;
+  if (const auto snap_str = col_optional_text(stmt, 9); snap_str.has_value()) {
+    auto parsed = parse_equipment_profile_json(*snap_str);
+    if (!parsed.has_value()) {
+      return ws::unexpected_error(std::move(parsed.error()));
+    }
+    equip_snap = std::move(*parsed);
+  }
+  return core::PerformedExercise{
+      .id = col_text(stmt, 0),
+      .session_id = col_text(stmt, 1),
+      .program_slot_id = col_optional_text(stmt, 2),
+      .planned_exercise_ref_id = col_text(stmt, 3),
+      .actual_exercise_ref_id = col_text(stmt, 4),
+      .swap_reason = col_optional_text(stmt, 5),
+      .superset_group_id = col_optional_text(stmt, 6),
+      .execution_order = col_int(stmt, 7),
+      .structural_type = int_to_enum<core::ExerciseStructuralType>(col_int(stmt, 8)),
+      .equipment_profile_snapshot = std::move(equip_snap),
+      .rep_target_established = col_optional_int(stmt, 10),
+      .total_rep_pool_target = col_optional_int(stmt, 11),
+      .timer_enabled = col_int(stmt, 12) != 0,
+      .joint_flag = col_optional_enum<core::JointFlag>(stmt, 13),
+      .stimulus_rating = col_optional_enum<core::StimulusRating>(stmt, 14),
+      .sets = {},
+  };
+}
+
+// The set part of a kSetAndClusterColumns row.
+[[nodiscard]] core::PerformedSet decode_performed_set_row(sqlite3_stmt* stmt) {
+  std::optional<core::PrescribedSetTarget> prescribed = std::nullopt;
+  if (const auto presc_weight = col_optional_double(stmt, 7); presc_weight.has_value()) {
+    prescribed = core::PrescribedSetTarget{
+        .target_weight_kg = *presc_weight,
+        .target_reps = col_int(stmt, 8),
+        .target_rir = col_optional_double(stmt, 9),
+        .policy_version = col_text(stmt, 10),
+    };
+  }
+  return core::PerformedSet{
+      .id = col_text(stmt, 0),
+      .performed_exercise_id = col_text(stmt, 1),
+      .set_index = col_int(stmt, 2),
+      .set_kind = int_to_enum<core::SetKind>(col_int(stmt, 3)),
+      .rest_before_sec = col_optional_int(stmt, 4),
+      .set_duration_sec = col_optional_int(stmt, 5),
+      .avg_rep_time_sec = col_optional_double(stmt, 6),
+      .prescribed_target_snapshot = std::move(prescribed),
+      .clusters = {},
+  };
+}
+
+// Appends the cluster part of a kSetAndClusterColumns row, if the set has one.
+void append_cluster_row(sqlite3_stmt* stmt, core::PerformedSet& set) {
+  if (sqlite3_column_type(stmt, 11) == SQLITE_NULL) {
+    return;
+  }
+  std::optional<core::FollowupClusterTarget> followup = std::nullopt;
+  if (const auto ft_type = col_optional_int(stmt, 19); ft_type.has_value()) {
+    followup = core::FollowupClusterTarget{
+        .next_cluster_type = int_to_enum<core::SetClusterType>(*ft_type),
+        .target_weight_kg = col_double(stmt, 20),
+        .target_reps = col_int(stmt, 21),
+    };
+  }
+  set.clusters.push_back(core::SetClusterEntry{
+      .cluster_index = col_int(stmt, 11),
+      .cluster_type = int_to_enum<core::SetClusterType>(col_int(stmt, 12)),
+      .weight_kg = col_double(stmt, 13),
+      .weight_unit = int_to_enum<core::WeightUnit>(col_int(stmt, 14)),
+      .reps_completed = col_int(stmt, 15),
+      .rir = col_optional_double(stmt, 16),
+      .failure_rep_marker = col_optional_int(stmt, 17),
+      .predicted_failure_rep = col_optional_int(stmt, 18),
+      .followup_target = followup,
+      .intra_cluster_rest_sec = col_optional_int(stmt, 22),
+  });
+}
+
+[[nodiscard]] core::SessionLogNote decode_session_note_row(sqlite3_stmt* stmt) {
+  return core::SessionLogNote{
+      .id = col_text(stmt, 1),
+      .user_id = col_text(stmt, 0),
+      .session_id = col_text(stmt, 2),
+      .performed_exercise_id = col_optional_text(stmt, 3),
+      .content = col_text(stmt, 4),
+      .created_at_epoch_ms = col_int64(stmt, 5),
+  };
+}
+
+[[nodiscard]] core::ScheduleAdjustment decode_adjustment_row(sqlite3_stmt* stmt) {
+  return core::ScheduleAdjustment{
+      .id = col_text(stmt, 1),
+      .user_id = col_text(stmt, 0),
+      .mesocycle_id = col_text(stmt, 2),
+      .planned_split_day_id = col_text(stmt, 3),
+      .occurred_date = col_text(stmt, 4),
+      .kind = int_to_enum<core::ScheduleAdjustmentKind>(col_int(stmt, 5)),
+      .resolution_mode = int_to_enum<core::ScheduleResolutionMode>(col_int(stmt, 6)),
+      .replaced_muscle_group_id = col_optional_text(stmt, 7),
+      .substitute_muscle_group_id = col_optional_text(stmt, 8),
+      .reason = col_optional_text(stmt, 9),
+      .apply_to_future_proposal_flag = col_int(stmt, 10) != 0,
+      .created_at_epoch_ms = col_int64(stmt, 11),
+  };
+}
+
 [[nodiscard]] PersistenceResult<void> insert_master_exercise_stmt(
     sqlite3* db, sqlite3_stmt* stmt, const core::MasterExercise& exercise) {
   const std::string secondary_json = to_json(exercise.secondary_muscles).dump();
@@ -1701,36 +1871,6 @@ parse_secondary_muscles_json(std::string_view raw) {
   return core::MesocyclePhase::kUnspecified;
 }
 
-[[nodiscard]] PersistenceResult<void> validate_session_input(const core::WorkoutSession& sess) {
-  if (sess.id.empty() || sess.user_id.empty()) {
-    return ws::unexpected_error(PersistenceErrorCode::kInvalidArgument,
-                                "session id and user_id must not be empty",
-                                std::string(kErrorSource));
-  }
-  for (const auto& ex : sess.exercises) {
-    if (ex.id.empty() || ex.planned_exercise_ref_id.empty() || ex.actual_exercise_ref_id.empty()) {
-      return ws::unexpected_error(
-          PersistenceErrorCode::kInvalidArgument,
-          "performed_exercise id, planned_exercise_ref_id, and actual_exercise_ref_id required",
-          std::string(kErrorSource));
-    }
-    for (const auto& s : ex.sets) {
-      if (s.id.empty()) {
-        return ws::unexpected_error(PersistenceErrorCode::kInvalidArgument,
-                                    "performed_set id must not be empty",
-                                    std::string(kErrorSource));
-      }
-    }
-  }
-  for (const auto& n : sess.notes) {
-    if (n.id.empty() || (!n.user_id.empty() && n.user_id != sess.user_id)) {
-      return ws::unexpected_error(PersistenceErrorCode::kInvalidArgument,
-                                  "session_log_note id/user_id invalid", std::string(kErrorSource));
-    }
-  }
-  return {};
-}
-
 [[nodiscard]] PersistenceResult<void> insert_performed_set_and_clusters(
     sqlite3* db, sqlite3_stmt* ins_set, sqlite3_stmt* ins_cluster, std::string_view user_id,
     std::string_view exercise_id, const core::PerformedSet& set) {
@@ -1794,32 +1934,6 @@ parse_secondary_muscles_json(std::string_view raw) {
     }
   }
   return {};
-}
-
-[[nodiscard]] PersistenceResult<void> delete_session_children(sqlite3* db,
-                                                              const core::WorkoutSession& sess) {
-  auto del_ex =
-      prepare_stmt(db, "DELETE FROM performed_exercises WHERE user_id = ? AND session_id = ?;");
-  if (!del_ex.has_value()) {
-    return ws::unexpected_error(std::move(del_ex.error()));
-  }
-  if (auto r = StmtBinder(db, del_ex->get())
-                   .text(sess.user_id)
-                   .text(sess.id)
-                   .finish_step("deleting old performed_exercises failed");
-      !r.has_value()) {
-    return r;
-  }
-
-  auto del_notes =
-      prepare_stmt(db, "DELETE FROM session_log_notes WHERE user_id = ? AND session_id = ?;");
-  if (!del_notes.has_value()) {
-    return ws::unexpected_error(std::move(del_notes.error()));
-  }
-  return StmtBinder(db, del_notes->get())
-      .text(sess.user_id)
-      .text(sess.id)
-      .finish_step("deleting old session_log_notes failed");
 }
 
 [[nodiscard]] PersistenceResult<void> insert_session_exercises(sqlite3* db,
@@ -1935,34 +2049,19 @@ parse_secondary_muscles_json(std::string_view raw) {
   return {};
 }
 
-[[nodiscard]] PersistenceResult<void> replace_session_children(sqlite3* db,
-                                                               const core::WorkoutSession& sess) {
-  if (auto r = delete_session_children(db, sess); !r.has_value()) {
-    return r;
-  }
-  if (auto r = insert_session_exercises(db, sess); !r.has_value()) {
-    return r;
-  }
-  return insert_session_notes(db, sess);
-}
-
 [[nodiscard]] PersistenceResult<void> load_window_exercises(
     sqlite3* db, const std::string& user_id, core::TimestampMs since_epoch_ms,
     core::TimestampMs until_epoch_ms,
     const std::unordered_map<std::string, std::size_t>& session_idx_by_id,
     std::vector<core::WorkoutSession>& sessions,
     std::unordered_map<std::string, std::pair<std::size_t, std::size_t>>& ex_loc_by_id) {
-  auto ex_stmt = prepare_stmt(
-      db,
-      "SELECT pe.id, pe.session_id, pe.program_slot_id, pe.planned_exercise_ref_id,"
-      "       pe.actual_exercise_ref_id, pe.swap_reason, pe.superset_group_id,"
-      "       pe.execution_order, pe.structural_type, pe.equipment_profile_snapshot_json,"
-      "       pe.rep_target_established, pe.total_rep_pool_target, pe.timer_enabled,"
-      "       pe.joint_flag, pe.stimulus_rating "
-      "FROM workout_sessions ws "
-      "CROSS JOIN performed_exercises pe "
-      "WHERE ws.user_id = ? AND ws.started_at_epoch_ms >= ? AND ws.started_at_epoch_ms <= ? "
-      "  AND pe.user_id = ws.user_id AND pe.session_id = ws.id;");
+  auto ex_stmt =
+      prepare_stmt(db, sql_of("SELECT ", kPerformedExerciseColumns,
+                              " FROM workout_sessions ws "
+                              "CROSS JOIN performed_exercises pe "
+                              "WHERE ws.user_id = ? AND ws.started_at_epoch_ms >= ? "
+                              "  AND ws.started_at_epoch_ms <= ? "
+                              "  AND pe.user_id = ws.user_id AND pe.session_id = ws.id;"));
   if (!ex_stmt.has_value()) {
     return ws::unexpected_error(std::move(ex_stmt.error()));
   }
@@ -1977,49 +2076,17 @@ parse_secondary_muscles_json(std::string_view raw) {
 
   int rc = SQLITE_OK;
   while ((rc = sqlite3_step(ex_stmt->get())) == SQLITE_ROW) {
-    const std::string sess_id = col_text(ex_stmt->get(), 1);
-    const auto sit = session_idx_by_id.find(sess_id);
+    const auto sit = session_idx_by_id.find(col_text(ex_stmt->get(), 1));
     if (sit == session_idx_by_id.end()) {
       continue;
     }
-
-    std::optional<core::EquipmentSetupProfile> equip_snap = std::nullopt;
-    if (const auto snap_str = col_optional_text(ex_stmt->get(), 9); snap_str.has_value()) {
-      auto parsed = parse_equipment_profile_json(*snap_str);
-      if (!parsed.has_value()) {
-        return ws::unexpected_error(std::move(parsed.error()));
-      }
-      equip_snap = std::move(*parsed);
+    auto ex = decode_performed_exercise_row(ex_stmt->get());
+    if (!ex.has_value()) {
+      return ws::unexpected_error(std::move(ex.error()));
     }
-
-    const auto joint_raw = col_optional_int(ex_stmt->get(), 13);
-    const auto stim_raw = col_optional_int(ex_stmt->get(), 14);
-    core::PerformedExercise ex{
-        .id = col_text(ex_stmt->get(), 0),
-        .session_id = sess_id,
-        .program_slot_id = col_optional_text(ex_stmt->get(), 2),
-        .planned_exercise_ref_id = col_text(ex_stmt->get(), 3),
-        .actual_exercise_ref_id = col_text(ex_stmt->get(), 4),
-        .swap_reason = col_optional_text(ex_stmt->get(), 5),
-        .superset_group_id = col_optional_text(ex_stmt->get(), 6),
-        .execution_order = col_int(ex_stmt->get(), 7),
-        .structural_type = int_to_enum<core::ExerciseStructuralType>(col_int(ex_stmt->get(), 8)),
-        .equipment_profile_snapshot = std::move(equip_snap),
-        .rep_target_established = col_optional_int(ex_stmt->get(), 10),
-        .total_rep_pool_target = col_optional_int(ex_stmt->get(), 11),
-        .timer_enabled = col_int(ex_stmt->get(), 12) != 0,
-        .joint_flag = joint_raw.has_value()
-                          ? std::optional<core::JointFlag>(int_to_enum<core::JointFlag>(*joint_raw))
-                          : std::nullopt,
-        .stimulus_rating = stim_raw.has_value() ? std::optional<core::StimulusRating>(
-                                                      int_to_enum<core::StimulusRating>(*stim_raw))
-                                                : std::nullopt,
-        .sets = {},
-    };
     const std::size_t s_idx = sit->second;
-    const std::size_t e_idx = sessions[s_idx].exercises.size();
-    ex_loc_by_id.emplace(ex.id, std::make_pair(s_idx, e_idx));
-    sessions[s_idx].exercises.push_back(std::move(ex));
+    ex_loc_by_id.emplace(ex->id, std::make_pair(s_idx, sessions[s_idx].exercises.size()));
+    sessions[s_idx].exercises.push_back(std::move(*ex));
   }
   if (rc != SQLITE_DONE) {
     return ws::unexpected_error(make_sqlite_error(db, rc, "querying performed_exercises failed"));
@@ -2033,24 +2100,16 @@ parse_secondary_muscles_json(std::string_view raw) {
     const std::unordered_map<std::string, std::pair<std::size_t, std::size_t>>& ex_loc_by_id,
     std::vector<core::WorkoutSession>& sessions) {
   auto sets_stmt = prepare_stmt(
-      db,
-      "SELECT ps.id, ps.performed_exercise_id, ps.set_index, ps.set_kind,"
-      "       ps.rest_before_sec, ps.set_duration_sec, ps.avg_rep_time_sec,"
-      "       ps.prescribed_target_weight_kg, ps.prescribed_target_reps,"
-      "       ps.prescribed_target_rir, ps.prescribed_policy_version,"
-      "       pc.cluster_index, pc.cluster_type, pc.weight_kg, pc.weight_unit,"
-      "       pc.reps_completed, pc.rir, pc.failure_rep_marker,"
-      "       pc.predicted_failure_rep, pc.followup_next_cluster_type,"
-      "       pc.followup_target_weight_kg, pc.followup_target_reps,"
-      "       pc.intra_cluster_rest_sec "
-      "FROM workout_sessions ws "
-      "CROSS JOIN performed_exercises pe "
-      "CROSS JOIN performed_sets ps "
-      "LEFT JOIN performed_set_clusters pc "
-      "  ON pc.user_id = ps.user_id AND pc.performed_set_id = ps.id "
-      "WHERE ws.user_id = ? AND ws.started_at_epoch_ms >= ? AND ws.started_at_epoch_ms <= ? "
-      "  AND pe.user_id = ws.user_id AND pe.session_id = ws.id "
-      "  AND ps.user_id = pe.user_id AND ps.performed_exercise_id = pe.id;");
+      db, sql_of("SELECT ", kSetAndClusterColumns,
+                 " FROM workout_sessions ws "
+                 "CROSS JOIN performed_exercises pe "
+                 "CROSS JOIN performed_sets ps "
+                 "LEFT JOIN performed_set_clusters pc "
+                 "  ON pc.user_id = ps.user_id AND pc.performed_set_id = ps.id "
+                 "WHERE ws.user_id = ? AND ws.started_at_epoch_ms >= ? "
+                 "  AND ws.started_at_epoch_ms <= ? "
+                 "  AND pe.user_id = ws.user_id AND pe.session_id = ws.id "
+                 "  AND ps.user_id = pe.user_id AND ps.performed_exercise_id = pe.id;"));
   if (!sets_stmt.has_value()) {
     return ws::unexpected_error(std::move(sets_stmt.error()));
   }
@@ -2086,54 +2145,11 @@ parse_secondary_muscles_json(std::string_view raw) {
 
     const std::string_view set_id_view = col_text_view(sets_stmt->get(), 0);
     if (cached_set == nullptr || set_id_view != cached_set_id) {
-      std::optional<core::PrescribedSetTarget> prescribed = std::nullopt;
-      if (const auto presc_weight = col_optional_double(sets_stmt->get(), 7);
-          presc_weight.has_value()) {
-        prescribed = core::PrescribedSetTarget{
-            .target_weight_kg = *presc_weight,
-            .target_reps = col_int(sets_stmt->get(), 8),
-            .target_rir = col_optional_double(sets_stmt->get(), 9),
-            .policy_version = col_text(sets_stmt->get(), 10),
-        };
-      }
-
       cached_set_id.assign(set_id_view);
-      cached_ex->sets.push_back(core::PerformedSet{
-          .id = cached_set_id,
-          .performed_exercise_id = cached_ex_id,
-          .set_index = col_int(sets_stmt->get(), 2),
-          .set_kind = int_to_enum<core::SetKind>(col_int(sets_stmt->get(), 3)),
-          .rest_before_sec = col_optional_int(sets_stmt->get(), 4),
-          .set_duration_sec = col_optional_int(sets_stmt->get(), 5),
-          .avg_rep_time_sec = col_optional_double(sets_stmt->get(), 6),
-          .prescribed_target_snapshot = std::move(prescribed),
-          .clusters = {},
-      });
+      cached_ex->sets.push_back(decode_performed_set_row(sets_stmt->get()));
       cached_set = &cached_ex->sets.back();
     }
-
-    if (sqlite3_column_type(sets_stmt->get(), 11) != SQLITE_NULL) {
-      std::optional<core::FollowupClusterTarget> followup = std::nullopt;
-      if (const auto ft_type = col_optional_int(sets_stmt->get(), 19); ft_type.has_value()) {
-        followup = core::FollowupClusterTarget{
-            .next_cluster_type = int_to_enum<core::SetClusterType>(*ft_type),
-            .target_weight_kg = col_double(sets_stmt->get(), 20),
-            .target_reps = col_int(sets_stmt->get(), 21),
-        };
-      }
-      cached_set->clusters.push_back(core::SetClusterEntry{
-          .cluster_index = col_int(sets_stmt->get(), 11),
-          .cluster_type = int_to_enum<core::SetClusterType>(col_int(sets_stmt->get(), 12)),
-          .weight_kg = col_double(sets_stmt->get(), 13),
-          .weight_unit = int_to_enum<core::WeightUnit>(col_int(sets_stmt->get(), 14)),
-          .reps_completed = col_int(sets_stmt->get(), 15),
-          .rir = col_optional_double(sets_stmt->get(), 16),
-          .failure_rep_marker = col_optional_int(sets_stmt->get(), 17),
-          .predicted_failure_rep = col_optional_int(sets_stmt->get(), 18),
-          .followup_target = followup,
-          .intra_cluster_rest_sec = col_optional_int(sets_stmt->get(), 22),
-      });
-    }
+    append_cluster_row(sets_stmt->get(), *cached_set);
   }
   if (rc != SQLITE_DONE) {
     return ws::unexpected_error(
@@ -2147,14 +2163,13 @@ parse_secondary_muscles_json(std::string_view raw) {
     core::TimestampMs until_epoch_ms,
     const std::unordered_map<std::string, std::size_t>& session_idx_by_id,
     std::vector<core::WorkoutSession>& sessions) {
-  auto notes_stmt = prepare_stmt(
-      db,
-      "SELECT sn.user_id, sn.id, sn.session_id, sn.performed_exercise_id, sn.content,"
-      "       sn.created_at_epoch_ms "
-      "FROM workout_sessions ws "
-      "CROSS JOIN session_log_notes sn "
-      "WHERE ws.user_id = ? AND ws.started_at_epoch_ms >= ? AND ws.started_at_epoch_ms <= ? "
-      "  AND sn.user_id = ws.user_id AND sn.session_id = ws.id;");
+  auto notes_stmt =
+      prepare_stmt(db, sql_of("SELECT ", kSessionNoteColumns,
+                              " FROM workout_sessions ws "
+                              "CROSS JOIN session_log_notes sn "
+                              "WHERE ws.user_id = ? AND ws.started_at_epoch_ms >= ? "
+                              "  AND ws.started_at_epoch_ms <= ? "
+                              "  AND sn.user_id = ws.user_id AND sn.session_id = ws.id;"));
   if (!notes_stmt.has_value()) {
     return ws::unexpected_error(std::move(notes_stmt.error()));
   }
@@ -2169,19 +2184,12 @@ parse_secondary_muscles_json(std::string_view raw) {
 
   int rc = SQLITE_OK;
   while ((rc = sqlite3_step(notes_stmt->get())) == SQLITE_ROW) {
-    const std::string sess_id = col_text(notes_stmt->get(), 2);
-    const auto sit = session_idx_by_id.find(sess_id);
+    core::SessionLogNote note = decode_session_note_row(notes_stmt->get());
+    const auto sit = session_idx_by_id.find(note.session_id);
     if (sit == session_idx_by_id.end()) {
       continue;
     }
-    sessions[sit->second].notes.push_back(core::SessionLogNote{
-        .id = col_text(notes_stmt->get(), 1),
-        .user_id = col_text(notes_stmt->get(), 0),
-        .session_id = sess_id,
-        .performed_exercise_id = col_optional_text(notes_stmt->get(), 3),
-        .content = col_text(notes_stmt->get(), 4),
-        .created_at_epoch_ms = col_int64(notes_stmt->get(), 5),
-    });
+    sessions[sit->second].notes.push_back(std::move(note));
   }
   if (rc != SQLITE_DONE) {
     return ws::unexpected_error(make_sqlite_error(db, rc, "querying session_log_notes failed"));
@@ -2365,16 +2373,33 @@ void sort_session_children(std::vector<core::WorkoutSession>& sessions) {
   };
 }
 
+[[nodiscard]] nlohmann::json to_json(const core::ScheduleAdjustment& adj) {
+  const auto opt = [](const std::optional<std::string>& value) {
+    return value.has_value() ? nlohmann::json(*value) : nlohmann::json(nullptr);
+  };
+  return nlohmann::json{
+      {"user_id", adj.user_id},
+      {"id", adj.id},
+      {"mesocycle_id", adj.mesocycle_id},
+      {"planned_split_day_id", adj.planned_split_day_id},
+      {"occurred_date", adj.occurred_date},
+      {"kind", enum_to_int(adj.kind)},
+      {"resolution_mode", enum_to_int(adj.resolution_mode)},
+      {"replaced_muscle_group_id", opt(adj.replaced_muscle_group_id)},
+      {"substitute_muscle_group_id", opt(adj.substitute_muscle_group_id)},
+      {"reason", opt(adj.reason)},
+      {"apply_to_future_proposal_flag", adj.apply_to_future_proposal_flag},
+      {"created_at_epoch_ms", adj.created_at_epoch_ms},
+  };
+}
+
 [[nodiscard]] PersistenceResult<nlohmann::json> export_user_adaptive_tables(
     sqlite3* db, const std::string& user_id) {
   nlohmann::json adj_arr = nlohmann::json::array();
   {
-    auto stmt = prepare_stmt(
-        db,
-        "SELECT user_id, id, mesocycle_id, planned_split_day_id, occurred_date, kind,"
-        "       resolution_mode, replaced_muscle_group_id, substitute_muscle_group_id, reason,"
-        "       apply_to_future_proposal_flag, created_at_epoch_ms "
-        "FROM schedule_adjustments WHERE user_id = ? ORDER BY created_at_epoch_ms ASC, id ASC;");
+    auto stmt = prepare_stmt(db, sql_of("SELECT ", kAdjustmentColumns,
+                                        " FROM schedule_adjustments WHERE user_id = ?"
+                                        " ORDER BY created_at_epoch_ms ASC, id ASC;"));
     if (!stmt.has_value()) {
       return ws::unexpected_error(std::move(stmt.error()));
     }
@@ -2383,25 +2408,7 @@ void sort_session_children(std::vector<core::WorkoutSession>& sessions) {
     }
     int rc = SQLITE_OK;
     while ((rc = sqlite3_step(stmt->get())) == SQLITE_ROW) {
-      const auto replaced = col_optional_text(stmt->get(), 7);
-      const auto substitute = col_optional_text(stmt->get(), 8);
-      const auto reason = col_optional_text(stmt->get(), 9);
-      adj_arr.push_back(nlohmann::json{
-          {"user_id", col_text(stmt->get(), 0)},
-          {"id", col_text(stmt->get(), 1)},
-          {"mesocycle_id", col_text(stmt->get(), 2)},
-          {"planned_split_day_id", col_text(stmt->get(), 3)},
-          {"occurred_date", col_text(stmt->get(), 4)},
-          {"kind", col_int(stmt->get(), 5)},
-          {"resolution_mode", col_int(stmt->get(), 6)},
-          {"replaced_muscle_group_id",
-           replaced.has_value() ? nlohmann::json(*replaced) : nlohmann::json(nullptr)},
-          {"substitute_muscle_group_id",
-           substitute.has_value() ? nlohmann::json(*substitute) : nlohmann::json(nullptr)},
-          {"reason", reason.has_value() ? nlohmann::json(*reason) : nlohmann::json(nullptr)},
-          {"apply_to_future_proposal_flag", col_int(stmt->get(), 10) != 0},
-          {"created_at_epoch_ms", col_int64(stmt->get(), 11)},
-      });
+      adj_arr.push_back(to_json(decode_adjustment_row(stmt->get())));
     }
     if (rc != SQLITE_DONE) {
       return ws::unexpected_error(make_sqlite_error(db, rc, "export schedule_adjustments failed"));
@@ -2532,6 +2539,444 @@ void sort_session_children(std::vector<core::WorkoutSession>& sessions) {
     return ws::unexpected_error(make_sqlite_error(db, src, "loading exercise slots failed"));
   }
   return {};
+}
+
+// =============================================================================
+// Ledger appends
+// =============================================================================
+
+// The stored form of a session: parent and user IDs filled in, children in the
+// order they read back, synced.
+[[nodiscard]] core::WorkoutSession normalized_session(const core::WorkoutSession& input) {
+  std::vector<core::WorkoutSession> sessions{input};
+  core::WorkoutSession& session = sessions.front();
+  session.sync_status = core::SessionSyncStatus::kSynced;
+  for (auto& ex : session.exercises) {
+    ex.session_id = session.id;
+    if (ex.equipment_profile_snapshot.has_value()) {
+      ex.equipment_profile_snapshot->user_id = session.user_id;
+    }
+    for (auto& set : ex.sets) {
+      set.performed_exercise_id = ex.id;
+    }
+  }
+  for (auto& note : session.notes) {
+    note.user_id = session.user_id;
+    note.session_id = session.id;
+    if (note.performed_exercise_id == "") {
+      note.performed_exercise_id.reset();
+    }
+  }
+  sort_session_children(sessions);
+  return std::move(session);
+}
+
+[[nodiscard]] PersistenceResult<bool> row_exists(sqlite3* db, std::string_view sql,
+                                                 std::string_view user_id, std::string_view id) {
+  auto stmt = prepare_stmt(db, sql);
+  if (!stmt.has_value()) {
+    return ws::unexpected_error(std::move(stmt.error()));
+  }
+  if (auto r = StmtBinder(db, stmt->get()).text(user_id).text(id).status(); !r.has_value()) {
+    return ws::unexpected_error(std::move(r.error()));
+  }
+  const int rc = sqlite3_step(stmt->get());
+  if (rc != SQLITE_ROW && rc != SQLITE_DONE) {
+    return ws::unexpected_error(make_sqlite_error(db, rc, "checking a reference failed"));
+  }
+  return rc == SQLITE_ROW;
+}
+
+[[nodiscard]] PersistenceResult<bool> mesocycle_exists(sqlite3* db, std::string_view user_id,
+                                                       std::string_view mesocycle_id) {
+  return row_exists(db, "SELECT 1 FROM mesocycles WHERE user_id = ? AND id = ?;", user_id,
+                    mesocycle_id);
+}
+
+// A master exercise, or one of the user's own overlays, archived or not: a custom
+// exercise, or an overlay of a master exercise. A custom exercise without a primary
+// muscle would break the balance, so it does not count.
+[[nodiscard]] PersistenceResult<bool> exercise_exists(sqlite3* db, std::string_view user_id,
+                                                      std::string_view exercise_ref_id) {
+  return row_exists(db,
+                    "SELECT 1 FROM master_exercises WHERE id = ?2 "
+                    "UNION ALL "
+                    "SELECT 1 FROM user_exercise_overlays "
+                    "WHERE user_id = ?1 AND exercise_ref_id = ?2 AND is_custom = 1"
+                    "  AND TRIM(custom_primary_muscle_id, char(9, 10, 13, 32)) <> '' "
+                    "UNION ALL "
+                    "SELECT 1 FROM user_exercise_overlays o "
+                    "JOIN master_exercises m"
+                    "  ON m.id = COALESCE(o.master_exercise_id, o.exercise_ref_id) "
+                    "WHERE o.user_id = ?1 AND o.exercise_ref_id = ?2 AND o.is_custom = 0 "
+                    "LIMIT 1;",
+                    user_id, exercise_ref_id);
+}
+
+template <typename ReplyT>
+[[nodiscard]] ReplyT make_core_error_reply(const core::CoreError& error) {
+  return make_field_error_reply<ReplyT>(error.source.value_or(std::string{}),
+                                        std::string(core::to_string(error.code)),
+                                        error.message.value_or(std::string{}));
+}
+
+template <typename ReplyT>
+[[nodiscard]] ReplyT make_mesocycle_not_found_reply(const std::string& mesocycle_id) {
+  return make_error_reply<ReplyT>(PersistenceErrorCode::kMesocycleNotFound,
+                                  "mesocycle '" + mesocycle_id + "' not found");
+}
+
+// The rejection, if the session names a mesocycle or exercise the user does not have.
+[[nodiscard]] std::optional<WorkoutSessionReply> check_session_references(
+    sqlite3* db, const core::WorkoutSession& session) {
+  const auto meso = mesocycle_exists(db, session.user_id, session.mesocycle_id);
+  if (!meso.has_value()) {
+    return make_error_reply<WorkoutSessionReply>(meso.error());
+  }
+  if (!*meso) {
+    return make_mesocycle_not_found_reply<WorkoutSessionReply>(session.mesocycle_id);
+  }
+
+  std::unordered_set<std::string_view> known;
+  for (std::size_t i = 0; i < session.exercises.size(); ++i) {
+    const core::PerformedExercise& ex = session.exercises[i];
+    for (const auto& [ref_id, field] :
+         {std::pair{std::string_view(ex.planned_exercise_ref_id), "planned_exercise_ref_id"},
+          std::pair{std::string_view(ex.actual_exercise_ref_id), "actual_exercise_ref_id"}}) {
+      if (known.contains(ref_id)) {
+        continue;
+      }
+      const auto exists = exercise_exists(db, session.user_id, ref_id);
+      if (!exists.has_value()) {
+        return make_error_reply<WorkoutSessionReply>(exists.error());
+      }
+      if (!*exists) {
+        return make_field_error_reply<WorkoutSessionReply>(
+            "workout_session.exercises[" + std::to_string(i) + "]." + field,
+            "unknown_exercise_ref_id",
+            "exercise_ref_id '" + std::string(ref_id) + "' not found in user catalog");
+      }
+      known.insert(ref_id);
+    }
+  }
+  return std::nullopt;
+}
+
+// Inserts a session that is not stored yet. kAlreadyExists means a child ID
+// belongs to another session.
+[[nodiscard]] PersistenceResult<void> insert_session(sqlite3* db,
+                                                     const core::WorkoutSession& sess) {
+  auto ins_sess = prepare_stmt(db, sql_of("INSERT INTO workout_sessions(", kSessionColumns,
+                                          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);"));
+  if (!ins_sess.has_value()) {
+    return ws::unexpected_error(std::move(ins_sess.error()));
+  }
+  const std::string tags_json = nlohmann::json(sess.context_tags).dump();
+  const std::optional<std::int32_t> readiness_int =
+      sess.readiness_tag.has_value() ? std::optional<std::int32_t>(enum_to_int(*sess.readiness_tag))
+                                     : std::nullopt;
+  if (auto r = StmtBinder(db, ins_sess->get())
+                   .text(sess.user_id)
+                   .text(sess.id)
+                   .text(sess.mesocycle_id)
+                   .text(sess.split_day_id)
+                   .i32(enum_to_int(sess.phase_tag))
+                   .i64(sess.started_at_epoch_ms)
+                   .opt_i64(sess.completed_at_epoch_ms)
+                   .text(sess.device_id)
+                   .i32(enum_to_int(sess.sync_status))
+                   .opt_i32(readiness_int)
+                   .text(tags_json)
+                   .finish_step("insert workout_session failed");
+      !r.has_value()) {
+    return r;
+  }
+  if (auto r = insert_session_exercises(db, sess); !r.has_value()) {
+    return r;
+  }
+  return insert_session_notes(db, sess);
+}
+
+[[nodiscard]] PersistenceResult<std::optional<core::ScheduleAdjustment>> load_adjustment(
+    sqlite3* db, const std::string& user_id, const std::string& adjustment_id) {
+  auto stmt = prepare_stmt(db, sql_of("SELECT ", kAdjustmentColumns,
+                                      " FROM schedule_adjustments WHERE user_id = ? AND id = ?;"));
+  if (!stmt.has_value()) {
+    return ws::unexpected_error(std::move(stmt.error()));
+  }
+  if (auto r = StmtBinder(db, stmt->get()).text(user_id).text(adjustment_id).status();
+      !r.has_value()) {
+    return ws::unexpected_error(std::move(r.error()));
+  }
+  const int rc = sqlite3_step(stmt->get());
+  if (rc == SQLITE_DONE) {
+    return std::optional<core::ScheduleAdjustment>{};
+  }
+  if (rc != SQLITE_ROW) {
+    return ws::unexpected_error(make_sqlite_error(db, rc, "reading schedule_adjustment failed"));
+  }
+  return std::optional<core::ScheduleAdjustment>{decode_adjustment_row(stmt->get())};
+}
+
+[[nodiscard]] PersistenceResult<void> insert_adjustment(sqlite3* db,
+                                                        const core::ScheduleAdjustment& adj) {
+  auto stmt = prepare_stmt(db, sql_of("INSERT INTO schedule_adjustments(", kAdjustmentColumns,
+                                      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);"));
+  if (!stmt.has_value()) {
+    return ws::unexpected_error(std::move(stmt.error()));
+  }
+  return StmtBinder(db, stmt->get())
+      .text(adj.user_id)
+      .text(adj.id)
+      .text(adj.mesocycle_id)
+      .text(adj.planned_split_day_id)
+      .text(adj.occurred_date)
+      .i32(enum_to_int(adj.kind))
+      .i32(enum_to_int(adj.resolution_mode))
+      .opt_text(adj.replaced_muscle_group_id)
+      .opt_text(adj.substitute_muscle_group_id)
+      .opt_text(adj.reason)
+      .boolean(adj.apply_to_future_proposal_flag)
+      .i64(adj.created_at_epoch_ms)
+      .finish_step("insert schedule_adjustment failed");
+}
+
+// =============================================================================
+// Hydration queries
+// =============================================================================
+
+// Reads exercise histories with one set of statements for the whole request.
+class ExerciseHistoryReader {
+ public:
+  ExerciseHistoryReader(sqlite3* db, const std::string& user_id) : db_(db), user_id_(user_id) {}
+
+  [[nodiscard]] PersistenceResult<void> prepare() {
+    // CROSS JOIN keeps the search on the exercise index.
+    if (auto r =
+            prepare_into(entries_, sql_of("SELECT ", kPerformedExerciseColumns,
+                                          ", ws.mesocycle_id, ws.split_day_id, ws.phase_tag,"
+                                          "  ws.started_at_epoch_ms "
+                                          "FROM performed_exercises pe "
+                                          "CROSS JOIN workout_sessions ws "
+                                          "WHERE pe.user_id = ? AND pe.actual_exercise_ref_id = ? "
+                                          "  AND ws.user_id = pe.user_id AND ws.id = pe.session_id "
+                                          "  AND EXISTS (SELECT 1 FROM performed_sets ps"
+                                          "              WHERE ps.user_id = pe.user_id"
+                                          "              AND ps.performed_exercise_id = pe.id) "
+                                          "ORDER BY ws.started_at_epoch_ms DESC, ws.id DESC,"
+                                          "  pe.execution_order DESC, pe.id DESC LIMIT ?;"));
+        !r.has_value()) {
+      return r;
+    }
+    if (auto r = prepare_into(sets_,
+                              sql_of("SELECT ", kSetAndClusterColumns,
+                                     " FROM performed_sets ps "
+                                     "LEFT JOIN performed_set_clusters pc "
+                                     "  ON pc.user_id = ps.user_id AND pc.performed_set_id = ps.id "
+                                     "WHERE ps.user_id = ? AND ps.performed_exercise_id = ? "
+                                     "ORDER BY ps.set_index, ps.id, pc.cluster_index;"));
+        !r.has_value()) {
+      return r;
+    }
+    return prepare_into(
+        notes_, sql_of("SELECT ", kSessionNoteColumns,
+                       " FROM session_log_notes sn "
+                       "WHERE sn.user_id = ? AND sn.session_id = ? "
+                       "  AND (sn.performed_exercise_id IS NULL OR sn.performed_exercise_id = ?) "
+                       "ORDER BY sn.created_at_epoch_ms, sn.id;"));
+  }
+
+  // Newest first.
+  [[nodiscard]] PersistenceResult<std::vector<ExerciseHistoryEntry>> read(
+      const ExerciseHistoryLimit& wanted) {
+    std::vector<ExerciseHistoryEntry> entries;
+    if (auto r = StmtBinder(db_, entries_.get(), true)
+                     .text(user_id_)
+                     .text(wanted.exercise_ref_id)
+                     .i32(wanted.limit)
+                     .status();
+        !r.has_value()) {
+      return ws::unexpected_error(std::move(r.error()));
+    }
+    constexpr int kHeader = kPerformedExerciseColumnCount;
+    int rc = SQLITE_OK;
+    while ((rc = sqlite3_step(entries_.get())) == SQLITE_ROW) {
+      auto ex = decode_performed_exercise_row(entries_.get());
+      if (!ex.has_value()) {
+        return ws::unexpected_error(std::move(ex.error()));
+      }
+      ExerciseHistoryEntry entry{
+          .session_id = ex->session_id,
+          .mesocycle_id = col_text(entries_.get(), kHeader),
+          .split_day_id = col_text(entries_.get(), kHeader + 1),
+          .phase_tag = int_to_enum<core::MesocyclePhase>(col_int(entries_.get(), kHeader + 2)),
+          .started_at_epoch_ms = col_int64(entries_.get(), kHeader + 3),
+          .exercise = std::move(*ex),
+          .notes = {},
+      };
+      if (auto r = read_sets(entry.exercise); !r.has_value()) {
+        return ws::unexpected_error(std::move(r.error()));
+      }
+      if (auto r = read_notes(entry); !r.has_value()) {
+        return ws::unexpected_error(std::move(r.error()));
+      }
+      entries.push_back(std::move(entry));
+    }
+    if (rc != SQLITE_DONE) {
+      return ws::unexpected_error(make_sqlite_error(db_, rc, "querying exercise history failed"));
+    }
+    return entries;
+  }
+
+ private:
+  [[nodiscard]] PersistenceResult<void> prepare_into(StatementGuard& target,
+                                                     const std::string& sql) {
+    auto stmt = prepare_stmt(db_, sql);
+    if (!stmt.has_value()) {
+      return ws::unexpected_error(std::move(stmt.error()));
+    }
+    target = std::move(*stmt);
+    return {};
+  }
+
+  [[nodiscard]] PersistenceResult<void> read_sets(core::PerformedExercise& ex) {
+    if (auto r = StmtBinder(db_, sets_.get(), true).text(user_id_).text(ex.id).status();
+        !r.has_value()) {
+      return r;
+    }
+    int rc = SQLITE_OK;
+    while ((rc = sqlite3_step(sets_.get())) == SQLITE_ROW) {
+      if (ex.sets.empty() || col_text_view(sets_.get(), 0) != ex.sets.back().id) {
+        ex.sets.push_back(decode_performed_set_row(sets_.get()));
+      }
+      append_cluster_row(sets_.get(), ex.sets.back());
+    }
+    if (rc != SQLITE_DONE) {
+      return ws::unexpected_error(make_sqlite_error(db_, rc, "querying history sets failed"));
+    }
+    return {};
+  }
+
+  [[nodiscard]] PersistenceResult<void> read_notes(ExerciseHistoryEntry& entry) {
+    if (auto r = StmtBinder(db_, notes_.get(), true)
+                     .text(user_id_)
+                     .text(entry.session_id)
+                     .text(entry.exercise.id)
+                     .status();
+        !r.has_value()) {
+      return r;
+    }
+    int rc = SQLITE_OK;
+    while ((rc = sqlite3_step(notes_.get())) == SQLITE_ROW) {
+      entry.notes.push_back(decode_session_note_row(notes_.get()));
+    }
+    if (rc != SQLITE_DONE) {
+      return ws::unexpected_error(make_sqlite_error(db_, rc, "querying history notes failed"));
+    }
+    return {};
+  }
+
+  sqlite3* db_ = nullptr;
+  const std::string& user_id_;
+  StatementGuard entries_;
+  StatementGuard sets_;
+  StatementGuard notes_;
+};
+
+// Per exercise, the newest session holding a working set of it, among those
+// completed by as_of.
+[[nodiscard]] PersistenceResult<std::vector<LastWorkingSession>> load_last_working_sessions(
+    sqlite3* db, const std::string& user_id, core::TimestampMs as_of_epoch_ms) {
+  auto stmt =
+      prepare_stmt(db,
+                   "SELECT pe.actual_exercise_ref_id, ws.id "
+                   "FROM performed_exercises pe "
+                   "CROSS JOIN workout_sessions ws "
+                   "WHERE pe.user_id = ? AND ws.user_id = pe.user_id AND ws.id = pe.session_id "
+                   "  AND ws.completed_at_epoch_ms <= ? "
+                   "  AND EXISTS (SELECT 1 FROM performed_sets ps WHERE ps.user_id = pe.user_id"
+                   "              AND ps.performed_exercise_id = pe.id AND ps.set_kind = ?) "
+                   "ORDER BY pe.actual_exercise_ref_id, ws.started_at_epoch_ms DESC, ws.id DESC;");
+  if (!stmt.has_value()) {
+    return ws::unexpected_error(std::move(stmt.error()));
+  }
+  if (auto r = StmtBinder(db, stmt->get())
+                   .text(user_id)
+                   .i64(as_of_epoch_ms)
+                   .i32(enum_to_int(core::SetKind::kWorking))
+                   .status();
+      !r.has_value()) {
+    return ws::unexpected_error(std::move(r.error()));
+  }
+  std::vector<LastWorkingSession> latest;
+  int rc = SQLITE_OK;
+  while ((rc = sqlite3_step(stmt->get())) == SQLITE_ROW) {
+    if (latest.empty() || col_text_view(stmt->get(), 0) != latest.back().exercise_ref_id) {
+      latest.push_back(LastWorkingSession{.exercise_ref_id = col_text(stmt->get(), 0),
+                                          .session_id = col_text(stmt->get(), 1)});
+    }
+  }
+  if (rc != SQLITE_DONE) {
+    return ws::unexpected_error(make_sqlite_error(db, rc, "querying last working sets failed"));
+  }
+  return latest;
+}
+
+[[nodiscard]] PersistenceResult<std::optional<std::string>> newest_session_id(
+    sqlite3* db, const std::string& user_id, const std::string& mesocycle_id,
+    core::TimestampMs as_of_epoch_ms) {
+  // Without the hint SQLite walks every session of the user in time order.
+  auto stmt = prepare_stmt(db,
+                           "SELECT id FROM workout_sessions "
+                           "INDEXED BY idx_workout_sessions_user_mesocycle "
+                           "WHERE user_id = ? AND mesocycle_id = ? AND completed_at_epoch_ms <= ? "
+                           "ORDER BY started_at_epoch_ms DESC, id DESC LIMIT 1;");
+  if (!stmt.has_value()) {
+    return ws::unexpected_error(std::move(stmt.error()));
+  }
+  if (auto r =
+          StmtBinder(db, stmt->get()).text(user_id).text(mesocycle_id).i64(as_of_epoch_ms).status();
+      !r.has_value()) {
+    return ws::unexpected_error(std::move(r.error()));
+  }
+  const int rc = sqlite3_step(stmt->get());
+  if (rc == SQLITE_DONE) {
+    return std::optional<std::string>{};
+  }
+  if (rc != SQLITE_ROW) {
+    return ws::unexpected_error(make_sqlite_error(db, rc, "querying the newest session failed"));
+  }
+  return std::optional<std::string>{col_text(stmt->get(), 0)};
+}
+
+[[nodiscard]] PersistenceResult<std::optional<core::ScheduleAdjustment>> newest_skipped_day(
+    sqlite3* db, const std::string& user_id, const std::string& mesocycle_id,
+    core::TimestampMs as_of_epoch_ms) {
+  auto stmt = prepare_stmt(db, sql_of("SELECT ", kAdjustmentColumns,
+                                      " FROM schedule_adjustments "
+                                      "WHERE user_id = ? AND mesocycle_id = ? AND kind = ? "
+                                      "  AND created_at_epoch_ms <= ? "
+                                      "ORDER BY created_at_epoch_ms DESC, id DESC LIMIT 1;"));
+  if (!stmt.has_value()) {
+    return ws::unexpected_error(std::move(stmt.error()));
+  }
+  if (auto r = StmtBinder(db, stmt->get())
+                   .text(user_id)
+                   .text(mesocycle_id)
+                   .i32(enum_to_int(core::ScheduleAdjustmentKind::kSkippedDay))
+                   .i64(as_of_epoch_ms)
+                   .status();
+      !r.has_value()) {
+    return ws::unexpected_error(std::move(r.error()));
+  }
+  const int rc = sqlite3_step(stmt->get());
+  if (rc == SQLITE_DONE) {
+    return std::optional<core::ScheduleAdjustment>{};
+  }
+  if (rc != SQLITE_ROW) {
+    return ws::unexpected_error(make_sqlite_error(db, rc, "querying skipped days failed"));
+  }
+  return std::optional<core::ScheduleAdjustment>{decode_adjustment_row(stmt->get())};
 }
 
 }  // namespace
@@ -4295,87 +4740,270 @@ MesocycleReply SqliteStore::advance_mesocycle_phase(const AdvanceMesocyclePhaseR
   };
 }
 
-WorkoutSessionReply SqliteStore::save_workout_session(const SaveWorkoutSessionRequest& request) {
+WorkoutSessionReply SqliteStore::append_workout_session(
+    const AppendWorkoutSessionRequest& request) {
   std::scoped_lock lock(mutex_);
   if (db_ == nullptr) {
     return make_error_reply<WorkoutSessionReply>(PersistenceErrorCode::kNotRunning,
                                                  "database is not open");
   }
-  const auto& sess = request.session;
-  if (auto v = validate_session_input(sess); !v.has_value()) {
-    return make_error_reply<WorkoutSessionReply>(v.error());
+  if (auto valid = core::validate_workout_session(request.session); !valid) {
+    return make_core_error_reply<WorkoutSessionReply>(valid.error());
   }
+  core::WorkoutSession session = normalized_session(request.session);
 
+  // One write transaction, so no program delete can slip in between the checks
+  // and the insert.
   TransactionGuard tx(db_);
   if (auto beg = tx.begin(); !beg.has_value()) {
     return make_error_reply<WorkoutSessionReply>(beg.error());
   }
 
-  auto sess_stmt = prepare_stmt(
-      db_,
-      "INSERT INTO workout_sessions("
-      "  user_id, id, mesocycle_id, split_day_id, phase_tag, started_at_epoch_ms,"
-      "  completed_at_epoch_ms, device_id, sync_status, readiness_tag, context_tags_json"
-      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-      "ON CONFLICT(user_id, id) DO UPDATE SET "
-      "  mesocycle_id = excluded.mesocycle_id,"
-      "  split_day_id = excluded.split_day_id,"
-      "  phase_tag = excluded.phase_tag,"
-      "  started_at_epoch_ms = excluded.started_at_epoch_ms,"
-      "  completed_at_epoch_ms = excluded.completed_at_epoch_ms,"
-      "  device_id = excluded.device_id,"
-      "  sync_status = excluded.sync_status,"
-      "  readiness_tag = excluded.readiness_tag,"
-      "  context_tags_json = excluded.context_tags_json;");
-  if (!sess_stmt.has_value()) {
-    return make_error_reply<WorkoutSessionReply>(sess_stmt.error());
+  // A repeat is answered before the references are checked: they may be gone.
+  auto stored = load_session_unlocked(session.user_id, session.id);
+  if (!stored.has_value()) {
+    return make_error_reply<WorkoutSessionReply>(stored.error());
   }
-  const std::string tags_json = nlohmann::json(sess.context_tags).dump();
-  const std::optional<std::int32_t> readiness_int =
-      sess.readiness_tag.has_value() ? std::optional<std::int32_t>(enum_to_int(*sess.readiness_tag))
-                                     : std::nullopt;
-  if (auto r = StmtBinder(db_, sess_stmt->get())
-                   .text(sess.user_id)
-                   .text(sess.id)
-                   .text(sess.mesocycle_id)
-                   .text(sess.split_day_id)
-                   .i32(enum_to_int(sess.phase_tag))
-                   .i64(sess.started_at_epoch_ms)
-                   .opt_i64(sess.completed_at_epoch_ms)
-                   .text(sess.device_id)
-                   .i32(enum_to_int(sess.sync_status))
-                   .opt_i32(readiness_int)
-                   .text(tags_json)
-                   .finish_step("upsert workout_session failed");
+  bool inserted = false;
+  if (stored->has_value()) {
+    core::WorkoutSession& existing = **stored;
+    existing.sync_status = core::SessionSyncStatus::kSynced;
+    if (existing != session) {
+      return make_error_reply<WorkoutSessionReply>(
+          PersistenceErrorCode::kContentConflict,
+          "session '" + session.id + "' is already stored with other content");
+    }
+  } else {
+    if (auto rejection = check_session_references(db_, session); rejection.has_value()) {
+      return std::move(*rejection);
+    }
+    if (auto r = insert_session(db_, session); !r.has_value()) {
+      if (r.error().code == PersistenceErrorCode::kAlreadyExists) {
+        return make_error_reply<WorkoutSessionReply>(
+            PersistenceErrorCode::kContentConflict,
+            "session '" + session.id + "' reuses a child id of another session");
+      }
+      return make_error_reply<WorkoutSessionReply>(r.error());
+    }
+    if (auto com = tx.commit(); !com.has_value()) {
+      return make_error_reply<WorkoutSessionReply>(com.error());
+    }
+    inserted = true;
+  }
+
+  WorkoutSessionReply reply{};
+  reply.ok = true;
+  reply.session = std::move(session);
+  reply.inserted = inserted;
+  return reply;
+}
+
+ScheduleAdjustmentReply SqliteStore::append_schedule_adjustment(
+    const AppendScheduleAdjustmentRequest& request) {
+  std::scoped_lock lock(mutex_);
+  if (db_ == nullptr) {
+    return make_error_reply<ScheduleAdjustmentReply>(PersistenceErrorCode::kNotRunning,
+                                                     "database is not open");
+  }
+  const core::ScheduleAdjustment& adjustment = request.adjustment;
+  if (auto valid = core::validate_schedule_adjustment(adjustment); !valid) {
+    return make_core_error_reply<ScheduleAdjustmentReply>(valid.error());
+  }
+
+  TransactionGuard tx(db_);
+  if (auto beg = tx.begin(); !beg.has_value()) {
+    return make_error_reply<ScheduleAdjustmentReply>(beg.error());
+  }
+
+  const auto stored = load_adjustment(db_, adjustment.user_id, adjustment.id);
+  if (!stored.has_value()) {
+    return make_error_reply<ScheduleAdjustmentReply>(stored.error());
+  }
+  bool inserted = false;
+  if (stored->has_value()) {
+    if (**stored != adjustment) {
+      return make_error_reply<ScheduleAdjustmentReply>(
+          PersistenceErrorCode::kContentConflict,
+          "schedule adjustment '" + adjustment.id + "' is already stored with other content");
+    }
+  } else {
+    const auto meso = mesocycle_exists(db_, adjustment.user_id, adjustment.mesocycle_id);
+    if (!meso.has_value()) {
+      return make_error_reply<ScheduleAdjustmentReply>(meso.error());
+    }
+    if (!*meso) {
+      return make_mesocycle_not_found_reply<ScheduleAdjustmentReply>(adjustment.mesocycle_id);
+    }
+    if (auto r = insert_adjustment(db_, adjustment); !r.has_value()) {
+      return make_error_reply<ScheduleAdjustmentReply>(r.error());
+    }
+    if (auto com = tx.commit(); !com.has_value()) {
+      return make_error_reply<ScheduleAdjustmentReply>(com.error());
+    }
+    inserted = true;
+  }
+
+  ScheduleAdjustmentReply reply{};
+  reply.ok = true;
+  reply.adjustment = adjustment;
+  reply.inserted = inserted;
+  return reply;
+}
+
+PersistenceResult<std::optional<core::WorkoutSession>> SqliteStore::load_session_unlocked(
+    const std::string& user_id, const std::string& session_id) {
+  auto stmt = prepare_stmt(
+      db_, "SELECT started_at_epoch_ms FROM workout_sessions WHERE user_id = ? AND id = ?;");
+  if (!stmt.has_value()) {
+    return ws::unexpected_error(std::move(stmt.error()));
+  }
+  if (auto r = StmtBinder(db_, stmt->get()).text(user_id).text(session_id).status();
       !r.has_value()) {
-    return make_error_reply<WorkoutSessionReply>(r.error());
+    return ws::unexpected_error(std::move(r.error()));
+  }
+  const int rc = sqlite3_step(stmt->get());
+  if (rc == SQLITE_DONE) {
+    return std::optional<core::WorkoutSession>{};
+  }
+  if (rc != SQLITE_ROW) {
+    return ws::unexpected_error(make_sqlite_error(db_, rc, "reading workout_session failed"));
   }
 
-  if (auto r = replace_session_children(db_, sess); !r.has_value()) {
-    return make_error_reply<WorkoutSessionReply>(r.error());
+  // The window at its start time holds it, with any session started alongside.
+  const core::TimestampMs started_at = col_int64(stmt->get(), 0);
+  auto window = query_sessions_window_unlocked(user_id, started_at, started_at);
+  if (!window.has_value()) {
+    return ws::unexpected_error(std::move(window.error()));
   }
-  if (auto com = tx.commit(); !com.has_value()) {
-    return make_error_reply<WorkoutSessionReply>(com.error());
-  }
-
-  core::WorkoutSession normalized = sess;
-  for (auto& ex : normalized.exercises) {
-    ex.session_id = normalized.id;
-    for (auto& s : ex.sets) {
-      s.performed_exercise_id = ex.id;
+  for (auto& session : *window) {
+    if (session.id == session_id) {
+      return std::optional<core::WorkoutSession>{std::move(session)};
     }
   }
-  for (auto& n : normalized.notes) {
-    n.user_id = normalized.user_id;
-    n.session_id = normalized.id;
+  return std::optional<core::WorkoutSession>{};
+}
+
+QueryExerciseHistoryReply SqliteStore::query_exercise_history(
+    const QueryExerciseHistoryRequest& request) {
+  std::scoped_lock lock(mutex_);
+  if (db_ == nullptr) {
+    return make_error_reply<QueryExerciseHistoryReply>(PersistenceErrorCode::kNotRunning,
+                                                       "database is not open");
+  }
+  const bool bad_entry = std::ranges::any_of(request.exercises, [](const auto& wanted) {
+    return wanted.exercise_ref_id.empty() || wanted.limit < 0;
+  });
+  if (request.user_id.empty() || bad_entry) {
+    return make_error_reply<QueryExerciseHistoryReply>(
+        PersistenceErrorCode::kInvalidArgument,
+        "user_id and exercise_ref_id must not be empty and limit must be >= 0");
   }
 
-  return WorkoutSessionReply{
-      .ok = true,
-      .error_code = PersistenceErrorCode::kNone,
-      .error_message = {},
-      .session = std::move(normalized),
-  };
+  TransactionGuard tx(db_);
+  if (auto beg = tx.begin_read(); !beg.has_value()) {
+    return make_error_reply<QueryExerciseHistoryReply>(beg.error());
+  }
+  ExerciseHistoryReader reader(db_, request.user_id);
+  if (auto r = reader.prepare(); !r.has_value()) {
+    return make_error_reply<QueryExerciseHistoryReply>(r.error());
+  }
+
+  QueryExerciseHistoryReply reply{};
+  reply.exercises.reserve(request.exercises.size());
+  for (const auto& wanted : request.exercises) {
+    auto entries = reader.read(wanted);
+    if (!entries.has_value()) {
+      return make_error_reply<QueryExerciseHistoryReply>(entries.error());
+    }
+    reply.exercises.push_back(
+        ExerciseHistory{.exercise_ref_id = wanted.exercise_ref_id, .entries = std::move(*entries)});
+  }
+  reply.ok = true;
+  return reply;
+}
+
+QueryLastWorkingSessionsReply SqliteStore::query_last_working_sessions(
+    const QueryLastWorkingSessionsRequest& request) {
+  std::scoped_lock lock(mutex_);
+  if (db_ == nullptr) {
+    return make_error_reply<QueryLastWorkingSessionsReply>(PersistenceErrorCode::kNotRunning,
+                                                           "database is not open");
+  }
+  if (request.user_id.empty() || request.as_of_epoch_ms <= 0) {
+    return make_error_reply<QueryLastWorkingSessionsReply>(
+        PersistenceErrorCode::kInvalidArgument,
+        "user_id must not be empty and as_of_epoch_ms must be > 0");
+  }
+
+  TransactionGuard tx(db_);
+  if (auto beg = tx.begin_read(); !beg.has_value()) {
+    return make_error_reply<QueryLastWorkingSessionsReply>(beg.error());
+  }
+  auto latest = load_last_working_sessions(db_, request.user_id, request.as_of_epoch_ms);
+  if (!latest.has_value()) {
+    return make_error_reply<QueryLastWorkingSessionsReply>(latest.error());
+  }
+
+  QueryLastWorkingSessionsReply reply{};
+  std::unordered_set<std::string> loaded;
+  for (const auto& item : *latest) {
+    if (!loaded.insert(item.session_id).second) {
+      continue;
+    }
+    auto session = load_session_unlocked(request.user_id, item.session_id);
+    if (!session.has_value()) {
+      return make_error_reply<QueryLastWorkingSessionsReply>(session.error());
+    }
+    if (session->has_value()) {
+      reply.sessions.push_back(std::move(**session));
+    }
+  }
+  std::ranges::sort(reply.sessions, [](const auto& lhs, const auto& rhs) {
+    return std::tie(lhs.started_at_epoch_ms, lhs.id) < std::tie(rhs.started_at_epoch_ms, rhs.id);
+  });
+  reply.exercises = std::move(*latest);
+  reply.ok = true;
+  return reply;
+}
+
+QueryLatestMesocycleRecordsReply SqliteStore::query_latest_mesocycle_records(
+    const QueryLatestMesocycleRecordsRequest& request) {
+  std::scoped_lock lock(mutex_);
+  if (db_ == nullptr) {
+    return make_error_reply<QueryLatestMesocycleRecordsReply>(PersistenceErrorCode::kNotRunning,
+                                                              "database is not open");
+  }
+  if (request.user_id.empty() || request.mesocycle_id.empty() || request.as_of_epoch_ms <= 0) {
+    return make_error_reply<QueryLatestMesocycleRecordsReply>(
+        PersistenceErrorCode::kInvalidArgument,
+        "user_id and mesocycle_id must not be empty and as_of_epoch_ms must be > 0");
+  }
+
+  TransactionGuard tx(db_);
+  if (auto beg = tx.begin_read(); !beg.has_value()) {
+    return make_error_reply<QueryLatestMesocycleRecordsReply>(beg.error());
+  }
+  const auto session_id =
+      newest_session_id(db_, request.user_id, request.mesocycle_id, request.as_of_epoch_ms);
+  if (!session_id.has_value()) {
+    return make_error_reply<QueryLatestMesocycleRecordsReply>(session_id.error());
+  }
+  QueryLatestMesocycleRecordsReply reply{};
+  if (session_id->has_value()) {
+    auto session = load_session_unlocked(request.user_id, **session_id);
+    if (!session.has_value()) {
+      return make_error_reply<QueryLatestMesocycleRecordsReply>(session.error());
+    }
+    reply.session = std::move(*session);
+  }
+  auto skipped =
+      newest_skipped_day(db_, request.user_id, request.mesocycle_id, request.as_of_epoch_ms);
+  if (!skipped.has_value()) {
+    return make_error_reply<QueryLatestMesocycleRecordsReply>(skipped.error());
+  }
+  reply.skipped_day = std::move(*skipped);
+  reply.ok = true;
+  return reply;
 }
 
 PersistenceResult<std::vector<core::WorkoutSession>> SqliteStore::query_sessions_window_unlocked(
@@ -4385,12 +5013,10 @@ PersistenceResult<std::vector<core::WorkoutSession>> SqliteStore::query_sessions
   std::unordered_map<std::string, std::size_t> session_idx_by_id;
 
   auto sess_stmt = prepare_stmt(
-      db_,
-      "SELECT user_id, id, mesocycle_id, split_day_id, phase_tag, started_at_epoch_ms,"
-      "       completed_at_epoch_ms, device_id, sync_status, readiness_tag, context_tags_json "
-      "FROM workout_sessions "
-      "WHERE user_id = ? AND started_at_epoch_ms >= ? AND started_at_epoch_ms <= ? "
-      "ORDER BY started_at_epoch_ms ASC, id ASC;");
+      db_, sql_of("SELECT ", kSessionColumns,
+                  " FROM workout_sessions "
+                  "WHERE user_id = ? AND started_at_epoch_ms >= ? AND started_at_epoch_ms <= ? "
+                  "ORDER BY started_at_epoch_ms ASC, id ASC;"));
   if (!sess_stmt.has_value()) {
     return ws::unexpected_error(std::move(sess_stmt.error()));
   }
@@ -4405,32 +5031,12 @@ PersistenceResult<std::vector<core::WorkoutSession>> SqliteStore::query_sessions
 
   int rc = SQLITE_OK;
   while ((rc = sqlite3_step(sess_stmt->get())) == SQLITE_ROW) {
-    auto tags_res =
-        parse_string_array_json(col_text_view(sess_stmt->get(), 10), "context_tags_json");
-    if (!tags_res.has_value()) {
-      return ws::unexpected_error(std::move(tags_res.error()));
+    auto sess = decode_session_row(sess_stmt->get());
+    if (!sess.has_value()) {
+      return ws::unexpected_error(std::move(sess.error()));
     }
-    const auto readiness_raw = col_optional_int(sess_stmt->get(), 9);
-    core::WorkoutSession sess{
-        .id = col_text(sess_stmt->get(), 1),
-        .user_id = col_text(sess_stmt->get(), 0),
-        .mesocycle_id = col_text(sess_stmt->get(), 2),
-        .split_day_id = col_text(sess_stmt->get(), 3),
-        .phase_tag = int_to_enum<core::MesocyclePhase>(col_int(sess_stmt->get(), 4)),
-        .started_at_epoch_ms = col_int64(sess_stmt->get(), 5),
-        .completed_at_epoch_ms = col_optional_int64(sess_stmt->get(), 6),
-        .device_id = col_text(sess_stmt->get(), 7),
-        .sync_status = int_to_enum<core::SessionSyncStatus>(col_int(sess_stmt->get(), 8)),
-        .readiness_tag =
-            readiness_raw.has_value()
-                ? std::optional<core::ReadinessTag>(int_to_enum<core::ReadinessTag>(*readiness_raw))
-                : std::nullopt,
-        .context_tags = std::move(*tags_res),
-        .exercises = {},
-        .notes = {},
-    };
-    session_idx_by_id.emplace(sess.id, sessions.size());
-    sessions.push_back(std::move(sess));
+    session_idx_by_id.emplace(sess->id, sessions.size());
+    sessions.push_back(std::move(*sess));
   }
   if (rc != SQLITE_DONE) {
     return ws::unexpected_error(make_sqlite_error(db_, rc, "querying workout_sessions failed"));

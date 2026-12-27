@@ -341,13 +341,14 @@ template <typename T>
   sess.exercises.reserve(static_cast<std::size_t>(exercises_per_session));
 
   for (int e = 0; e < exercises_per_session; ++e) {
+    const std::string ref_id = "ex-" + std::to_string(((session_idx % 12) * 5) + e);
     const std::string pe_id = "pe-" + std::to_string(session_idx) + "-" + std::to_string(e);
     core::PerformedExercise pe{
         .id = pe_id,
         .session_id = sess.id,
         .program_slot_id = "slot-" + std::to_string(e),
-        .planned_exercise_ref_id = "ex-" + std::to_string(e),
-        .actual_exercise_ref_id = "ex-" + std::to_string(e),
+        .planned_exercise_ref_id = ref_id,
+        .actual_exercise_ref_id = ref_id,
         .swap_reason = std::nullopt,
         .superset_group_id = std::nullopt,
         .execution_order = e,
@@ -425,6 +426,98 @@ constexpr double kQueryCeilingMs = 450.0;
 constexpr double kQueryCeilingMs = 150.0;
 #endif
 
+constexpr int kBudgetExercises = 60;
+
+// The exercises and mesocycles that the synthetic sessions name.
+void seed_budget_catalog(ws::Bus& bus) {
+  REQUIRE(must_request<SeedMuscleGroupsReply>(
+              bus, SeedMuscleGroupsRequest{.muscle_groups = sample_muscle_groups()})
+              .ok);
+  std::vector<core::MasterExercise> exercises;
+  for (int e = 0; e < kBudgetExercises; ++e) {
+    core::MasterExercise exercise = make_bench_exercise();
+    exercise.id = "ex-" + std::to_string(e);
+    exercise.canonical_name = "Exercise " + std::to_string(e);
+    exercises.push_back(std::move(exercise));
+  }
+  REQUIRE(must_request<SeedMasterExercisesReply>(bus,
+                                                 SeedMasterExercisesRequest{.exercises = exercises})
+              .ok);
+  for (int m = 0; m < 7; ++m) {
+    const std::string program_id = "prog-" + std::to_string(m);
+    core::Program program{};
+    program.id = program_id;
+    program.user_id = "user_budget";
+    program.name = "Block " + std::to_string(m);
+    program.status = core::ProgramStatus::kActive;
+    program.history_window_x = 6;
+    program.active_mesocycle = core::Mesocycle{};
+    program.active_mesocycle->id = "meso-" + std::to_string(m);
+    program.active_mesocycle->program_id = program_id;
+    program.active_mesocycle->user_id = "user_budget";
+    program.active_mesocycle->cycle_number = 1;
+    program.active_mesocycle->current_phase = core::MesocyclePhase::kIntense;
+    REQUIRE(must_request<ProgramReply>(bus, SaveProgramRequest{.program = program}).ok);
+  }
+}
+
+// Time of one history request over every exercise, and the entries it returned.
+[[nodiscard]] std::pair<double, std::size_t> time_history_query(ws::Bus& bus, int limit) {
+  QueryExerciseHistoryRequest request{.user_id = "user_budget", .exercises = {}};
+  for (int e = 0; e < kBudgetExercises; ++e) {
+    request.exercises.push_back({.exercise_ref_id = "ex-" + std::to_string(e), .limit = limit});
+  }
+  const auto begin = std::chrono::steady_clock::now();
+  const auto reply = bus.send_request<QueryExerciseHistoryReply>(
+      std::move(request), ws::CommandOptions{}, kRequestTimeout);
+  const auto end = std::chrono::steady_clock::now();
+  REQUIRE(reply.has_value());
+  REQUIRE(reply->ok);
+  std::size_t entries = 0;
+  for (const auto& history : reply->exercises) {
+    entries += history.entries.size();
+  }
+  return {std::chrono::duration<double, std::milli>(end - begin).count(), entries};
+}
+
+[[nodiscard]] std::pair<double, std::size_t> time_last_working_query(ws::Bus& bus) {
+  const auto begin = std::chrono::steady_clock::now();
+  const auto reply = bus.send_request<QueryLastWorkingSessionsReply>(
+      QueryLastWorkingSessionsRequest{.user_id = "user_budget", .as_of_epoch_ms = 1800000000000LL},
+      ws::CommandOptions{}, kRequestTimeout);
+  const auto end = std::chrono::steady_clock::now();
+  REQUIRE(reply.has_value());
+  REQUIRE(reply->ok);
+  return {std::chrono::duration<double, std::milli>(end - begin).count(), reply->exercises.size()};
+}
+
+// A typical window of 6, and the largest of 20, which reaches every entry.
+[[nodiscard]] std::string check_history_budget(ws::Bus& bus, std::size_t stored_entries) {
+  const auto [history_ms, history_entries] = time_history_query(bus, 6);
+  const auto [history_max_ms, history_max_entries] = time_history_query(bus, 20);
+  std::cout << "[budget] history_60x6_ms=" << history_ms << " (" << history_entries
+            << " entries), history_60x20_ms=" << history_max_ms << " (" << history_max_entries
+            << " entries)\n";
+  const auto [working_ms, working_exercises] = time_last_working_query(bus);
+  std::cout << "[budget] last_working_ms=" << working_ms << " (" << working_exercises
+            << " exercises)\n";
+  if (working_exercises != kBudgetExercises) {
+    return "last working exercise count mismatch";
+  }
+  if (working_ms >= kQueryCeilingMs) {
+    return "last working query exceeded " + std::to_string(kQueryCeilingMs) +
+           " ms: " + std::to_string(working_ms);
+  }
+  if (history_entries != 360 || history_max_entries != stored_entries) {
+    return "history entry count mismatch";
+  }
+  if (history_ms >= kQueryCeilingMs || history_max_ms >= kQueryCeilingMs) {
+    return "history query exceeded " + std::to_string(kQueryCeilingMs) +
+           " ms: 6=" + std::to_string(history_ms) + " 20=" + std::to_string(history_max_ms);
+  }
+  return {};
+}
+
 [[nodiscard]] std::string run_one_year_budget_scenario() {
   const TempDir dir;
   const auto db_path = dir.path() / "one_year_budget.db";
@@ -449,6 +542,8 @@ constexpr double kQueryCeilingMs = 150.0;
     return "start failed";
   }
 
+  seed_budget_catalog(*bus);
+
   constexpr int kSessionsCount = 200;
   constexpr int kExercisesPerSession = 5;
   constexpr int kSetsPerExercise = 4;  // 200 * 5 * 4 = 4,000 PerformedSets.
@@ -459,9 +554,9 @@ constexpr double kQueryCeilingMs = 150.0;
     auto sess = build_synthetic_session(s, kBaseEpochMs, kSessionsCount, kExercisesPerSession,
                                         kSetsPerExercise);
     const auto save_res = bus->send_request<WorkoutSessionReply>(
-        SaveWorkoutSessionRequest{.session = std::move(sess)}, ws::CommandOptions{},
+        AppendWorkoutSessionRequest{.session = std::move(sess)}, ws::CommandOptions{},
         kRequestTimeout);
-    if (!save_res.has_value() || !save_res->ok) {
+    if (!save_res.has_value() || !save_res->ok || !save_res->inserted) {
       return "save synthetic session failed";
     }
   }
@@ -524,6 +619,12 @@ constexpr double kQueryCeilingMs = 150.0;
 
   std::cout << "[budget] 1yr_db_mb=" << footprint_mb << " (" << footprint_bytes
             << " bytes), query_90d_ms=" << q90_ms << ", query_365d_ms=" << q365_ms << '\n';
+
+  if (auto failure = check_history_budget(
+          *bus, std::size_t{kSessionsCount} * std::size_t{kExercisesPerSession});
+      !failure.empty()) {
+    return failure;
+  }
 
   if (footprint_mb > 30.0) {
     return "1yr DB footprint exceeded 30 MB: " + std::to_string(footprint_mb);
@@ -1127,10 +1228,16 @@ TEST_CASE("PersistenceSystem lossless round-trip across catalog, programs, and w
               },
       };
 
-  REQUIRE(
-      must_request<WorkoutSessionReply>(*bus, SaveWorkoutSessionRequest{.session = session}).ok);
-  REQUIRE(
-      must_request<WorkoutSessionReply>(*bus, SaveWorkoutSessionRequest{.session = session}).ok);
+  const auto appended_session =
+      must_request<WorkoutSessionReply>(*bus, AppendWorkoutSessionRequest{.session = session});
+  INFO(appended_session.error_message);
+  REQUIRE(appended_session.ok);
+  REQUIRE(appended_session.inserted);
+  REQUIRE(appended_session.session == session);
+  const auto repeated_session =
+      must_request<WorkoutSessionReply>(*bus, AppendWorkoutSessionRequest{.session = session});
+  REQUIRE(repeated_session.ok);
+  REQUIRE_FALSE(repeated_session.inserted);
 
   const auto queried =
       must_request<QuerySessionsWindowReply>(*bus, QuerySessionsWindowRequest{
@@ -1151,6 +1258,57 @@ TEST_CASE("PersistenceSystem lossless round-trip across catalog, programs, and w
   REQUIRE_FALSE(s1.avg_rep_time_sec.has_value());
   REQUIRE_FALSE(s1.prescribed_target_snapshot.has_value());
   REQUIRE_FALSE(s1.clusters[0].rir.has_value());
+
+  const core::ScheduleAdjustment skip{
+      .id = "adj-1",
+      .user_id = "user_1",
+      .mesocycle_id = "meso-1",
+      .planned_split_day_id = "day-1",
+      .occurred_date = "2023-11-22",
+      .kind = core::ScheduleAdjustmentKind::kSkippedDay,
+      .resolution_mode = core::ScheduleResolutionMode::kShiftSchedule,
+      .replaced_muscle_group_id = std::nullopt,
+      .substitute_muscle_group_id = std::nullopt,
+      .reason = "travel",
+      .apply_to_future_proposal_flag = true,
+      .created_at_epoch_ms = 1700610000000LL,
+  };
+  const auto appended_skip = must_request<ScheduleAdjustmentReply>(
+      *bus, AppendScheduleAdjustmentRequest{.adjustment = skip});
+  REQUIRE(appended_skip.ok);
+  REQUIRE(appended_skip.inserted);
+
+  const auto history = must_request<QueryExerciseHistoryReply>(
+      *bus,
+      QueryExerciseHistoryRequest{
+          .user_id = "user_1", .exercises = {{.exercise_ref_id = "ex-bench-barbell", .limit = 6}}});
+  REQUIRE(history.ok);
+  REQUIRE(history.exercises.size() == 1);
+  REQUIRE(history.exercises[0].entries.size() == 1);
+  REQUIRE(history.exercises[0].entries[0].exercise == session.exercises[0]);
+  REQUIRE(history.exercises[0].entries[0].notes == session.notes);
+
+  const auto last_working = must_request<QueryLastWorkingSessionsReply>(
+      *bus,
+      QueryLastWorkingSessionsRequest{.user_id = "user_1", .as_of_epoch_ms = 1800000000000LL});
+  REQUIRE(last_working.ok);
+  REQUIRE(last_working.sessions == std::vector<core::WorkoutSession>{session});
+
+  const auto latest = must_request<QueryLatestMesocycleRecordsReply>(
+      *bus, QueryLatestMesocycleRecordsRequest{
+                .user_id = "user_1", .mesocycle_id = "meso-1", .as_of_epoch_ms = 1800000000000LL});
+  REQUIRE(latest.ok);
+  REQUIRE(latest.session == session);
+  REQUIRE(latest.skipped_day == skip);
+
+  const auto exported =
+      must_request<ExportUserDataReply>(*bus, ExportUserDataRequest{.user_id = "user_1"});
+  REQUIRE(exported.ok);
+  const auto exported_skip =
+      nlohmann::json::parse(exported.json_payload).at("user_data").at("schedule_adjustments").at(0);
+  REQUIRE(exported_skip.at("reason") == "travel");
+  REQUIRE(exported_skip.at("kind") == 1);
+  REQUIRE(exported_skip.at("replaced_muscle_group_id").is_null());
 
   REQUIRE(sys.stop().has_value());
 }
@@ -1293,25 +1451,62 @@ TEST_CASE("PersistenceSystem enforces strict multi-user user_id tenant isolation
   };
   REQUIRE(must_request<ProgramReply>(*bus, SaveProgramRequest{.program = prog_b}).ok);
 
-  REQUIRE(
-      must_request<WorkoutSessionReply>(
-          *bus, SaveWorkoutSessionRequest{.session =
-                                              core::WorkoutSession{
-                                                  .id = "sess-b-secret",
-                                                  .user_id = "user_b",
-                                                  .mesocycle_id = "meso-b-secret",
-                                                  .split_day_id = "day-b",
-                                                  .phase_tag = core::MesocyclePhase::kInitial,
-                                                  .started_at_epoch_ms = 5000,
-                                                  .completed_at_epoch_ms = std::nullopt,
-                                                  .device_id = "SECRET_USER_B_DEVICE",
-                                                  .sync_status = core::SessionSyncStatus::kSynced,
-                                                  .readiness_tag = std::nullopt,
-                                                  .context_tags = {},
-                                                  .exercises = {},
-                                                  .notes = {},
-                                              }})
-          .ok);
+  const core::PerformedSet set_b{
+      .id = "set-b-secret",
+      .performed_exercise_id = "",
+      .set_index = 0,
+      .set_kind = core::SetKind::kWorking,
+      .rest_before_sec = std::nullopt,
+      .set_duration_sec = std::nullopt,
+      .avg_rep_time_sec = std::nullopt,
+      .prescribed_target_snapshot = std::nullopt,
+      .clusters = {core::SetClusterEntry{.cluster_index = 0,
+                                         .cluster_type = core::SetClusterType::kPrimary,
+                                         .weight_kg = 60.0,
+                                         .weight_unit = core::WeightUnit::kKg,
+                                         .reps_completed = 8,
+                                         .rir = std::nullopt,
+                                         .failure_rep_marker = std::nullopt,
+                                         .predicted_failure_rep = std::nullopt,
+                                         .followup_target = std::nullopt,
+                                         .intra_cluster_rest_sec = std::nullopt}},
+  };
+  const core::PerformedExercise exercise_b{
+      .id = "pe-b-secret",
+      .session_id = "",
+      .program_slot_id = std::nullopt,
+      .planned_exercise_ref_id = "ex-bench-barbell",
+      .actual_exercise_ref_id = "ex-bench-barbell",
+      .swap_reason = std::nullopt,
+      .superset_group_id = std::nullopt,
+      .execution_order = 0,
+      .structural_type = core::ExerciseStructuralType::kStandard,
+      .equipment_profile_snapshot = std::nullopt,
+      .rep_target_established = std::nullopt,
+      .total_rep_pool_target = std::nullopt,
+      .timer_enabled = false,
+      .joint_flag = std::nullopt,
+      .stimulus_rating = std::nullopt,
+      .sets = {set_b},
+  };
+  const auto session_b = must_request<WorkoutSessionReply>(
+      *bus, AppendWorkoutSessionRequest{.session = core::WorkoutSession{
+                                            .id = "sess-b-secret",
+                                            .user_id = "user_b",
+                                            .mesocycle_id = "meso-b-secret",
+                                            .split_day_id = "day-b",
+                                            .phase_tag = core::MesocyclePhase::kInitial,
+                                            .started_at_epoch_ms = 5000,
+                                            .completed_at_epoch_ms = 6000,
+                                            .device_id = "SECRET_USER_B_DEVICE",
+                                            .sync_status = core::SessionSyncStatus::kSynced,
+                                            .readiness_tag = std::nullopt,
+                                            .context_tags = {},
+                                            .exercises = {exercise_b},
+                                            .notes = {},
+                                        }});
+  INFO(session_b.error_message);
+  REQUIRE(session_b.ok);
 
   const auto a_overlays = must_request<ListUserExerciseOverlaysReply>(
       *bus, ListUserExerciseOverlaysRequest{.user_id = "user_a", .include_archived = true});

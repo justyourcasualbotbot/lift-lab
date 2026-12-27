@@ -28,6 +28,8 @@ constexpr std::size_t kPersistenceEndpointQueueCapacity = 512;
     case PersistenceErrorCode::kVersionConflict:
     case PersistenceErrorCode::kValidationFailed:
     case PersistenceErrorCode::kProgramHasHistory:
+    case PersistenceErrorCode::kMesocycleNotFound:
+    case PersistenceErrorCode::kContentConflict:
       return SystemErrorCode::StartupFailed;
   }
   return SystemErrorCode::InternalError;
@@ -256,11 +258,20 @@ SystemResult<void> PersistenceSystem::register_program_handlers() {
 }
 
 SystemResult<void> PersistenceSystem::register_session_handlers() {
-  if (auto r = register_handler<SaveWorkoutSessionRequest>(
-          "SaveWorkoutSessionRequest",
-          [this](const SaveWorkoutSessionRequest& req) {
+  if (auto r = register_handler<AppendWorkoutSessionRequest>(
+          "AppendWorkoutSessionRequest",
+          [this](const AppendWorkoutSessionRequest& req) {
             return invoke_noexcept_reply<WorkoutSessionReply>(
-                [&] { return store_.save_workout_session(req); });
+                [&] { return store_.append_workout_session(req); });
+          });
+      !r.has_value()) {
+    return r;
+  }
+  if (auto r = register_handler<AppendScheduleAdjustmentRequest>(
+          "AppendScheduleAdjustmentRequest",
+          [this](const AppendScheduleAdjustmentRequest& req) {
+            return invoke_noexcept_reply<ScheduleAdjustmentReply>(
+                [&] { return store_.append_schedule_adjustment(req); });
           });
       !r.has_value()) {
     return r;
@@ -322,6 +333,37 @@ SystemResult<void> PersistenceSystem::register_session_handlers() {
   return {};
 }
 
+SystemResult<void> PersistenceSystem::register_hydration_handlers() {
+  if (auto r = register_handler<QueryExerciseHistoryRequest>(
+          "QueryExerciseHistoryRequest",
+          [this](const QueryExerciseHistoryRequest& req) {
+            return invoke_noexcept_reply<QueryExerciseHistoryReply>(
+                [&] { return store_.query_exercise_history(req); });
+          });
+      !r.has_value()) {
+    return r;
+  }
+  if (auto r = register_handler<QueryLastWorkingSessionsRequest>(
+          "QueryLastWorkingSessionsRequest",
+          [this](const QueryLastWorkingSessionsRequest& req) {
+            return invoke_noexcept_reply<QueryLastWorkingSessionsReply>(
+                [&] { return store_.query_last_working_sessions(req); });
+          });
+      !r.has_value()) {
+    return r;
+  }
+  if (auto r = register_handler<QueryLatestMesocycleRecordsRequest>(
+          "QueryLatestMesocycleRecordsRequest",
+          [this](const QueryLatestMesocycleRecordsRequest& req) {
+            return invoke_noexcept_reply<QueryLatestMesocycleRecordsReply>(
+                [&] { return store_.query_latest_mesocycle_records(req); });
+          });
+      !r.has_value()) {
+    return r;
+  }
+  return {};
+}
+
 SystemResult<void> PersistenceSystem::register_all_handlers() {
   if (auto r = register_catalog_handlers(); !r.has_value()) {
     return r;
@@ -329,7 +371,10 @@ SystemResult<void> PersistenceSystem::register_all_handlers() {
   if (auto r = register_program_handlers(); !r.has_value()) {
     return r;
   }
-  return register_session_handlers();
+  if (auto r = register_session_handlers(); !r.has_value()) {
+    return r;
+  }
+  return register_hydration_handlers();
 }
 
 SystemResult<void> PersistenceSystem::start() {

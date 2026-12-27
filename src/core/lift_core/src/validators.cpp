@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -17,6 +19,13 @@
 namespace lift_lab::core {
 
 namespace {
+
+// The named values run from 1 to last; 0 is unspecified. An open proto3 enum can
+// carry any other number.
+template <typename EnumT>
+[[nodiscard]] constexpr bool is_named_value(EnumT value, EnumT last) noexcept {
+  return value != EnumT::kUnspecified && value <= last;
+}
 
 constexpr double kMinSecondaryWeight = 0.0;
 constexpr double kMaxSecondaryWeight = 1.0;
@@ -236,9 +245,10 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
 
 [[nodiscard]] CoreResult<void> validate_followup_target(const FollowupClusterTarget& target,
                                                         std::size_t idx) {
-  if (target.next_cluster_type == SetClusterType::kUnspecified) {
+  if (!is_named_value(target.next_cluster_type, SetClusterType::kLongLengthPartial)) {
     return ws::unexpected_error(
-        CoreErrorCode::kInvalidSetCluster, "followup_target.next_cluster_type must be specified",
+        CoreErrorCode::kInvalidSetCluster,
+        "followup_target.next_cluster_type must be a named value",
         indexed_field("performed_set.clusters", idx, "followup_target.next_cluster_type"));
   }
   if (target.next_cluster_type == SetClusterType::kPrimary) {
@@ -268,9 +278,9 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
         indexed_field("performed_set.clusters", idx, "cluster_index"),
         {"expected=" + std::to_string(idx), "actual=" + std::to_string(cluster.cluster_index)});
   }
-  if (cluster.cluster_type == SetClusterType::kUnspecified) {
+  if (!is_named_value(cluster.cluster_type, SetClusterType::kLongLengthPartial)) {
     return ws::unexpected_error(CoreErrorCode::kInvalidSetCluster,
-                                "cluster_type must not be unspecified",
+                                "cluster_type must be a named value",
                                 indexed_field("performed_set.clusters", idx, "cluster_type"));
   }
   if (!std::isfinite(cluster.weight_kg) || cluster.weight_kg < 0.0) {
@@ -278,9 +288,9 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
                                 "cluster weight_kg must be finite and >= 0.0",
                                 indexed_field("performed_set.clusters", idx, "weight_kg"));
   }
-  if (cluster.weight_unit == WeightUnit::kUnspecified) {
+  if (!is_named_value(cluster.weight_unit, WeightUnit::kLb)) {
     return ws::unexpected_error(CoreErrorCode::kInvalidSetCluster,
-                                "cluster weight_unit must not be unspecified",
+                                "cluster weight_unit must be a named value",
                                 indexed_field("performed_set.clusters", idx, "weight_unit"));
   }
   if (cluster.reps_completed < 1) {
@@ -585,6 +595,337 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
   return {};
 }
 
+// Length of the UTF-8 sequence a lead byte starts, and the range its second byte
+// must be in (no overlong forms, surrogates, or values above U+10FFFF).
+struct Utf8Lead {
+  std::size_t length{0};
+  unsigned char second_min{0x80};
+  unsigned char second_max{0xBF};
+};
+
+[[nodiscard]] Utf8Lead classify_utf8_lead(unsigned char lead) noexcept {
+  if (lead < 0x80) {
+    return {.length = 1};
+  }
+  if (lead >= 0xC2 && lead <= 0xDF) {
+    return {.length = 2};
+  }
+  if (lead >= 0xE0 && lead <= 0xEF) {
+    return {.length = 3,
+            .second_min = static_cast<unsigned char>(lead == 0xE0 ? 0xA0 : 0x80),
+            .second_max = static_cast<unsigned char>(lead == 0xED ? 0x9F : 0xBF)};
+  }
+  if (lead >= 0xF0 && lead <= 0xF4) {
+    return {.length = 4,
+            .second_min = static_cast<unsigned char>(lead == 0xF0 ? 0x90 : 0x80),
+            .second_max = static_cast<unsigned char>(lead == 0xF4 ? 0x8F : 0xBF)};
+  }
+  return {};
+}
+
+[[nodiscard]] bool is_valid_utf8(std::string_view text) noexcept {
+  std::size_t pos = 0;
+  while (pos < text.size()) {
+    const Utf8Lead lead = classify_utf8_lead(static_cast<unsigned char>(text[pos]));
+    if (lead.length == 0 || lead.length > text.size() - pos) {
+      return false;
+    }
+    for (std::size_t offset = 1; offset < lead.length; ++offset) {
+      const auto byte = static_cast<unsigned char>(text[pos + offset]);
+      const unsigned char low = offset == 1 ? lead.second_min : 0x80;
+      const unsigned char high = offset == 1 ? lead.second_max : 0xBF;
+      if (byte < low || byte > high) {
+        return false;
+      }
+    }
+    pos += lead.length;
+  }
+  return true;
+}
+
+[[nodiscard]] CoreResult<void> first_error(std::initializer_list<CoreResult<void>> results) {
+  for (const auto& result : results) {
+    if (!result) {
+      return result;
+    }
+  }
+  return {};
+}
+
+[[nodiscard]] CoreResult<void> require_utf8(std::string_view text, const std::string& path) {
+  if (!is_valid_utf8(text)) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidField, "text must be valid UTF-8", path);
+  }
+  return {};
+}
+
+[[nodiscard]] CoreResult<void> require_optional_utf8(const std::optional<std::string>& text,
+                                                     const std::string& path) {
+  return text.has_value() ? require_utf8(*text, path) : CoreResult<void>{};
+}
+
+[[nodiscard]] CoreResult<void> require_id(std::string_view id, const std::string& path) {
+  if (is_blank(id)) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidField, "id must be non-empty", path);
+  }
+  return require_utf8(id, path);
+}
+
+[[nodiscard]] CoreResult<void> require_unique_id(std::string_view id, const std::string& path,
+                                                 std::set<std::string_view>& seen) {
+  if (auto res = require_id(id, path); !res) {
+    return res;
+  }
+  if (!seen.insert(id).second) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidDomainInvariant,
+                                "id is used twice in this session", path,
+                                {"id=" + std::string(id)});
+  }
+  return {};
+}
+
+// A child's parent or user ID: empty, or the same as the parent's.
+[[nodiscard]] CoreResult<void> require_empty_or(std::string_view value, std::string_view expected,
+                                                const std::string& path) {
+  if (!value.empty() && value != expected) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidDomainInvariant,
+                                "id must be empty or match its parent", path);
+  }
+  return {};
+}
+
+[[nodiscard]] CoreResult<void> require_finite(const std::optional<double>& value,
+                                              const std::string& path) {
+  if (value.has_value() && !std::isfinite(*value)) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidField, "number must be finite", path);
+  }
+  return {};
+}
+
+[[nodiscard]] CoreResult<void> require_weight(double weight_kg, const std::string& path) {
+  if (!std::isfinite(weight_kg) || weight_kg < 0.0 || weight_kg > kMaxWeightKg) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidField,
+                                "weight must be finite and within [0.0, 2000.0]", path);
+  }
+  return {};
+}
+
+template <typename EnumT>
+[[nodiscard]] CoreResult<void> require_named(const std::optional<EnumT>& value, EnumT last,
+                                             const std::string& path) {
+  if (value.has_value() && !is_named_value(*value, last)) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidField, "value must be a named value", path);
+  }
+  return {};
+}
+
+[[nodiscard]] CoreResult<void> validate_session_header(const WorkoutSession& session) {
+  if (auto res = first_error({
+          require_id(session.id, "workout_session.id"),
+          require_id(session.user_id, "workout_session.user_id"),
+          require_id(session.mesocycle_id, "workout_session.mesocycle_id"),
+          require_id(session.split_day_id, "workout_session.split_day_id"),
+          require_named(std::optional{session.phase_tag}, MesocyclePhase::kBenchmark,
+                        "workout_session.phase_tag"),
+          require_named(session.readiness_tag, ReadinessTag::kHigh,
+                        "workout_session.readiness_tag"),
+          require_utf8(session.device_id, "workout_session.device_id"),
+      });
+      !res) {
+    return res;
+  }
+  if (session.started_at_epoch_ms <= 0) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidField, "started_at must be > 0",
+                                "workout_session.started_at_epoch_ms");
+  }
+  if (!session.completed_at_epoch_ms.has_value() ||
+      *session.completed_at_epoch_ms < session.started_at_epoch_ms) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidDomainInvariant,
+                                "completed_at must be set and not before started_at",
+                                "workout_session.completed_at_epoch_ms");
+  }
+  for (std::size_t idx = 0; idx < session.context_tags.size(); ++idx) {
+    if (auto res = require_utf8(session.context_tags[idx],
+                                indexed_field("workout_session.context_tags", idx, ""));
+        !res) {
+      return res;
+    }
+  }
+  return {};
+}
+
+// The snapshot is stored as it is, so every number in it must be readable back.
+[[nodiscard]] CoreResult<void> validate_equipment_snapshot(const EquipmentSetupProfile& snapshot,
+                                                           std::string_view user_id,
+                                                           const std::string& path) {
+  const EquipmentSetupAttributes& attrs = snapshot.attributes;
+  if (auto res = first_error({
+          require_empty_or(snapshot.user_id, user_id, path + ".user_id"),
+          require_utf8(snapshot.id, path + ".id"),
+          require_utf8(snapshot.exercise_ref_id, path + ".exercise_ref_id"),
+          require_utf8(snapshot.profile_name, path + ".profile_name"),
+          require_finite(snapshot.load_increment_kg, path + ".load_increment_kg"),
+          require_finite(attrs.bench_angle_deg, path + ".attributes.bench_angle_deg"),
+          require_optional_utf8(attrs.j_hook_height, path + ".attributes.j_hook_height"),
+          require_optional_utf8(attrs.safety_pin_slot, path + ".attributes.safety_pin_slot"),
+          require_optional_utf8(attrs.cable_pulley_height,
+                                path + ".attributes.cable_pulley_height"),
+          require_optional_utf8(attrs.seat_slot, path + ".attributes.seat_slot"),
+          require_optional_utf8(attrs.attachment, path + ".attributes.attachment"),
+          require_optional_utf8(attrs.grip_width, path + ".attributes.grip_width"),
+      });
+      !res) {
+    return res;
+  }
+  for (const auto& [key, value] : attrs.custom_kv) {
+    if (auto res = first_error({require_utf8(key, path + ".attributes.custom_kv"),
+                                require_utf8(value, path + ".attributes.custom_kv")});
+        !res) {
+      return res;
+    }
+  }
+  return {};
+}
+
+// validate_performed_set, plus the weight ceiling of a logged set.
+[[nodiscard]] CoreResult<void> validate_session_set(const PerformedSet& set,
+                                                    const PerformedExercise& exercise,
+                                                    const std::string& path,
+                                                    std::set<std::string_view>& seen_set_ids) {
+  if (auto res = first_error({
+          require_unique_id(set.id, path + ".id", seen_set_ids),
+          require_empty_or(set.performed_exercise_id, exercise.id, path + ".performed_exercise_id"),
+      });
+      !res) {
+    return res;
+  }
+
+  PerformedSet filled = set;
+  filled.performed_exercise_id = exercise.id;
+  if (auto res = validate_performed_set(filled, exercise.structural_type); !res) {
+    CoreError error = res.error();
+    constexpr std::string_view kSetPrefix = "performed_set";
+    if (error.source.has_value() && error.source->starts_with(kSetPrefix)) {
+      error.source = path + error.source->substr(kSetPrefix.size());
+    }
+    return ws::unexpected_error(std::move(error));
+  }
+
+  if (set.prescribed_target_snapshot.has_value()) {
+    const std::string snapshot_path = path + ".prescribed_target_snapshot";
+    if (auto res = first_error({
+            require_weight(set.prescribed_target_snapshot->target_weight_kg,
+                           snapshot_path + ".target_weight_kg"),
+            require_utf8(set.prescribed_target_snapshot->policy_version,
+                         snapshot_path + ".policy_version"),
+        });
+        !res) {
+      return res;
+    }
+  }
+  for (std::size_t idx = 0; idx < set.clusters.size(); ++idx) {
+    const SetClusterEntry& cluster = set.clusters[idx];
+    const std::string cluster_path = indexed_field(path + ".clusters", idx, "");
+    if (auto res = require_weight(cluster.weight_kg, cluster_path + ".weight_kg"); !res) {
+      return res;
+    }
+    if (cluster.followup_target.has_value()) {
+      if (auto res = require_weight(cluster.followup_target->target_weight_kg,
+                                    cluster_path + ".followup_target.target_weight_kg");
+          !res) {
+        return res;
+      }
+    }
+  }
+  return {};
+}
+
+struct SessionChildIds {
+  std::set<std::string_view> exercises;
+  std::set<std::string_view> sets;
+  std::set<std::string_view> notes;
+};
+
+[[nodiscard]] CoreResult<void> validate_session_exercise(const PerformedExercise& exercise,
+                                                         const WorkoutSession& session,
+                                                         const std::string& path,
+                                                         SessionChildIds& seen) {
+  if (auto res = first_error({
+          require_unique_id(exercise.id, path + ".id", seen.exercises),
+          require_empty_or(exercise.session_id, session.id, path + ".session_id"),
+          require_id(exercise.planned_exercise_ref_id, path + ".planned_exercise_ref_id"),
+          require_id(exercise.actual_exercise_ref_id, path + ".actual_exercise_ref_id"),
+          require_named(std::optional{exercise.structural_type}, ExerciseStructuralType::kSuperset,
+                        path + ".structural_type"),
+          require_named(exercise.joint_flag, JointFlag::kPain, path + ".joint_flag"),
+          require_named(exercise.stimulus_rating, StimulusRating::kHigh, path + ".stimulus_rating"),
+          require_optional_utf8(exercise.program_slot_id, path + ".program_slot_id"),
+          require_optional_utf8(exercise.swap_reason, path + ".swap_reason"),
+          require_optional_utf8(exercise.superset_group_id, path + ".superset_group_id"),
+      });
+      !res) {
+    return res;
+  }
+  if (exercise.equipment_profile_snapshot.has_value()) {
+    if (auto res =
+            validate_equipment_snapshot(*exercise.equipment_profile_snapshot, session.user_id,
+                                        path + ".equipment_profile_snapshot");
+        !res) {
+      return res;
+    }
+  }
+  for (std::size_t idx = 0; idx < exercise.sets.size(); ++idx) {
+    if (auto res = validate_session_set(exercise.sets[idx], exercise,
+                                        indexed_field(path + ".sets", idx, ""), seen.sets);
+        !res) {
+      return res;
+    }
+  }
+  return {};
+}
+
+[[nodiscard]] CoreResult<void> validate_session_note(const SessionLogNote& note,
+                                                     const WorkoutSession& session,
+                                                     const std::string& path,
+                                                     SessionChildIds& seen) {
+  if (auto res = first_error({
+          require_unique_id(note.id, path + ".id", seen.notes),
+          require_empty_or(note.user_id, session.user_id, path + ".user_id"),
+          require_empty_or(note.session_id, session.id, path + ".session_id"),
+          require_utf8(note.content, path + ".content"),
+      });
+      !res) {
+    return res;
+  }
+  if (note.created_at_epoch_ms <= 0) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidField, "created_at must be > 0",
+                                path + ".created_at_epoch_ms");
+  }
+  const std::string_view exercise_id = note.performed_exercise_id.has_value()
+                                           ? std::string_view(*note.performed_exercise_id)
+                                           : std::string_view{};
+  if (!exercise_id.empty() && !seen.exercises.contains(exercise_id)) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidDomainInvariant,
+                                "note must name an exercise of this session",
+                                path + ".performed_exercise_id");
+  }
+  return {};
+}
+
+[[nodiscard]] CoreResult<void> validate_adjustment_text(const ScheduleAdjustment& adjustment) {
+  return first_error({
+      require_utf8(adjustment.id, "schedule_adjustment.id"),
+      require_utf8(adjustment.user_id, "schedule_adjustment.user_id"),
+      require_utf8(adjustment.mesocycle_id, "schedule_adjustment.mesocycle_id"),
+      require_utf8(adjustment.planned_split_day_id, "schedule_adjustment.planned_split_day_id"),
+      require_optional_utf8(adjustment.replaced_muscle_group_id,
+                            "schedule_adjustment.replaced_muscle_group_id"),
+      require_optional_utf8(adjustment.substitute_muscle_group_id,
+                            "schedule_adjustment.substitute_muscle_group_id"),
+      require_optional_utf8(adjustment.reason, "schedule_adjustment.reason"),
+  });
+}
+
 [[nodiscard]] CoreResult<void> validate_benchmark_slot(const ProgramExerciseSlot& slot,
                                                        bool exercise_is_benchmark_eligible) {
   if (slot.structural_type != ExerciseStructuralType::kStandard) {
@@ -741,9 +1082,9 @@ CoreResult<void> validate_performed_set(const PerformedSet& set,
     return ws::unexpected_error(CoreErrorCode::kInvalidField,
                                 "performed_set.set_index must be >= 0", "performed_set.set_index");
   }
-  if (set.set_kind == SetKind::kUnspecified) {
+  if (!is_named_value(set.set_kind, SetKind::kWorking)) {
     return ws::unexpected_error(CoreErrorCode::kInvalidField,
-                                "performed_set.set_kind must not be unspecified",
+                                "performed_set.set_kind must be a named value",
                                 "performed_set.set_kind");
   }
   if (structural_type == ExerciseStructuralType::kUnspecified) {
@@ -784,7 +1125,40 @@ CoreResult<void> validate_performed_set(const PerformedSet& set,
   return validate_cluster_sequence(set, structural_type);
 }
 
+CoreResult<void> validate_workout_session(const WorkoutSession& session) {
+  if (auto res = validate_session_header(session); !res) {
+    return res;
+  }
+  SessionChildIds seen;
+  bool has_performed_set = false;
+  for (std::size_t idx = 0; idx < session.exercises.size(); ++idx) {
+    if (auto res =
+            validate_session_exercise(session.exercises[idx], session,
+                                      indexed_field("workout_session.exercises", idx, ""), seen);
+        !res) {
+      return res;
+    }
+    has_performed_set = has_performed_set || !session.exercises[idx].sets.empty();
+  }
+  if (!has_performed_set) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidDomainInvariant,
+                                "workout_session needs at least one performed set",
+                                "workout_session.exercises");
+  }
+  for (std::size_t idx = 0; idx < session.notes.size(); ++idx) {
+    if (auto res = validate_session_note(session.notes[idx], session,
+                                         indexed_field("workout_session.notes", idx, ""), seen);
+        !res) {
+      return res;
+    }
+  }
+  return {};
+}
+
 CoreResult<void> validate_schedule_adjustment(const ScheduleAdjustment& adjustment) {
+  if (auto res = validate_adjustment_text(adjustment); !res) {
+    return res;
+  }
   if (is_blank(adjustment.id)) {
     return ws::unexpected_error(CoreErrorCode::kInvalidScheduleAdjustment,
                                 "schedule_adjustment.id must be non-empty",
@@ -811,14 +1185,19 @@ CoreResult<void> validate_schedule_adjustment(const ScheduleAdjustment& adjustme
                                 "schedule_adjustment.occurred_date",
                                 {"occurred_date=" + adjustment.occurred_date});
   }
-  if (adjustment.kind == ScheduleAdjustmentKind::kUnspecified) {
+  if (adjustment.created_at_epoch_ms <= 0) {
     return ws::unexpected_error(CoreErrorCode::kInvalidScheduleAdjustment,
-                                "schedule_adjustment.kind must not be unspecified",
+                                "schedule_adjustment.created_at_epoch_ms must be > 0",
+                                "schedule_adjustment.created_at_epoch_ms");
+  }
+  if (!is_named_value(adjustment.kind, ScheduleAdjustmentKind::kMuscleGroupOverride)) {
+    return ws::unexpected_error(CoreErrorCode::kInvalidScheduleAdjustment,
+                                "schedule_adjustment.kind must be a named value",
                                 "schedule_adjustment.kind");
   }
-  if (adjustment.resolution_mode == ScheduleResolutionMode::kUnspecified) {
+  if (!is_named_value(adjustment.resolution_mode, ScheduleResolutionMode::kReplaceMuscleGroup)) {
     return ws::unexpected_error(CoreErrorCode::kInvalidScheduleAdjustment,
-                                "schedule_adjustment.resolution_mode must not be unspecified",
+                                "schedule_adjustment.resolution_mode must be a named value",
                                 "schedule_adjustment.resolution_mode");
   }
 

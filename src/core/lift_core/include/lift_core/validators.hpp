@@ -45,6 +45,11 @@ inline constexpr std::size_t kMinSupersetSize = 2;
     const PerformedSet& set,
     ExerciseStructuralType structural_type = ExerciseStructuralType::kStandard);
 
+// Validates a finished WorkoutSession before it enters the ledger and returns the
+// first problem, with its field path. Parent IDs and user IDs of children may be
+// empty (the store fills them in) or must match. sync_status is not checked.
+[[nodiscard]] CoreResult<void> validate_workout_session(const WorkoutSession& session);
+
 // Validates a ScheduleAdjustment (skipped day or muscle-group override).
 [[nodiscard]] CoreResult<void> validate_schedule_adjustment(const ScheduleAdjustment& adjustment);
 

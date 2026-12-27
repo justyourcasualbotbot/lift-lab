@@ -526,3 +526,12 @@
 - **Review (fresh Opus 5.6 `high`, read-only):** no blockers, 4 major, 6 minor, all accepted. No field changed. The contract now says what the phone does with rejected items and `4xx`, requires finite numbers and valid adjustments, defines the comparison of repeated uploads, and defines history without a program. Task `2.2.2` deletes uploaded items only after a successful download; Task `2.3.1` applies the server's set rules on the phone.
 - **Carried into Task `2.3.2`:** nothing catches a renumbered Protobuf field. Run `buf breaking` against `main` in CI before the Phase 2 gate.
 - **Self-Verify:** **PASS** — `debug` `103/103`; `lint_cpp`; `lint_ui`; `LiveSetDelta` with 8 full clusters is within 1 KB.
+
+---
+
+### Task `2.1.2` — Append-Only Workout Ledger (`2026-12-27`)
+- **Handoff:** `tmp/handoff/2.1.2.md` (bus requests, error codes, notes for `2.1.3`)
+- **Deliverables:** `AppendWorkoutSession` and `AppendScheduleAdjustment` replace the overwriting save (first version stays, identical repeat recognised, missing mesocycle, unknown exercise, and invalid content refused, check and insert in one transaction); queries for exercise history, last working session per exercise, and newest records of a mesocycle; `validate_workout_session` and one shared exercise-attribution rule in `lift_core`. No migration needed.
+- **Review (fresh Opus 5.6 `high`, read-only):** 1 blocker, 1 major, 6 minor. Fixed, except the 0-reps rule, which waits for the lead. Blocker: a workout with an own overlay of a master exercise was refused for good. Major: one session with a wrong future date would have held back the next training day and the balance for good; the queries now take a time limit, and the plan has a "Wrong phone clock" rule.
+- **Open with the lead:** whether a set may have 0 reps (a missed lift). Today it refuses the whole workout.
+- **Self-Verify:** **PASS** — `debug`, `asan`, `tsan` `135/135` each; WASM build; `lint_cpp`. One-year data: history of 60 exercises at most `17.4 ms`, last working sessions `3.6 ms` (limit `150 ms`).

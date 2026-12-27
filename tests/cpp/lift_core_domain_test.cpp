@@ -1,8 +1,12 @@
+#include <bit>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -846,4 +850,430 @@ TEST_CASE("A follow-up cluster target cannot be primary", "[lift_core][set][inte
       }},
   };
   CHECK(!validate_performed_set(set).has_value());
+}
+
+namespace {
+
+WorkoutSession make_valid_session() {
+  PerformedSet set = make_valid_working_set();
+  set.prescribed_target_snapshot = PrescribedSetTarget{
+      .target_weight_kg = 100.0, .target_reps = 8, .target_rir = 1.0, .policy_version = "det-v1"};
+  set.clusters = {make_cluster(0, SetClusterType::kPrimary, 100.0, 8),
+                  make_cluster(1, SetClusterType::kDropset, 80.0, 6)};
+  set.clusters[0].followup_target = FollowupClusterTarget{
+      .next_cluster_type = SetClusterType::kDropset, .target_weight_kg = 80.0, .target_reps = 6};
+  PerformedExercise exercise{
+      .id = "pex_1",
+      .session_id = "sess_1",
+      .program_slot_id = "slot_1",
+      .planned_exercise_ref_id = "ex_bench",
+      .actual_exercise_ref_id = "ex_bench",
+      .swap_reason = std::nullopt,
+      .superset_group_id = std::nullopt,
+      .execution_order = 0,
+      .structural_type = ExerciseStructuralType::kStandard,
+      .equipment_profile_snapshot =
+          EquipmentSetupProfile{
+              .id = "eq_1",
+              .user_id = "user_1",
+              .exercise_ref_id = "ex_bench",
+              .profile_name = "Rack",
+              .is_default = true,
+              .attributes = {.bench_angle_deg = 30.0,
+                             .j_hook_height = std::nullopt,
+                             .safety_pin_slot = std::nullopt,
+                             .cable_pulley_height = std::nullopt,
+                             .seat_slot = std::nullopt,
+                             .attachment = std::nullopt,
+                             .grip_width = std::nullopt,
+                             .custom_kv = {{"bar", "power"}}},
+              .load_increment_kg = 2.5,
+              .updated_at_epoch_ms = 1,
+              .version = 1,
+          },
+      .rep_target_established = std::nullopt,
+      .total_rep_pool_target = std::nullopt,
+      .timer_enabled = true,
+      .joint_flag = JointFlag::kOk,
+      .stimulus_rating = StimulusRating::kHigh,
+      .sets = {set},
+  };
+  return WorkoutSession{
+      .id = "sess_1",
+      .user_id = "user_1",
+      .mesocycle_id = "meso_1",
+      .split_day_id = "day_1",
+      .phase_tag = MesocyclePhase::kIntense,
+      .started_at_epoch_ms = 1'000,
+      .completed_at_epoch_ms = 2'000,
+      .device_id = "phone",
+      .sync_status = SessionSyncStatus::kPendingSync,
+      .readiness_tag = ReadinessTag::kNormal,
+      .context_tags = {"gym"},
+      .exercises = {exercise},
+      .notes = {SessionLogNote{.id = "note_1",
+                               .user_id = "user_1",
+                               .session_id = "sess_1",
+                               .performed_exercise_id = "pex_1",
+                               .content = "felt good",
+                               .created_at_epoch_ms = 1'500}},
+  };
+}
+
+// The field path of the first problem, or empty when the session is valid.
+std::string problem_of(const std::function<void(WorkoutSession&)>& change) {
+  WorkoutSession session = make_valid_session();
+  change(session);
+  const auto result = validate_workout_session(session);
+  return result.has_value() ? std::string{} : result.error().source.value_or("?");
+}
+
+PerformedExercise& first_exercise(WorkoutSession& s) { return s.exercises.at(0); }
+PerformedSet& first_set(WorkoutSession& s) { return first_exercise(s).sets.at(0); }
+SetClusterEntry& first_cluster(WorkoutSession& s) { return first_set(s).clusters.at(0); }
+template <typename T>
+T& present(std::optional<T>& value) {
+  if (!value.has_value()) {
+    throw std::runtime_error("expected a value");
+  }
+  return *value;
+}
+EquipmentSetupProfile& snapshot_of(WorkoutSession& s) {
+  return present(first_exercise(s).equipment_profile_snapshot);
+}
+PrescribedSetTarget& target_of(WorkoutSession& s) {
+  return present(first_set(s).prescribed_target_snapshot);
+}
+FollowupClusterTarget& followup_of(WorkoutSession& s) {
+  return present(first_cluster(s).followup_target);
+}
+
+using Change = std::function<void(WorkoutSession&)>;
+
+void check_problems(const std::vector<std::pair<std::string, Change>>& cases) {
+  for (const auto& [path, change] : cases) {
+    INFO(path);
+    CHECK(problem_of(change) == path);
+  }
+}
+
+constexpr auto kNan = std::numeric_limits<double>::quiet_NaN();
+constexpr auto kInf = std::numeric_limits<double>::infinity();
+
+}  // namespace
+
+TEST_CASE("A complete WorkoutSession is valid, also with parent IDs left empty",
+          "[lift_core][session]") {
+  CHECK(problem_of([](WorkoutSession&) {}).empty());
+  CHECK(problem_of([](WorkoutSession& s) {
+          first_exercise(s).session_id.clear();
+          first_set(s).performed_exercise_id.clear();
+          snapshot_of(s).user_id.clear();
+          s.notes[0].user_id.clear();
+          s.notes[0].session_id.clear();
+          s.notes[0].performed_exercise_id = "";
+          s.sync_status = SessionSyncStatus::kUnspecified;
+          s.completed_at_epoch_ms = s.started_at_epoch_ms;
+          first_cluster(s).weight_kg = 2000.0;
+        }).empty());
+}
+
+TEST_CASE("WorkoutSession rejects blank and repeated IDs", "[lift_core][session]") {
+  check_problems({
+      {"workout_session.id", [](auto& s) { s.id = " "; }},
+      {"workout_session.user_id", [](auto& s) { s.user_id.clear(); }},
+      {"workout_session.mesocycle_id", [](auto& s) { s.mesocycle_id.clear(); }},
+      {"workout_session.split_day_id", [](auto& s) { s.split_day_id.clear(); }},
+      {"workout_session.exercises[0].id", [](auto& s) { first_exercise(s).id.clear(); }},
+      {"workout_session.exercises[0].planned_exercise_ref_id",
+       [](auto& s) { first_exercise(s).planned_exercise_ref_id.clear(); }},
+      {"workout_session.exercises[0].actual_exercise_ref_id",
+       [](auto& s) { first_exercise(s).actual_exercise_ref_id.clear(); }},
+      {"workout_session.exercises[0].sets[0].id", [](auto& s) { first_set(s).id.clear(); }},
+      {"workout_session.notes[0].id", [](auto& s) { s.notes[0].id.clear(); }},
+      {"workout_session.exercises[1].id",
+       [](auto& s) {
+         s.exercises.push_back(s.exercises[0]);
+         s.exercises[1].sets.clear();
+       }},
+      {"workout_session.exercises[1].sets[0].id",
+       [](auto& s) {
+         s.exercises.push_back(s.exercises[0]);
+         s.exercises[1].id = "pex_2";
+         s.exercises[1].sets[0].performed_exercise_id.clear();
+       }},
+      {"workout_session.notes[1].id", [](auto& s) { s.notes.push_back(s.notes[0]); }},
+  });
+}
+
+TEST_CASE("WorkoutSession rejects children that name another parent or user",
+          "[lift_core][session]") {
+  check_problems({
+      {"workout_session.exercises[0].session_id",
+       [](auto& s) { first_exercise(s).session_id = "other"; }},
+      {"workout_session.exercises[0].sets[0].performed_exercise_id",
+       [](auto& s) { first_set(s).performed_exercise_id = "other"; }},
+      {"workout_session.exercises[0].equipment_profile_snapshot.user_id",
+       [](auto& s) { snapshot_of(s).user_id = "other"; }},
+      {"workout_session.notes[0].user_id", [](auto& s) { s.notes[0].user_id = "other"; }},
+      {"workout_session.notes[0].session_id", [](auto& s) { s.notes[0].session_id = " "; }},
+      {"workout_session.notes[0].performed_exercise_id",
+       [](auto& s) { s.notes[0].performed_exercise_id = "pex_9"; }},
+  });
+}
+
+TEST_CASE("WorkoutSession needs a phase, a finish time, a set, and specified enums",
+          "[lift_core][session]") {
+  check_problems({
+      {"workout_session.phase_tag", [](auto& s) { s.phase_tag = MesocyclePhase::kUnspecified; }},
+      {"workout_session.readiness_tag",
+       [](auto& s) { s.readiness_tag = ReadinessTag::kUnspecified; }},
+      {"workout_session.completed_at_epoch_ms", [](auto& s) { s.completed_at_epoch_ms.reset(); }},
+      {"workout_session.completed_at_epoch_ms",
+       [](auto& s) { s.completed_at_epoch_ms = s.started_at_epoch_ms - 1; }},
+      {"workout_session.exercises", [](auto& s) { first_exercise(s).sets.clear(); }},
+      {"workout_session.exercises", [](auto& s) { s.exercises.clear(), s.notes.clear(); }},
+      {"workout_session.exercises[0].structural_type",
+       [](auto& s) {
+         first_exercise(s).structural_type = ExerciseStructuralType::kUnspecified;
+         first_exercise(s).sets.clear();
+       }},
+      {"workout_session.exercises[0].joint_flag",
+       [](auto& s) { first_exercise(s).joint_flag = JointFlag::kUnspecified; }},
+      {"workout_session.exercises[0].stimulus_rating",
+       [](auto& s) { first_exercise(s).stimulus_rating = StimulusRating::kUnspecified; }},
+      // validate_performed_set, rebased onto the session path.
+      {"workout_session.exercises[0].sets[0].set_kind",
+       [](auto& s) { first_set(s).set_kind = SetKind::kUnspecified; }},
+      {"workout_session.exercises[0].sets[0].clusters[0].reps_completed",
+       [](auto& s) { first_cluster(s).reps_completed = 0; }},
+  });
+}
+
+TEST_CASE("WorkoutSession numbers must be finite and weights within 0 to 2000 kg",
+          "[lift_core][session]") {
+  const std::string set = "workout_session.exercises[0].sets[0]";
+  const std::string snapshot = "workout_session.exercises[0].equipment_profile_snapshot";
+  check_problems({
+      {snapshot + ".load_increment_kg", [](auto& s) { snapshot_of(s).load_increment_kg = kInf; }},
+      {snapshot + ".attributes.bench_angle_deg",
+       [](auto& s) { snapshot_of(s).attributes.bench_angle_deg = kNan; }},
+      {set + ".avg_rep_time_sec", [](auto& s) { first_set(s).avg_rep_time_sec = kInf; }},
+      {set + ".clusters[0].weight_kg", [](auto& s) { first_cluster(s).weight_kg = kNan; }},
+      {set + ".clusters[0].rir", [](auto& s) { first_cluster(s).rir = kNan; }},
+      {set + ".clusters[0].weight_kg", [](auto& s) { first_cluster(s).weight_kg = 2000.5; }},
+      {set + ".clusters[0].followup_target.target_weight_kg",
+       [](auto& s) { followup_of(s).target_weight_kg = 2000.5; }},
+      {set + ".prescribed_target_snapshot.target_weight_kg",
+       [](auto& s) { target_of(s).target_weight_kg = 2000.5; }},
+      {set + ".prescribed_target_snapshot.target_rir",
+       [](auto& s) { target_of(s).target_rir = kNan; }},
+  });
+}
+
+TEST_CASE("Ledger times must be positive", "[lift_core][session]") {
+  check_problems({
+      {"workout_session.started_at_epoch_ms", [](auto& s) { s.started_at_epoch_ms = 0; }},
+      {"workout_session.started_at_epoch_ms", [](auto& s) { s.started_at_epoch_ms = -1; }},
+      {"workout_session.notes[0].created_at_epoch_ms",
+       [](auto& s) { s.notes[0].created_at_epoch_ms = 0; }},
+  });
+  CHECK(problem_of([](WorkoutSession& s) { s.started_at_epoch_ms = 1; }).empty());
+
+  ScheduleAdjustment adjustment = make_valid_skipped_day_adjustment();
+  adjustment.created_at_epoch_ms = 0;
+  const auto result = validate_schedule_adjustment(adjustment);
+  REQUIRE_FALSE(result.has_value());
+  CHECK(result.error().source == "schedule_adjustment.created_at_epoch_ms");
+}
+
+namespace {
+
+// An open proto3 enum can carry a number that names no value.
+template <typename EnumT>
+[[nodiscard]] EnumT unnamed(std::uint8_t number) {
+  return std::bit_cast<EnumT>(number);
+}
+
+}  // namespace
+
+TEST_CASE("Ledger enums must be named values", "[lift_core][session]") {
+  const std::string exercise = "workout_session.exercises[0]";
+  const std::string set = exercise + ".sets[0]";
+  const std::string cluster = set + ".clusters[0]";
+  check_problems({
+      {"workout_session.phase_tag", [](auto& s) { s.phase_tag = unnamed<MesocyclePhase>(5); }},
+      {"workout_session.readiness_tag",
+       [](auto& s) { s.readiness_tag = unnamed<ReadinessTag>(4); }},
+      {exercise + ".structural_type",
+       [](auto& s) { first_exercise(s).structural_type = unnamed<ExerciseStructuralType>(5); }},
+      {exercise + ".joint_flag",
+       [](auto& s) { first_exercise(s).joint_flag = unnamed<JointFlag>(4); }},
+      {exercise + ".stimulus_rating",
+       [](auto& s) { first_exercise(s).stimulus_rating = unnamed<StimulusRating>(4); }},
+      {set + ".set_kind", [](auto& s) { first_set(s).set_kind = unnamed<SetKind>(3); }},
+      {cluster + ".cluster_type",
+       [](auto& s) { first_cluster(s).cluster_type = unnamed<SetClusterType>(6); }},
+      {cluster + ".weight_unit",
+       [](auto& s) { first_cluster(s).weight_unit = unnamed<WeightUnit>(3); }},
+      {cluster + ".followup_target.next_cluster_type",
+       [](auto& s) { followup_of(s).next_cluster_type = unnamed<SetClusterType>(6); }},
+  });
+
+  const auto adjustment_path = [](const ScheduleAdjustment& adjustment) {
+    const auto result = validate_schedule_adjustment(adjustment);
+    return result.has_value() ? std::string{} : result.error().source.value_or("?");
+  };
+  ScheduleAdjustment kind = make_valid_skipped_day_adjustment();
+  kind.kind = unnamed<ScheduleAdjustmentKind>(3);
+  CHECK(adjustment_path(kind) == "schedule_adjustment.kind");
+  ScheduleAdjustment mode = make_valid_skipped_day_adjustment();
+  mode.resolution_mode = unnamed<ScheduleResolutionMode>(5);
+  CHECK(adjustment_path(mode) == "schedule_adjustment.resolution_mode");
+}
+
+TEST_CASE("Every text field of a session must be valid UTF-8", "[lift_core][session]") {
+  static const std::string bad = "\x80";
+  const std::string exercise = "workout_session.exercises[0]";
+  const std::string snapshot = exercise + ".equipment_profile_snapshot";
+  const std::string attributes = snapshot + ".attributes";
+  const std::string set = exercise + ".sets[0]";
+  check_problems({
+      {"workout_session.id", [](auto& s) { s.id = bad; }},
+      {"workout_session.user_id", [](auto& s) { s.user_id = bad; }},
+      {"workout_session.mesocycle_id", [](auto& s) { s.mesocycle_id = bad; }},
+      {"workout_session.split_day_id", [](auto& s) { s.split_day_id = bad; }},
+      {"workout_session.device_id", [](auto& s) { s.device_id = bad; }},
+      {"workout_session.context_tags[0]", [](auto& s) { s.context_tags = {bad}; }},
+      {exercise + ".id", [](auto& s) { first_exercise(s).id = bad; }},
+      {exercise + ".program_slot_id", [](auto& s) { first_exercise(s).program_slot_id = bad; }},
+      {exercise + ".planned_exercise_ref_id",
+       [](auto& s) { first_exercise(s).planned_exercise_ref_id = bad; }},
+      {exercise + ".actual_exercise_ref_id",
+       [](auto& s) { first_exercise(s).actual_exercise_ref_id = bad; }},
+      {exercise + ".swap_reason", [](auto& s) { first_exercise(s).swap_reason = bad; }},
+      {exercise + ".superset_group_id", [](auto& s) { first_exercise(s).superset_group_id = bad; }},
+      {snapshot + ".id", [](auto& s) { snapshot_of(s).id = bad; }},
+      {snapshot + ".exercise_ref_id", [](auto& s) { snapshot_of(s).exercise_ref_id = bad; }},
+      {snapshot + ".profile_name", [](auto& s) { snapshot_of(s).profile_name = bad; }},
+      {attributes + ".j_hook_height",
+       [](auto& s) { snapshot_of(s).attributes.j_hook_height = bad; }},
+      {attributes + ".safety_pin_slot",
+       [](auto& s) { snapshot_of(s).attributes.safety_pin_slot = bad; }},
+      {attributes + ".cable_pulley_height",
+       [](auto& s) { snapshot_of(s).attributes.cable_pulley_height = bad; }},
+      {attributes + ".seat_slot", [](auto& s) { snapshot_of(s).attributes.seat_slot = bad; }},
+      {attributes + ".attachment", [](auto& s) { snapshot_of(s).attributes.attachment = bad; }},
+      {attributes + ".grip_width", [](auto& s) { snapshot_of(s).attributes.grip_width = bad; }},
+      {attributes + ".custom_kv",
+       [](auto& s) { snapshot_of(s).attributes.custom_kv = {{bad, "v"}}; }},
+      {attributes + ".custom_kv",
+       [](auto& s) { snapshot_of(s).attributes.custom_kv = {{"k", bad}}; }},
+      {set + ".id", [](auto& s) { first_set(s).id = bad; }},
+      {set + ".prescribed_target_snapshot.policy_version",
+       [](auto& s) { target_of(s).policy_version = bad; }},
+      {"workout_session.notes[0].id", [](auto& s) { s.notes[0].id = bad; }},
+      {"workout_session.notes[0].content", [](auto& s) { s.notes[0].content = bad; }},
+  });
+}
+
+TEST_CASE("Every text field of an adjustment must be valid UTF-8", "[lift_core][session]") {
+  static const std::string bad = "\x80";
+  const std::vector<std::pair<std::string, std::function<void(ScheduleAdjustment&)>>> cases{
+      {"id", [](auto& a) { a.id = bad; }},
+      {"user_id", [](auto& a) { a.user_id = bad; }},
+      {"mesocycle_id", [](auto& a) { a.mesocycle_id = bad; }},
+      {"planned_split_day_id", [](auto& a) { a.planned_split_day_id = bad; }},
+      {"occurred_date", [](auto& a) { a.occurred_date = bad; }},
+      {"replaced_muscle_group_id", [](auto& a) { a.replaced_muscle_group_id = bad; }},
+      {"substitute_muscle_group_id", [](auto& a) { a.substitute_muscle_group_id = bad; }},
+      {"reason", [](auto& a) { a.reason = bad; }},
+  };
+  for (const auto& [field, change] : cases) {
+    INFO(field);
+    ScheduleAdjustment adjustment = make_valid_skipped_day_adjustment();
+    change(adjustment);
+    const auto result = validate_schedule_adjustment(adjustment);
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().source == "schedule_adjustment." + field);
+  }
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("Ledger text must be valid UTF-8", "[lift_core][session]") {
+  // Overlong, surrogate, above U+10FFFF, truncated, lone continuation byte.
+  for (const std::string bad :
+       {"\xC0\xAF", "\xED\xA0\x80", "\xF4\x90\x80\x80", "a\xE2\x82", "\x80"}) {
+    CHECK(problem_of([&](WorkoutSession& s) { s.notes[0].content = bad; }) ==
+          "workout_session.notes[0].content");
+    CHECK(problem_of([&](WorkoutSession& s) { s.context_tags = {"ok", bad}; }) ==
+          "workout_session.context_tags[1]");
+    CHECK(problem_of([&](WorkoutSession& s) { snapshot_of(s).attributes.custom_kv["k"] = bad; }) ==
+          "workout_session.exercises[0].equipment_profile_snapshot.attributes.custom_kv");
+
+    const ScheduleAdjustment adjustment{
+        .id = "adj",
+        .user_id = "user_1",
+        .mesocycle_id = "meso_1",
+        .planned_split_day_id = "day_1",
+        .occurred_date = "2026-01-05",
+        .kind = ScheduleAdjustmentKind::kSkippedDay,
+        .resolution_mode = ScheduleResolutionMode::kSkipAndContinue,
+        .replaced_muscle_group_id = std::nullopt,
+        .substitute_muscle_group_id = std::nullopt,
+        .reason = bad,
+        .apply_to_future_proposal_flag = false,
+        .created_at_epoch_ms = 1,
+    };
+    CHECK_FALSE(validate_schedule_adjustment(adjustment).has_value());
+  }
+  // Two, three, and four byte characters.
+  CHECK(problem_of([](WorkoutSession& s) {
+          s.notes[0].content = "\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x92\xAA";
+        }).empty());
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("Effective attribution puts a user's overlays over the master exercises",
+          "[lift_core][balance]") {
+  const MasterExercise bench = make_valid_bench_press();
+  const auto overlay = [](std::string ref_id, std::optional<std::string> master_id) {
+    return UserExerciseOverlay{
+        .exercise_ref_id = std::move(ref_id),
+        .user_id = "user_1",
+        .master_exercise_id = std::move(master_id),
+        .is_custom = false,
+        .custom_name = std::nullopt,
+        .custom_primary_muscle_id = std::nullopt,
+        .custom_secondary_muscles = {},
+        .is_benchmark_eligible_override = std::nullopt,
+        .is_archived = true,
+        .updated_at_epoch_ms = 1,
+        .version = 1,
+    };
+  };
+
+  UserExerciseOverlay renamed = overlay("renamed", bench.id);
+  renamed.custom_primary_muscle_id = "  ";
+  UserExerciseOverlay moved = overlay("moved", bench.id);
+  moved.custom_primary_muscle_id = "mg_triceps";
+  UserExerciseOverlay replaced = overlay("replaced", bench.id);
+  replaced.custom_secondary_muscles = {{.muscle_group_id = "mg_lats", .volume_weight = 0.25}};
+  UserExerciseOverlay custom = overlay("custom", std::nullopt);
+  custom.is_custom = true;
+  custom.custom_primary_muscle_id = "mg_calves";
+
+  const auto result = make_effective_attributions(
+      {bench}, {renamed, moved, replaced, custom, overlay("orphan", "gone")});
+  REQUIRE(result.size() == 6);
+  CHECK(result.at(bench.id) == make_exercise_attribution(bench));
+  CHECK(result.at("renamed") == make_exercise_attribution(bench));
+  CHECK(result.at("moved").primary_muscle_group_id == "mg_triceps");
+  CHECK(result.at("moved").secondary_muscles ==
+        std::vector<SecondaryMuscleWeight>{bench.secondary_muscles[1]});
+  CHECK(result.at("replaced").primary_muscle_group_id == bench.primary_muscle_group_id);
+  CHECK(result.at("replaced").secondary_muscles == replaced.custom_secondary_muscles);
+  CHECK(result.at("custom").primary_muscle_group_id == "mg_calves");
+  CHECK(result.at("custom").secondary_muscles.empty());
+  CHECK(result.at("orphan").primary_muscle_group_id.empty());
 }

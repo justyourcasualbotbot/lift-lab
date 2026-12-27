@@ -72,6 +72,8 @@ constexpr double kMaxSecondaryWeight = 1.0;
       return CatalogErrorCode::kValidationFailed;
     case persistence::PersistenceErrorCode::kProgramHasHistory:
       return CatalogErrorCode::kProgramHasHistory;
+    case persistence::PersistenceErrorCode::kMesocycleNotFound:  // ledger appends only
+    case persistence::PersistenceErrorCode::kContentConflict:    // ledger appends only
     case persistence::PersistenceErrorCode::kConstraintViolation:
     case persistence::PersistenceErrorCode::kIoError:
     case persistence::PersistenceErrorCode::kDatabaseError:
@@ -531,47 +533,19 @@ struct EffectiveCatalog {
   std::map<std::string, core::EquipmentSetupProfile> profiles_by_id;
 };
 
-void merge_user_overlay_into_catalog(
+void merge_user_overlay_eligibility(
     const core::UserExerciseOverlay& overlay,
     const std::map<std::string, const core::MasterExercise*>& master_by_id,
     EffectiveCatalog& catalog) {
-  if (overlay.is_custom) {
-    catalog.attributions[overlay.exercise_ref_id] = core::ExerciseMuscleAttribution{
-        .primary_muscle_group_id = overlay.custom_primary_muscle_id.value_or(std::string{}),
-        .secondary_muscles = overlay.custom_secondary_muscles,
-    };
-    catalog.benchmark_eligibility[overlay.exercise_ref_id] =
-        overlay.is_benchmark_eligible_override.value_or(false);
-    return;
-  }
-
-  const std::string lookup_id = overlay.master_exercise_id.value_or(overlay.exercise_ref_id);
-  const auto master_it = master_by_id.find(lookup_id);
-  core::ExerciseMuscleAttribution attribution{};
   bool is_benchmark_eligible = false;
-  if (master_it != master_by_id.end()) {
-    attribution = core::make_exercise_attribution(*master_it->second);
-    is_benchmark_eligible = master_it->second->is_benchmark_eligible;
-  }
-
-  if (overlay.custom_primary_muscle_id.has_value() &&
-      !is_blank(*overlay.custom_primary_muscle_id)) {
-    attribution.primary_muscle_group_id = *overlay.custom_primary_muscle_id;
-    if (overlay.custom_secondary_muscles.empty()) {
-      std::erase_if(attribution.secondary_muscles, [&](const core::SecondaryMuscleWeight& item) {
-        return item.muscle_group_id == attribution.primary_muscle_group_id;
-      });
+  if (!overlay.is_custom) {
+    const std::string lookup_id = overlay.master_exercise_id.value_or(overlay.exercise_ref_id);
+    if (const auto master_it = master_by_id.find(lookup_id); master_it != master_by_id.end()) {
+      is_benchmark_eligible = master_it->second->is_benchmark_eligible;
     }
   }
-  if (!overlay.custom_secondary_muscles.empty()) {
-    attribution.secondary_muscles = overlay.custom_secondary_muscles;
-  }
-  if (overlay.is_benchmark_eligible_override.has_value()) {
-    is_benchmark_eligible = *overlay.is_benchmark_eligible_override;
-  }
-
-  catalog.attributions[overlay.exercise_ref_id] = std::move(attribution);
-  catalog.benchmark_eligibility[overlay.exercise_ref_id] = is_benchmark_eligible;
+  catalog.benchmark_eligibility[overlay.exercise_ref_id] =
+      overlay.is_benchmark_eligible_override.value_or(is_benchmark_eligible);
 }
 
 [[nodiscard]] ws::Result<EffectiveCatalog, CatalogErrorCode> load_effective_catalog(
@@ -604,15 +578,17 @@ void merge_user_overlay_into_catalog(
     catalog.valid_muscle_ids.insert(mg.id);
   }
 
+  catalog.attributions =
+      core::make_effective_attributions(master_res->exercises, overlay_res->overlays);
+
   std::map<std::string, const core::MasterExercise*> master_by_id;
   for (const auto& ex : master_res->exercises) {
     master_by_id.emplace(ex.id, &ex);
-    catalog.attributions[ex.id] = core::make_exercise_attribution(ex);
     catalog.benchmark_eligibility[ex.id] = ex.is_benchmark_eligible;
   }
 
   for (const auto& overlay : overlay_res->overlays) {
-    merge_user_overlay_into_catalog(overlay, master_by_id, catalog);
+    merge_user_overlay_eligibility(overlay, master_by_id, catalog);
   }
 
   if (include_profiles) {

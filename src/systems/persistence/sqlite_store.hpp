@@ -87,7 +87,16 @@ class SqliteStore {
   [[nodiscard]] DeleteProgramReply delete_program(const DeleteProgramRequest& request);
   [[nodiscard]] MesocycleReply advance_mesocycle_phase(const AdvanceMesocyclePhaseRequest& request);
 
-  [[nodiscard]] WorkoutSessionReply save_workout_session(const SaveWorkoutSessionRequest& request);
+  [[nodiscard]] WorkoutSessionReply append_workout_session(
+      const AppendWorkoutSessionRequest& request);
+  [[nodiscard]] ScheduleAdjustmentReply append_schedule_adjustment(
+      const AppendScheduleAdjustmentRequest& request);
+  [[nodiscard]] QueryExerciseHistoryReply query_exercise_history(
+      const QueryExerciseHistoryRequest& request);
+  [[nodiscard]] QueryLastWorkingSessionsReply query_last_working_sessions(
+      const QueryLastWorkingSessionsRequest& request);
+  [[nodiscard]] QueryLatestMesocycleRecordsReply query_latest_mesocycle_records(
+      const QueryLatestMesocycleRecordsRequest& request);
   [[nodiscard]] QuerySessionsWindowReply query_sessions_window(
       const QuerySessionsWindowRequest& request);
 
@@ -109,6 +118,8 @@ class SqliteStore {
   [[nodiscard]] PersistenceResult<std::vector<core::WorkoutSession>> query_sessions_window_unlocked(
       const std::string& user_id, core::TimestampMs since_epoch_ms,
       core::TimestampMs until_epoch_ms);
+  [[nodiscard]] PersistenceResult<std::optional<core::WorkoutSession>> load_session_unlocked(
+      const std::string& user_id, const std::string& session_id);
   [[nodiscard]] PersistenceResult<std::string> latest_migration_version_unlocked();
 
   mutable std::mutex mutex_;

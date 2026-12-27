@@ -44,6 +44,12 @@ struct ExerciseMuscleAttribution {
 
 [[nodiscard]] ExerciseMuscleAttribution make_exercise_attribution(const MasterExercise& exercise);
 
+// Effective attribution per exercise_ref_id: each master exercise, then the
+// overlays on top. Pass one user's overlays, archived ones included.
+[[nodiscard]] std::map<std::string, ExerciseMuscleAttribution> make_effective_attributions(
+    const std::vector<MasterExercise>& master_exercises,
+    const std::vector<UserExerciseOverlay>& overlays);
+
 struct MuscleGroupBalanceInput {
   std::string user_id;
   TimestampMs as_of_epoch_ms{0};

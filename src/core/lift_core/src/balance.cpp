@@ -409,6 +409,40 @@ void apply_attribution_hit(std::map<std::string, MuscleAccumulator>& accumulator
   return results;
 }
 
+// Overlay values replace the master's. A new primary muscle is dropped from the
+// inherited secondaries; a custom exercise has no master to inherit from.
+[[nodiscard]] ExerciseMuscleAttribution attribute_overlay(
+    const UserExerciseOverlay& overlay,
+    const std::map<std::string_view, const MasterExercise*>& master_by_id) {
+  if (overlay.is_custom) {
+    return ExerciseMuscleAttribution{
+        .primary_muscle_group_id = overlay.custom_primary_muscle_id.value_or(std::string{}),
+        .secondary_muscles = overlay.custom_secondary_muscles,
+    };
+  }
+
+  const std::string_view lookup_id = overlay.master_exercise_id.has_value()
+                                         ? std::string_view(*overlay.master_exercise_id)
+                                         : std::string_view(overlay.exercise_ref_id);
+  ExerciseMuscleAttribution attribution{};
+  if (const auto master = master_by_id.find(lookup_id); master != master_by_id.end()) {
+    attribution = make_exercise_attribution(*master->second);
+  }
+  if (overlay.custom_primary_muscle_id.has_value() &&
+      !is_blank(*overlay.custom_primary_muscle_id)) {
+    attribution.primary_muscle_group_id = *overlay.custom_primary_muscle_id;
+    if (overlay.custom_secondary_muscles.empty()) {
+      std::erase_if(attribution.secondary_muscles, [&](const SecondaryMuscleWeight& item) {
+        return item.muscle_group_id == attribution.primary_muscle_group_id;
+      });
+    }
+  }
+  if (!overlay.custom_secondary_muscles.empty()) {
+    attribution.secondary_muscles = overlay.custom_secondary_muscles;
+  }
+  return attribution;
+}
+
 }  // namespace
 
 ExerciseMuscleAttribution make_exercise_attribution(const MasterExercise& exercise) {
@@ -416,6 +450,21 @@ ExerciseMuscleAttribution make_exercise_attribution(const MasterExercise& exerci
       .primary_muscle_group_id = exercise.primary_muscle_group_id,
       .secondary_muscles = exercise.secondary_muscles,
   };
+}
+
+std::map<std::string, ExerciseMuscleAttribution> make_effective_attributions(
+    const std::vector<MasterExercise>& master_exercises,
+    const std::vector<UserExerciseOverlay>& overlays) {
+  std::map<std::string, ExerciseMuscleAttribution> attributions;
+  std::map<std::string_view, const MasterExercise*> master_by_id;
+  for (const auto& exercise : master_exercises) {
+    master_by_id.emplace(exercise.id, &exercise);
+    attributions[exercise.id] = make_exercise_attribution(exercise);
+  }
+  for (const auto& overlay : overlays) {
+    attributions[overlay.exercise_ref_id] = attribute_overlay(overlay, master_by_id);
+  }
+  return attributions;
 }
 
 CoreResult<std::vector<MuscleGroupBalanceState>> compute_rolling_7d_balance(

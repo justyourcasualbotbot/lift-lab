@@ -28,6 +28,8 @@ enum class PersistenceErrorCode : std::uint8_t {
   kVersionConflict = 9,
   kValidationFailed = 10,
   kProgramHasHistory = 11,
+  kMesocycleNotFound = 12,
+  kContentConflict = 13,
 };
 
 using PersistenceError = ws::Error<PersistenceErrorCode>;
@@ -61,8 +63,20 @@ using PersistenceResult = ws::Result<T, PersistenceErrorCode>;
       return "validation_failed";
     case PersistenceErrorCode::kProgramHasHistory:
       return "program_has_history";
+    case PersistenceErrorCode::kMesocycleNotFound:
+      return "mesocycle_not_found";
+    case PersistenceErrorCode::kContentConflict:
+      return "content_conflict";
   }
   return "unknown_persistence_error";
+}
+
+// A ledger append refused with one of these can never succeed. Any other code is a
+// fault, and the same request may be sent again.
+[[nodiscard]] constexpr bool is_permanent_append_refusal(PersistenceErrorCode code) noexcept {
+  return code == PersistenceErrorCode::kValidationFailed ||
+         code == PersistenceErrorCode::kMesocycleNotFound ||
+         code == PersistenceErrorCode::kContentConflict;
 }
 
 struct PersistenceOptions {
@@ -365,19 +379,144 @@ struct MesocycleReply {
 // User-Scoped Workout Sessions, WAL Checkpointing, and User Data Export
 // =============================================================================
 
-struct SaveWorkoutSessionRequest {
+// The ledger is append-only: the first stored version of an id stays.
+struct AppendWorkoutSessionRequest {
   core::WorkoutSession session{};
 
-  [[nodiscard]] bool operator==(const SaveWorkoutSessionRequest&) const = default;
+  [[nodiscard]] bool operator==(const AppendWorkoutSessionRequest&) const = default;
 };
 
 struct WorkoutSessionReply {
   bool ok = false;
   PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
   std::string error_message{};
+  // As stored: parent and user IDs filled in, children in stored order, synced.
   std::optional<core::WorkoutSession> session = std::nullopt;
+  // False when an identical session was already stored.
+  bool inserted = false;
+  std::string error_field_path{};
+  std::string error_field_code{};
 
   [[nodiscard]] bool operator==(const WorkoutSessionReply&) const = default;
+};
+
+struct AppendScheduleAdjustmentRequest {
+  core::ScheduleAdjustment adjustment{};
+
+  [[nodiscard]] bool operator==(const AppendScheduleAdjustmentRequest&) const = default;
+};
+
+struct ScheduleAdjustmentReply {
+  bool ok = false;
+  PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
+  std::string error_message{};
+  std::optional<core::ScheduleAdjustment> adjustment = std::nullopt;
+  // False when an identical adjustment was already stored.
+  bool inserted = false;
+  std::string error_field_path{};
+  std::string error_field_code{};
+
+  [[nodiscard]] bool operator==(const ScheduleAdjustmentReply&) const = default;
+};
+
+// =============================================================================
+// Hydration Queries over the Workout Ledger
+// =============================================================================
+
+struct ExerciseHistoryLimit {
+  std::string exercise_ref_id{};
+  std::int32_t limit = 0;
+
+  [[nodiscard]] bool operator==(const ExerciseHistoryLimit&) const = default;
+};
+
+struct QueryExerciseHistoryRequest {
+  std::string user_id{};
+  std::vector<ExerciseHistoryLimit> exercises{};
+
+  [[nodiscard]] bool operator==(const QueryExerciseHistoryRequest&) const = default;
+};
+
+// One performed exercise with the header of its session.
+struct ExerciseHistoryEntry {
+  std::string session_id{};
+  std::string mesocycle_id{};
+  std::string split_day_id{};
+  core::MesocyclePhase phase_tag{core::MesocyclePhase::kUnspecified};
+  core::TimestampMs started_at_epoch_ms = 0;
+  core::PerformedExercise exercise{};
+  // Notes on this exercise and notes on the whole session.
+  std::vector<core::SessionLogNote> notes{};
+
+  [[nodiscard]] bool operator==(const ExerciseHistoryEntry&) const = default;
+};
+
+struct ExerciseHistory {
+  std::string exercise_ref_id{};
+  // Newest first: started_at, then session id.
+  std::vector<ExerciseHistoryEntry> entries{};
+
+  [[nodiscard]] bool operator==(const ExerciseHistory&) const = default;
+};
+
+struct QueryExerciseHistoryReply {
+  bool ok = false;
+  PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
+  std::string error_message{};
+  // One per requested exercise, in request order, also without entries.
+  std::vector<ExerciseHistory> exercises{};
+
+  [[nodiscard]] bool operator==(const QueryExerciseHistoryReply&) const = default;
+};
+
+struct QueryLastWorkingSessionsRequest {
+  std::string user_id{};
+  // The server time, required. Sessions completed after it are left out: the
+  // phone's clock was ahead.
+  core::TimestampMs as_of_epoch_ms = 0;
+
+  [[nodiscard]] bool operator==(const QueryLastWorkingSessionsRequest&) const = default;
+};
+
+struct LastWorkingSession {
+  std::string exercise_ref_id{};
+  std::string session_id{};
+
+  [[nodiscard]] bool operator==(const LastWorkingSession&) const = default;
+};
+
+struct QueryLastWorkingSessionsReply {
+  bool ok = false;
+  PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
+  std::string error_message{};
+  // Every exercise with a working set on record by as_of, by exercise_ref_id.
+  std::vector<LastWorkingSession> exercises{};
+  // The sessions named above, whole, each once, oldest first.
+  std::vector<core::WorkoutSession> sessions{};
+
+  [[nodiscard]] bool operator==(const QueryLastWorkingSessionsReply&) const = default;
+};
+
+struct QueryLatestMesocycleRecordsRequest {
+  std::string user_id{};
+  std::string mesocycle_id{};
+  // The server time, required. Sessions completed and days skipped after it are
+  // left out: the phone's clock was ahead.
+  core::TimestampMs as_of_epoch_ms = 0;
+
+  [[nodiscard]] bool operator==(const QueryLatestMesocycleRecordsRequest&) const = default;
+};
+
+struct QueryLatestMesocycleRecordsReply {
+  bool ok = false;
+  PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
+  std::string error_message{};
+  // Newest by started_at.
+  std::optional<core::WorkoutSession> session = std::nullopt;
+  // Newest skipped_day by created_at.
+  std::optional<core::ScheduleAdjustment> skipped_day = std::nullopt;
+
+  [[nodiscard]] bool operator==(const QueryLatestMesocycleRecordsReply&) const = default;
 };
 
 struct QuerySessionsWindowRequest {

@@ -40,6 +40,7 @@ class PersistenceSystem final : public ISystem {
   [[nodiscard]] SystemResult<void> register_catalog_handlers();
   [[nodiscard]] SystemResult<void> register_program_handlers();
   [[nodiscard]] SystemResult<void> register_session_handlers();
+  [[nodiscard]] SystemResult<void> register_hydration_handlers();
   [[nodiscard]] SystemResult<void> register_all_handlers();
 
   void teardown_bus_registrations();

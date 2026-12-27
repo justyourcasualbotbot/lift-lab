@@ -3,18 +3,23 @@
 #include <sqlite3.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
+#include <latch>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #include "systems/persistence/sqlite_store.hpp"
@@ -25,6 +30,8 @@ using namespace lift_lab;
 using namespace lift_lab::persistence;
 
 constexpr core::TimestampMs kT0 = 1700000000000LL;
+// A server time after every record the tests store, unless a test says otherwise.
+constexpr core::TimestampMs kAsOf = kT0 + 1000000;
 
 class TempDir {
  public:
@@ -615,4 +622,854 @@ TEST_CASE("Sanitizer presets allow the sanitizer test timeouts", "[build][integr
     CHECK(preset.at("cacheVariables").value("LIFT_LAB_INTEGRATION_TEST_TIMEOUT", "") == "60");
   }
   CHECK(checked == 2);
+}
+
+namespace {
+
+[[nodiscard]] core::PerformedSet make_set(const std::string& id, std::int32_t index,
+                                          core::SetKind kind = core::SetKind::kWorking) {
+  return core::PerformedSet{
+      .id = id,
+      .performed_exercise_id = {},
+      .set_index = index,
+      .set_kind = kind,
+      .rest_before_sec = 90,
+      .set_duration_sec = std::nullopt,
+      .avg_rep_time_sec = std::nullopt,
+      .prescribed_target_snapshot = std::nullopt,
+      .clusters = {core::SetClusterEntry{
+          .cluster_index = 0,
+          .cluster_type = core::SetClusterType::kPrimary,
+          .weight_kg = 80.0,
+          .weight_unit = core::WeightUnit::kKg,
+          .reps_completed = 8,
+          .rir = 1.0,
+          .failure_rep_marker = std::nullopt,
+          .predicted_failure_rep = std::nullopt,
+          .followup_target = std::nullopt,
+          .intra_cluster_rest_sec = std::nullopt,
+      }},
+  };
+}
+
+[[nodiscard]] core::PerformedExercise make_performed(const std::string& id,
+                                                     const std::string& ref_id,
+                                                     std::int32_t order = 0) {
+  return core::PerformedExercise{
+      .id = id,
+      .session_id = {},
+      .program_slot_id = std::nullopt,
+      .planned_exercise_ref_id = ref_id,
+      .actual_exercise_ref_id = ref_id,
+      .swap_reason = std::nullopt,
+      .superset_group_id = std::nullopt,
+      .execution_order = order,
+      .structural_type = core::ExerciseStructuralType::kStandard,
+      .equipment_profile_snapshot = std::nullopt,
+      .rep_target_established = std::nullopt,
+      .total_rep_pool_target = std::nullopt,
+      .timer_enabled = false,
+      .joint_flag = std::nullopt,
+      .stimulus_rating = std::nullopt,
+      .sets = {make_set(id + "-s0", 0)},
+  };
+}
+
+[[nodiscard]] core::SessionLogNote make_log_note(const std::string& id,
+                                                 std::optional<std::string> exercise_id) {
+  return core::SessionLogNote{
+      .id = id,
+      .user_id = {},
+      .session_id = {},
+      .performed_exercise_id = std::move(exercise_id),
+      .content = "note " + id,
+      .created_at_epoch_ms = kT0,
+  };
+}
+
+// One exercise, ex-bench, with one working set. Child IDs derive from the session's.
+[[nodiscard]] core::WorkoutSession make_session(const std::string& id,
+                                                core::TimestampMs started_at = kT0,
+                                                const std::string& mesocycle_id = "m1") {
+  return core::WorkoutSession{
+      .id = id,
+      .user_id = "u1",
+      .mesocycle_id = mesocycle_id,
+      .split_day_id = "p1-day",
+      .phase_tag = core::MesocyclePhase::kInitial,
+      .started_at_epoch_ms = started_at,
+      .completed_at_epoch_ms = started_at + 1000,
+      .device_id = "phone",
+      .sync_status = core::SessionSyncStatus::kPendingSync,
+      .readiness_tag = std::nullopt,
+      .context_tags = {},
+      .exercises = {make_performed(id + "-e0", "ex-bench")},
+      .notes = {},
+  };
+}
+
+[[nodiscard]] core::ScheduleAdjustment make_skip(const std::string& id, core::TimestampMs at,
+                                                 const std::string& mesocycle_id = "m1") {
+  return core::ScheduleAdjustment{
+      .id = id,
+      .user_id = "u1",
+      .mesocycle_id = mesocycle_id,
+      .planned_split_day_id = "p1-day",
+      .occurred_date = "2026-01-05",
+      .kind = core::ScheduleAdjustmentKind::kSkippedDay,
+      .resolution_mode = core::ScheduleResolutionMode::kSkipAndContinue,
+      .replaced_muscle_group_id = std::nullopt,
+      .substitute_muscle_group_id = std::nullopt,
+      .reason = std::nullopt,
+      .apply_to_future_proposal_flag = false,
+      .created_at_epoch_ms = at,
+  };
+}
+
+// A second connection, for faults and states the store cannot produce itself.
+class SideConnection {
+ public:
+  explicit SideConnection(const std::filesystem::path& path) {
+    REQUIRE(sqlite3_open(path.string().c_str(), &db_) == SQLITE_OK);
+    sqlite3_busy_timeout(db_, 5000);
+  }
+  ~SideConnection() { sqlite3_close(db_); }
+
+  SideConnection(const SideConnection&) = delete;
+  SideConnection& operator=(const SideConnection&) = delete;
+
+  void exec(const std::string& sql) {
+    INFO(sql);
+    REQUIRE(sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+  }
+
+  [[nodiscard]] std::int64_t count(const std::string& table_and_filter) {
+    const std::string sql = "SELECT COUNT(*) FROM " + table_and_filter + ";";
+    sqlite3_stmt* stmt = nullptr;
+    REQUIRE(sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK);
+    REQUIRE(sqlite3_step(stmt) == SQLITE_ROW);
+    const std::int64_t rows = sqlite3_column_int64(stmt, 0);
+    sqlite3_finalize(stmt);
+    return rows;
+  }
+
+ private:
+  sqlite3* db_ = nullptr;
+};
+
+// Program p1 with mesocycle m1, master exercises ex-bench and ex-row.
+struct LedgerFixture : Fixture {
+  LedgerFixture() {
+    core::MasterExercise row = bench_exercise();
+    row.id = "ex-row";
+    row.canonical_name = "Row";
+    REQUIRE(store.seed_master_exercises({.exercises = {row}}).ok);
+    static_cast<void>(must_save(store, make_program("p1", "m1")));
+  }
+
+  [[nodiscard]] std::filesystem::path db_path() const { return dir.path() / "integrity.db"; }
+
+  [[nodiscard]] WorkoutSessionReply append(const core::WorkoutSession& session) {
+    return store.append_workout_session({.session = session});
+  }
+
+  [[nodiscard]] ScheduleAdjustmentReply append(const core::ScheduleAdjustment& adjustment) {
+    return store.append_schedule_adjustment({.adjustment = adjustment});
+  }
+
+  [[nodiscard]] core::WorkoutSession must_append(const core::WorkoutSession& session) {
+    const auto reply = append(session);
+    INFO(reply.error_message);
+    REQUIRE(reply.ok);
+    return require_present(reply.session);
+  }
+
+  void add_custom_exercise(const std::string& user_id, const std::string& ref_id, bool archived,
+                           std::optional<std::string> muscle = "chest") {
+    core::UserExerciseOverlay overlay = make_overlay(ref_id, 1, kT0);
+    overlay.exercise_ref_id = ref_id;
+    overlay.user_id = user_id;
+    overlay.master_exercise_id = std::nullopt;
+    overlay.is_custom = true;
+    overlay.custom_primary_muscle_id = std::move(muscle);
+    overlay.is_archived = archived;
+    REQUIRE(store.upsert_user_exercise_overlay({.overlay = overlay}).ok);
+  }
+
+  // A second user with their own program, mesocycle "m-u2".
+  void add_second_user() {
+    core::Program program = make_program("p2", "m-u2");
+    program.user_id = "u2";
+    mesocycle_of(program).user_id = "u2";
+    static_cast<void>(must_save(store, program));
+  }
+};
+
+[[nodiscard]] std::vector<std::string> session_ids(const ExerciseHistory& history) {
+  std::vector<std::string> ids;
+  ids.reserve(history.entries.size());
+  for (const auto& entry : history.entries) {
+    ids.push_back(entry.session_id);
+  }
+  return ids;
+}
+
+[[nodiscard]] std::vector<std::string> note_ids(const std::vector<core::SessionLogNote>& notes) {
+  std::vector<std::string> ids;
+  ids.reserve(notes.size());
+  for (const auto& note : notes) {
+    ids.push_back(note.id);
+  }
+  return ids;
+}
+
+using Ids = std::vector<std::string>;
+
+}  // namespace
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE(
+    "An appended session is stored normalised and a repeat is not "
+    "inserted again",
+    "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  core::WorkoutSession session = make_session("s1");
+  session.exercises.push_back(make_performed("s1-e1", "ex-row", 1));
+  session.exercises[1].sets.push_back(make_set("s1-e1-s1", 1));
+  session.notes = {make_log_note("n1", std::nullopt), make_log_note("n2", "s1-e1")};
+
+  const auto first = f.append(session);
+  REQUIRE(first.ok);
+  CHECK(first.inserted);
+  const core::WorkoutSession stored = require_present(first.session);
+  CHECK(stored.sync_status == core::SessionSyncStatus::kSynced);
+  CHECK(stored.device_id == "phone");
+  CHECK(stored.exercises[0].session_id == "s1");
+  CHECK(stored.exercises[1].sets[0].performed_exercise_id == "s1-e1");
+  CHECK(stored.notes[0].user_id == "u1");
+  CHECK(stored.notes[0].session_id == "s1");
+
+  const auto window = f.store.query_sessions_window({.user_id = "u1"});
+  REQUIRE(window.ok);
+  REQUIRE(window.sessions.size() == 1);
+  CHECK(window.sessions[0] == stored);
+
+  const auto check_repeat = [&](const core::WorkoutSession& repeat) {
+    const auto reply = f.append(repeat);
+    INFO(reply.error_message);
+    REQUIRE(reply.ok);
+    CHECK_FALSE(reply.inserted);
+    CHECK(reply.session == stored);
+  };
+  // As sent, as returned, with the children the other way round, without
+  // parent IDs, and with another sync_status.
+  check_repeat(session);
+  check_repeat(stored);
+  core::WorkoutSession reordered = stored;
+  std::ranges::reverse(reordered.exercises);
+  std::ranges::reverse(reordered.exercises[0].sets);
+  std::ranges::reverse(reordered.notes);
+  check_repeat(reordered);
+  core::WorkoutSession bare = stored;
+  for (auto& ex : bare.exercises) {
+    ex.session_id.clear();
+    for (auto& set : ex.sets) {
+      set.performed_exercise_id.clear();
+    }
+  }
+  for (auto& note : bare.notes) {
+    note.user_id.clear();
+    note.session_id.clear();
+  }
+  bare.notes[0].performed_exercise_id = "";
+  check_repeat(bare);
+  core::WorkoutSession unsynced = stored;
+  unsynced.sync_status = core::SessionSyncStatus::kLocalDraft;
+  check_repeat(unsynced);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE(
+    "The same session id with other content is refused and the first "
+    "version stays",
+    "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  const core::WorkoutSession stored = f.must_append(make_session("s1"));
+
+  core::WorkoutSession heavier = stored;
+  heavier.exercises[0].sets[0].clusters[0].weight_kg = 85.0;
+  core::WorkoutSession other_device = stored;
+  other_device.device_id = "tablet";
+  core::WorkoutSession noted = stored;
+  noted.notes = {make_log_note("n1", std::nullopt)};
+
+  for (const auto& changed : {heavier, other_device, noted}) {
+    const auto reply = f.append(changed);
+    CHECK_FALSE(reply.ok);
+    CHECK(reply.error_code == PersistenceErrorCode::kContentConflict);
+    CHECK(to_string(reply.error_code) == "content_conflict");
+    CHECK(is_permanent_append_refusal(reply.error_code));
+  }
+  const auto window = f.store.query_sessions_window({.user_id = "u1"});
+  REQUIRE(window.sessions.size() == 1);
+  CHECK(window.sessions[0] == stored);
+}
+
+TEST_CASE("A repeat is already stored after its mesocycle and exercise are gone",
+          "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  f.add_custom_exercise("u1", "custom-1", false);
+  core::WorkoutSession session = make_session("s1");
+  session.exercises.push_back(make_performed("s1-e1", "custom-1", 1));
+  const core::WorkoutSession stored = f.must_append(session);
+  const core::ScheduleAdjustment skip = make_skip("a1", kT0);
+  REQUIRE(f.append(skip).ok);
+
+  SideConnection side(f.db_path());
+  side.exec("DELETE FROM mesocycles; DELETE FROM user_exercise_overlays;");
+
+  const auto again = f.append(stored);
+  REQUIRE(again.ok);
+  CHECK_FALSE(again.inserted);
+  const auto skip_again = f.append(skip);
+  REQUIRE(skip_again.ok);
+  CHECK_FALSE(skip_again.inserted);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("A session needs a mesocycle of its own user, open or closed",
+          "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  f.add_second_user();
+
+  for (const std::string meso : {"nope", "m-u2"}) {
+    const auto reply = f.append(make_session("s1", kT0, meso));
+    CHECK_FALSE(reply.ok);
+    CHECK(reply.error_code == PersistenceErrorCode::kMesocycleNotFound);
+    CHECK(to_string(reply.error_code) == "mesocycle_not_found");
+    CHECK(is_permanent_append_refusal(reply.error_code));
+    CHECK(f.append(make_skip("a1", kT0, meso)).error_code ==
+          PersistenceErrorCode::kMesocycleNotFound);
+  }
+  SideConnection side(f.db_path());
+  CHECK(side.count("workout_sessions") == 0);
+  CHECK(side.count("schedule_adjustments") == 0);
+
+  advance_to_benchmark(f.store, "p1", "m1", kT0);
+  REQUIRE(advance(f.store, "p1", "m1", core::MesocyclePhase::kInitial, kT0).ok);
+  // m1 is closed; a split day and slot that were edited away do not matter.
+  core::WorkoutSession late = make_session("s1");
+  late.split_day_id = "removed-day";
+  late.exercises[0].program_slot_id = "removed-slot";
+  CHECK(f.append(late).ok);
+  CHECK(f.append(make_skip("a1", kT0)).ok);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("A session may only name exercises of the user's catalog",
+          "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  f.add_custom_exercise("u1", "custom-archived", true);
+  f.add_custom_exercise("u2", "custom-of-u2", false);
+  f.add_custom_exercise("u1", "custom-no-muscle", false, std::nullopt);
+  f.add_custom_exercise("u1", "custom-blank-muscle", false, std::nullopt);
+  SideConnection side(f.db_path());
+  side.exec(
+      "UPDATE user_exercise_overlays SET custom_primary_muscle_id = '  '"
+      " WHERE exercise_ref_id = 'custom-blank-muscle';");
+
+  for (const std::string ref :
+       {"ex-none", "custom-of-u2", "custom-no-muscle", "custom-blank-muscle"}) {
+    INFO(ref);
+    core::WorkoutSession planned = make_session("s1");
+    planned.exercises[0].planned_exercise_ref_id = ref;
+    core::WorkoutSession actual = make_session("s1");
+    actual.exercises[0].actual_exercise_ref_id = ref;
+    for (const auto& session : {planned, actual}) {
+      const auto reply = f.append(session);
+      CHECK_FALSE(reply.ok);
+      CHECK(reply.error_code == PersistenceErrorCode::kValidationFailed);
+      CHECK(reply.error_field_code == "unknown_exercise_ref_id");
+    }
+  }
+  CHECK(side.count("workout_sessions") == 0);
+
+  core::WorkoutSession archived = make_session("s1");
+  archived.exercises[0].actual_exercise_ref_id = "custom-archived";
+  CHECK(f.append(archived).ok);
+}
+
+TEST_CASE("A session may name the user's overlay of a master exercise",
+          "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  f.add_second_user();
+  const auto add_overlay = [&f](const std::string& user_id, const std::string& ref_id,
+                                std::optional<std::string> master_id) {
+    core::UserExerciseOverlay overlay = make_overlay(ref_id, 1, kT0);
+    overlay.exercise_ref_id = ref_id;
+    overlay.user_id = user_id;
+    overlay.master_exercise_id = std::move(master_id);
+    overlay.is_custom = false;
+    REQUIRE(f.store.upsert_user_exercise_overlay({.overlay = overlay}).ok);
+  };
+  add_overlay("u1", "my-bench", "ex-bench");
+  add_overlay("u2", "bench-of-u2", "ex-bench");
+  add_overlay("u1", "orphan-link", "ex-bench");
+  add_overlay("u1", "orphan-plain", std::nullopt);
+  // The foreign key stops the store from writing a link to no master.
+  SideConnection side(f.db_path());
+  side.exec(
+      "UPDATE user_exercise_overlays SET master_exercise_id = 'ex-gone'"
+      " WHERE exercise_ref_id = 'orphan-link';");
+
+  for (const std::string ref : {"bench-of-u2", "orphan-link", "orphan-plain"}) {
+    INFO(ref);
+    core::WorkoutSession session = make_session("s1");
+    session.exercises[0].actual_exercise_ref_id = ref;
+    CHECK(f.append(session).error_field_code == "unknown_exercise_ref_id");
+  }
+
+  core::WorkoutSession session = make_session("s1");
+  session.exercises[0].actual_exercise_ref_id = "my-bench";
+  const auto reply = f.append(session);
+  INFO(reply.error_message);
+  CHECK(reply.ok);
+}
+
+TEST_CASE("A stored equipment snapshot gets the session's user",
+          "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  core::WorkoutSession session = make_session("s1");
+  core::EquipmentSetupProfile profile = make_profile("eq", 1, kT0, false);
+  profile.user_id.clear();
+  session.exercises[0].equipment_profile_snapshot = profile;
+
+  const core::WorkoutSession stored = f.must_append(session);
+  CHECK(require_present(stored.exercises[0].equipment_profile_snapshot).user_id == "u1");
+  const auto window = f.store.query_sessions_window({.user_id = "u1"});
+  REQUIRE(window.sessions.size() == 1);
+  CHECK(window.sessions[0] == stored);
+}
+
+TEST_CASE("An invalid session or adjustment is refused and nothing is stored",
+          "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  core::WorkoutSession session = make_session("s1");
+  core::EquipmentSetupProfile unreadable = make_profile("eq", 1, kT0, false);
+  unreadable.load_increment_kg = std::numeric_limits<double>::infinity();
+  session.exercises[0].equipment_profile_snapshot = unreadable;
+
+  const auto reply = f.append(session);
+  CHECK_FALSE(reply.ok);
+  CHECK(reply.error_code == PersistenceErrorCode::kValidationFailed);
+  CHECK(reply.error_field_path ==
+        "workout_session.exercises[0].equipment_profile_snapshot.load_increment_kg");
+  CHECK(reply.error_field_code == "invalid_field");
+  CHECK(is_permanent_append_refusal(reply.error_code));
+
+  core::ScheduleAdjustment skip = make_skip("a1", kT0);
+  skip.occurred_date = "2026-02-30";
+  const auto refused = f.append(skip);
+  CHECK(refused.error_code == PersistenceErrorCode::kValidationFailed);
+  CHECK(refused.error_field_path == "schedule_adjustment.occurred_date");
+
+  SideConnection side(f.db_path());
+  CHECK(side.count("workout_sessions") == 0);
+  CHECK(side.count("schedule_adjustments") == 0);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("A child id of another session is a content conflict and leaves no partial session",
+          "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  core::WorkoutSession first = make_session("s1");
+  first.notes = {make_log_note("n1", std::nullopt)};
+  static_cast<void>(f.must_append(first));
+
+  core::WorkoutSession same_exercise = make_session("s2");
+  same_exercise.exercises[0].id = "s1-e0";
+  core::WorkoutSession same_set = make_session("s2");
+  same_set.exercises[0].sets[0].id = "s1-e0-s0";
+  core::WorkoutSession same_note = make_session("s2");
+  same_note.notes = {make_log_note("n1", std::nullopt)};
+
+  SideConnection side(f.db_path());
+  for (const auto& session : {same_exercise, same_set, same_note}) {
+    const auto reply = f.append(session);
+    CHECK_FALSE(reply.ok);
+    CHECK(reply.error_code == PersistenceErrorCode::kContentConflict);
+    CHECK(side.count("workout_sessions") == 1);
+    CHECK(side.count("performed_exercises") == 1);
+    CHECK(side.count("performed_sets") == 1);
+    CHECK(side.count("performed_set_clusters") == 1);
+    CHECK(side.count("session_log_notes") == 1);
+  }
+
+  // Each user has their own id space.
+  f.add_second_user();
+  core::WorkoutSession of_u2 = first;
+  of_u2.user_id = "u2";
+  of_u2.mesocycle_id = "m-u2";
+  const auto reply = f.append(of_u2);
+  INFO(reply.error_message);
+  REQUIRE(reply.ok);
+  CHECK(reply.inserted);
+}
+
+TEST_CASE("Database faults are not reported as permanent refusals",
+          "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  SideConnection side(f.db_path());
+
+  // Another constraint than a child id clash.
+  side.exec(
+      "CREATE TRIGGER trg_block BEFORE INSERT ON performed_sets "
+      "BEGIN SELECT RAISE(ABORT, 'blocked'); END;");
+  const auto blocked = f.append(make_session("s1"));
+  CHECK_FALSE(blocked.ok);
+  CHECK(blocked.error_code == PersistenceErrorCode::kConstraintViolation);
+  CHECK_FALSE(is_permanent_append_refusal(blocked.error_code));
+  CHECK(side.count("workout_sessions") == 0);
+  side.exec("DROP TRIGGER trg_block;");
+
+  // A plain SQLite error, the class a busy or failing database falls in.
+  side.exec("ALTER TABLE performed_sets RENAME TO performed_sets_away;");
+  const auto broken = f.append(make_session("s1"));
+  CHECK_FALSE(broken.ok);
+  CHECK(broken.error_code == PersistenceErrorCode::kDatabaseError);
+  CHECK_FALSE(is_permanent_append_refusal(broken.error_code));
+  side.exec("ALTER TABLE performed_sets_away RENAME TO performed_sets;");
+
+  CHECK(f.append(make_session("s1")).ok);
+}
+
+TEST_CASE("An append waits for a program delete in progress and then finds no mesocycle",
+          "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  SideConnection side(f.db_path());
+  side.exec("BEGIN IMMEDIATE; DELETE FROM mesocycles; DELETE FROM programs;");
+
+  auto pending = std::async(std::launch::async, [&f] { return f.append(make_session("s1")); });
+  CHECK(pending.wait_for(std::chrono::milliseconds(300)) == std::future_status::timeout);
+  side.exec("COMMIT;");
+
+  CHECK(pending.get().error_code == PersistenceErrorCode::kMesocycleNotFound);
+  CHECK(side.count("workout_sessions") == 0);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("A racing append and program delete never leave history without a mesocycle",
+          "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  SqliteStore other;
+  open_store(other, f.db_path(), migrations_dir());
+  SideConnection side(f.db_path());
+
+  for (int round = 0; round < 40; ++round) {
+    const std::string suffix = std::to_string(round);
+    static_cast<void>(must_save(f.store, make_program("race-" + suffix, "race-m" + suffix)));
+
+    std::latch start(2);
+    auto pending = std::async(std::launch::async, [&] {
+      start.arrive_and_wait();
+      return f.append(make_session("s" + suffix, kT0, "race-m" + suffix));
+    });
+    start.arrive_and_wait();
+    const auto deleted =
+        other.delete_program({.user_id = "u1", .program_id = "race-" + suffix, .version = 1});
+    const auto appended = pending.get();
+
+    INFO(appended.error_message << " / " << deleted.error_message);
+    if (appended.ok) {
+      CHECK(deleted.error_code == PersistenceErrorCode::kProgramHasHistory);
+    } else {
+      CHECK(appended.error_code == PersistenceErrorCode::kMesocycleNotFound);
+      CHECK(deleted.ok);
+    }
+  }
+  CHECK(side.count("workout_sessions s WHERE NOT EXISTS (SELECT 1 FROM mesocycles m"
+                   " WHERE m.user_id = s.user_id AND m.id = s.mesocycle_id)") == 0);
+}
+
+TEST_CASE(
+    "An adjustment append waits for a program delete in progress and "
+    "then finds no mesocycle",
+    "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  SideConnection side(f.db_path());
+  side.exec("BEGIN IMMEDIATE; DELETE FROM mesocycles; DELETE FROM programs;");
+
+  auto pending = std::async(std::launch::async, [&f] { return f.append(make_skip("a1", kT0)); });
+  CHECK(pending.wait_for(std::chrono::milliseconds(300)) == std::future_status::timeout);
+  side.exec("COMMIT;");
+
+  CHECK(pending.get().error_code == PersistenceErrorCode::kMesocycleNotFound);
+  CHECK(side.count("schedule_adjustments") == 0);
+}
+
+TEST_CASE("Schedule adjustments are append-only per user", "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  core::ScheduleAdjustment skip = make_skip("a1", kT0);
+  skip.reason = "sick";
+
+  const auto first = f.append(skip);
+  REQUIRE(first.ok);
+  CHECK(first.inserted);
+  CHECK(first.adjustment == skip);
+  const auto repeat = f.append(skip);
+  REQUIRE(repeat.ok);
+  CHECK_FALSE(repeat.inserted);
+  CHECK(repeat.adjustment == skip);
+
+  core::ScheduleAdjustment changed = skip;
+  changed.reason = "travel";
+  CHECK(f.append(changed).error_code == PersistenceErrorCode::kContentConflict);
+
+  f.add_second_user();
+  core::ScheduleAdjustment of_u2 = changed;
+  of_u2.user_id = "u2";
+  of_u2.mesocycle_id = "m-u2";
+  const auto other = f.append(of_u2);
+  REQUIRE(other.ok);
+  CHECK(other.inserted);
+
+  const auto latest = f.store.query_latest_mesocycle_records(
+      {.user_id = "u1", .mesocycle_id = "m1", .as_of_epoch_ms = kAsOf});
+  CHECK(latest.skipped_day == skip);
+}
+
+TEST_CASE("Exercise history holds the newest entries per exercise with their notes",
+          "[persistence][integrity][history]") {
+  LedgerFixture f;
+  f.add_second_user();
+  static_cast<void>(must_save(f.store, make_program("p3", "m3")));
+
+  core::WorkoutSession oldest = make_session("s1", kT0, "m3");
+  oldest.exercises.push_back(make_performed("s1-e1", "ex-row", 1));
+  oldest.exercises[1].planned_exercise_ref_id = "ex-bench";
+  oldest.exercises[1].sets.push_back(make_set("s1-e1-s1", 1, core::SetKind::kWarmup));
+  oldest.exercises[1].sets[0].clusters.push_back(oldest.exercises[1].sets[0].clusters[0]);
+  oldest.exercises[1].sets[0].clusters[1].cluster_index = 1;
+  oldest.exercises[1].sets[0].clusters[1].cluster_type = core::SetClusterType::kDropset;
+  oldest.notes = {make_log_note("whole", std::nullopt), make_log_note("on-bench", "s1-e0"),
+                  make_log_note("on-row", "s1-e1")};
+  const core::WorkoutSession s1 = f.must_append(oldest);
+  static_cast<void>(f.must_append(make_session("s2", kT0 + 5000)));
+  static_cast<void>(f.must_append(make_session("s3", kT0 + 5000)));
+  core::WorkoutSession foreign = make_session("s9", kT0 + 9000, "m-u2");
+  foreign.user_id = "u2";
+  static_cast<void>(f.must_append(foreign));
+
+  const auto reply =
+      f.store.query_exercise_history({.user_id = "u1",
+                                      .exercises = {{.exercise_ref_id = "ex-bench", .limit = 2},
+                                                    {.exercise_ref_id = "ex-row", .limit = 5},
+                                                    {.exercise_ref_id = "ex-never", .limit = 5}}});
+  INFO(reply.error_message);
+  REQUIRE(reply.ok);
+  REQUIRE(reply.exercises.size() == 3);
+  CHECK(reply.exercises[0].exercise_ref_id == "ex-bench");
+  CHECK(session_ids(reply.exercises[0]) == Ids{"s3", "s2"});
+  CHECK(reply.exercises[2].exercise_ref_id == "ex-never");
+  CHECK(reply.exercises[2].entries.empty());
+
+  REQUIRE(session_ids(reply.exercises[1]) == Ids{"s1"});
+  const ExerciseHistoryEntry& row = reply.exercises[1].entries[0];
+  CHECK(row.mesocycle_id == "m3");
+  CHECK(row.split_day_id == "p1-day");
+  CHECK(row.phase_tag == core::MesocyclePhase::kInitial);
+  CHECK(row.started_at_epoch_ms == kT0);
+  CHECK(row.exercise == s1.exercises[1]);
+  CHECK(note_ids(row.notes) == Ids{"on-row", "whole"});
+
+  const auto all = f.store.query_exercise_history(
+      {.user_id = "u1", .exercises = {{.exercise_ref_id = "ex-bench", .limit = 9}}});
+  REQUIRE(all.ok);
+  REQUIRE(session_ids(all.exercises[0]) == Ids{"s3", "s2", "s1"});
+  CHECK(all.exercises[0].entries[2].exercise == s1.exercises[0]);
+  CHECK(note_ids(all.exercises[0].entries[2].notes) == Ids{"on-bench", "whole"});
+
+  CHECK(f.store.query_exercise_history({.user_id = ""}).error_code ==
+        PersistenceErrorCode::kInvalidArgument);
+  CHECK(f.store
+            .query_exercise_history(
+                {.user_id = "u1", .exercises = {{.exercise_ref_id = "ex-bench", .limit = -1}}})
+            .error_code == PersistenceErrorCode::kInvalidArgument);
+}
+
+TEST_CASE("The last working session of each exercise ignores warmup-only sessions",
+          "[persistence][integrity][history]") {
+  LedgerFixture f;
+  f.add_second_user();
+  const core::WorkoutSession s1 = f.must_append(make_session("s1", kT0));
+  core::WorkoutSession second = make_session("s2", kT0 + 1000);
+  second.exercises[0].sets[0].set_kind = core::SetKind::kWarmup;
+  second.exercises.push_back(make_performed("s2-e1", "ex-row", 1));
+  const core::WorkoutSession s2 = f.must_append(second);
+  core::WorkoutSession third = make_session("s3", kT0 + 2000);
+  third.exercises[0] = make_performed("s3-e0", "ex-row");
+  third.exercises[0].sets[0].set_kind = core::SetKind::kWarmup;
+  static_cast<void>(f.must_append(third));
+  core::WorkoutSession foreign = make_session("s9", kT0 + 9000, "m-u2");
+  foreign.user_id = "u2";
+  static_cast<void>(f.must_append(foreign));
+
+  const auto reply =
+      f.store.query_last_working_sessions({.user_id = "u1", .as_of_epoch_ms = kAsOf});
+  INFO(reply.error_message);
+  REQUIRE(reply.ok);
+  CHECK(reply.exercises ==
+        std::vector<LastWorkingSession>{{.exercise_ref_id = "ex-bench", .session_id = "s1"},
+                                        {.exercise_ref_id = "ex-row", .session_id = "s2"}});
+  CHECK(reply.sessions == std::vector<core::WorkoutSession>{s1, s2});
+
+  // A session that is newest for two exercises is listed once.
+  core::WorkoutSession both = make_session("s4", kT0 + 3000);
+  both.exercises.push_back(make_performed("s4-e1", "ex-row", 1));
+  const core::WorkoutSession s4 = f.must_append(both);
+  CHECK(f.store.query_last_working_sessions({.user_id = "u1", .as_of_epoch_ms = kAsOf}).sessions ==
+        std::vector<core::WorkoutSession>{s4});
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("The latest records of a mesocycle are its newest session and skipped day",
+          "[persistence][integrity][history]") {
+  LedgerFixture f;
+  f.add_second_user();
+  static_cast<void>(must_save(f.store, make_program("p3", "m3")));
+  const auto query = [&f](const std::string& user_id) {
+    auto reply = f.store.query_latest_mesocycle_records(
+        {.user_id = user_id, .mesocycle_id = "m1", .as_of_epoch_ms = kAsOf});
+    REQUIRE(reply.ok);
+    return reply;
+  };
+  CHECK_FALSE(query("u1").session.has_value());
+  CHECK_FALSE(query("u1").skipped_day.has_value());
+
+  // Appended out of order: the times decide.
+  const core::WorkoutSession newest = f.must_append(make_session("s1", kT0 + 5000));
+  static_cast<void>(f.must_append(make_session("s2", kT0 + 3000)));
+  static_cast<void>(f.must_append(make_session("s3", kT0 + 9000, "m3")));
+  REQUIRE(f.append(make_skip("a2", kT0 + 200)).ok);
+  REQUIRE(f.append(make_skip("a1", kT0 + 100)).ok);
+  REQUIRE(f.append(make_skip("a4", kT0 + 900, "m3")).ok);
+  core::ScheduleAdjustment override_day = make_skip("a3", kT0 + 300);
+  override_day.kind = core::ScheduleAdjustmentKind::kMuscleGroupOverride;
+  override_day.resolution_mode = core::ScheduleResolutionMode::kReplaceMuscleGroup;
+  override_day.replaced_muscle_group_id = "chest";
+  override_day.substitute_muscle_group_id = "back";
+  REQUIRE(f.append(override_day).ok);
+
+  CHECK(query("u1").session == newest);
+  CHECK(query("u1").skipped_day == make_skip("a2", kT0 + 200));
+  CHECK_FALSE(query("u2").session.has_value());
+  CHECK_FALSE(query("u2").skipped_day.has_value());
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE(
+    "A racing adjustment append and program delete never leave one "
+    "without a mesocycle",
+    "[persistence][integrity][ledger]") {
+  LedgerFixture f;
+  SqliteStore other;
+  open_store(other, f.db_path(), migrations_dir());
+  SideConnection side(f.db_path());
+
+  for (int round = 0; round < 40; ++round) {
+    const std::string suffix = std::to_string(round);
+    static_cast<void>(must_save(f.store, make_program("race-" + suffix, "race-m" + suffix)));
+
+    std::latch start(2);
+    auto pending = std::async(std::launch::async, [&] {
+      start.arrive_and_wait();
+      return f.append(make_skip("a" + suffix, kT0, "race-m" + suffix));
+    });
+    start.arrive_and_wait();
+    const auto deleted =
+        other.delete_program({.user_id = "u1", .program_id = "race-" + suffix, .version = 1});
+    const auto appended = pending.get();
+
+    INFO(appended.error_message << " / " << deleted.error_message);
+    if (appended.ok) {
+      CHECK(deleted.error_code == PersistenceErrorCode::kProgramHasHistory);
+    } else {
+      CHECK(appended.error_code == PersistenceErrorCode::kMesocycleNotFound);
+      CHECK(deleted.ok);
+    }
+  }
+  CHECK(side.count("schedule_adjustments a WHERE NOT EXISTS (SELECT 1 FROM mesocycles m"
+                   " WHERE m.user_id = a.user_id AND m.id = a.mesocycle_id)") == 0);
+}
+
+TEST_CASE("Records with the same time are ranked by id", "[persistence][integrity][history]") {
+  LedgerFixture f;
+  // The higher id goes in first, so insertion order cannot pick it.
+  static_cast<void>(f.must_append(make_session("s-b")));
+  static_cast<void>(f.must_append(make_session("s-a")));
+  REQUIRE(f.append(make_skip("a-b", kT0)).ok);
+  REQUIRE(f.append(make_skip("a-a", kT0)).ok);
+
+  const auto latest = f.store.query_latest_mesocycle_records(
+      {.user_id = "u1", .mesocycle_id = "m1", .as_of_epoch_ms = kAsOf});
+  CHECK(require_present(latest.session).id == "s-b");
+  CHECK(require_present(latest.skipped_day).id == "a-b");
+  const auto working =
+      f.store.query_last_working_sessions({.user_id = "u1", .as_of_epoch_ms = kAsOf});
+  CHECK(working.exercises ==
+        std::vector<LastWorkingSession>{{.exercise_ref_id = "ex-bench", .session_id = "s-b"}});
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("Records dated after the server time are not the latest ones",
+          "[persistence][integrity][history]") {
+  LedgerFixture f;
+  const core::TimestampMs as_of = kT0 + 5000;
+  // Finished and written exactly at the server time, so still counted.
+  const core::WorkoutSession valid = f.must_append(make_session("s1", as_of - 1000));
+  REQUIRE(f.append(make_skip("a1", as_of)).ok);
+  // A phone clock ahead: started in time but finished later, and wholly ahead.
+  static_cast<void>(f.must_append(make_session("s2", as_of - 999)));
+  core::WorkoutSession ahead = make_session("s3", as_of + 100000);
+  ahead.exercises.push_back(make_performed("s3-e1", "ex-row", 1));
+  static_cast<void>(f.must_append(ahead));
+  REQUIRE(f.append(make_skip("a2", as_of + 1)).ok);
+
+  const auto latest = f.store.query_latest_mesocycle_records(
+      {.user_id = "u1", .mesocycle_id = "m1", .as_of_epoch_ms = as_of});
+  REQUIRE(latest.ok);
+  CHECK(latest.session == valid);
+  CHECK(latest.skipped_day == make_skip("a1", as_of));
+
+  const auto working =
+      f.store.query_last_working_sessions({.user_id = "u1", .as_of_epoch_ms = as_of});
+  REQUIRE(working.ok);
+  CHECK(working.exercises ==
+        std::vector<LastWorkingSession>{{.exercise_ref_id = "ex-bench", .session_id = "s1"}});
+  CHECK(working.sessions == std::vector<core::WorkoutSession>{valid});
+
+  for (const core::TimestampMs bad : {core::TimestampMs{0}, core::TimestampMs{-1}}) {
+    CHECK(
+        f.store.query_last_working_sessions({.user_id = "u1", .as_of_epoch_ms = bad}).error_code ==
+        PersistenceErrorCode::kInvalidArgument);
+    CHECK(f.store
+              .query_latest_mesocycle_records(
+                  {.user_id = "u1", .mesocycle_id = "m1", .as_of_epoch_ms = bad})
+              .error_code == PersistenceErrorCode::kInvalidArgument);
+  }
+}
+
+TEST_CASE("A performed exercise without sets is not a history entry",
+          "[persistence][integrity][history]") {
+  LedgerFixture f;
+  static_cast<void>(f.must_append(make_session("s1", kT0)));
+  core::WorkoutSession skipped = make_session("s2", kT0 + 1000);
+  skipped.exercises[0].sets.clear();
+  skipped.exercises.push_back(make_performed("s2-e1", "ex-row", 1));
+  static_cast<void>(f.must_append(skipped));
+
+  const auto reply = f.store.query_exercise_history(
+      {.user_id = "u1", .exercises = {{.exercise_ref_id = "ex-bench", .limit = 1}}});
+  REQUIRE(reply.ok);
+  CHECK(session_ids(reply.exercises[0]) == Ids{"s1"});
 }
