@@ -103,7 +103,7 @@ class TempWorkspace {
   const auto body = nlohmann::json::parse(res.body());
   return body.at("status") == "ok" && body.at("service") == "lift-lab" &&
          body.at("version") == "0.1.0" && body.at("auth_mode") == "local_single_user" &&
-         body.at("healthy_systems") == 4 && body.at("degraded_systems") == 0;
+         body.at("healthy_systems") == 5 && body.at("degraded_systems") == 0;
 }
 
 [[nodiscard]] std::string run_app_end_to_end_scenario() {
@@ -159,7 +159,7 @@ class TempWorkspace {
   const lift_lab::AppStatus st = app.status();
   if (port == 0 || st.state != lift_lab::AppLifecycleState::Running ||
       st.bind_address != "127.0.0.1" || st.bound_port != port ||
-      st.auth_mode != "local_single_user" || st.healthy_systems != 4 || st.degraded_systems != 0) {
+      st.auth_mode != "local_single_user" || st.healthy_systems != 5 || st.degraded_systems != 0) {
     return "App::status mismatch";
   }
   if (!verify_app_health(http_get(port, "/health"))) {

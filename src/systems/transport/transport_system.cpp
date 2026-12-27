@@ -39,6 +39,7 @@
 #include "systems/config/config_types.hpp"
 #include "systems/transport/request_guard.hpp"
 #include "systems/transport/routes_catalog.hpp"
+#include "systems/transport/routes_sync.hpp"
 #include "systems/transport/worker_pool.hpp"
 
 namespace lift_lab::transport {
@@ -218,6 +219,10 @@ void ensure_correlation_header(http::response<http::string_body>& res,
 
 [[nodiscard]] bool is_api_v1(const std::vector<std::string>& segments) noexcept {
   return segments.size() >= 2 && segments[0] == "api" && segments[1] == "v1";
+}
+
+[[nodiscard]] bool is_sync_v1(const std::vector<std::string>& segments) noexcept {
+  return segments.size() >= 3 && segments[2] == "sync";
 }
 
 [[nodiscard]] std::string_view header_value(const http::request<http::string_body>& req,
@@ -709,6 +714,9 @@ struct ServerRuntime {
           .correlation_id_header = corr.header_value,
           .bus_correlation_id = corr.bus_id,
       };
+      if (is_sync_v1(*segments)) {
+        return handle_sync_v1_request(req, *segments, ctx);
+      }
       return handle_catalog_v1_request(req, *segments, raw_query, ctx);
     }
 

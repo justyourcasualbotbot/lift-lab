@@ -535,3 +535,14 @@
 - **Review (fresh Opus 5.6 `high`, read-only):** 1 blocker, 1 major, 6 minor. Fixed, except the 0-reps rule, which waits for the lead. Blocker: a workout with an own overlay of a master exercise was refused for good. Major: one session with a wrong future date would have held back the next training day and the balance for good; the queries now take a time limit, and the plan has a "Wrong phone clock" rule.
 - **Open with the lead:** whether a set may have 0 reps (a missed lift). Today it refuses the whole workout.
 - **Self-Verify:** **PASS** — `debug`, `asan`, `tsan` `135/135` each; WASM build; `lint_cpp`. One-year data: history of 60 exercises at most `17.4 ms`, last working sessions `3.6 ms` (limit `150 ms`).
+
+---
+
+### Task `2.1.3` — `session_sync` System & Sync Routes (`2026-12-27`)
+- **Handoff:** `tmp/handoff/2.1.3.md` (routes, result codes, "Stage 2.2 must know"); hand test `tests/stage_2_1_user_test.md`
+- **Deliverables:** `POST /api/v1/sync/hydrate` and `/api/v1/sync/upload`; download with program choice, next training day, history, and balance; upload with one result per item; history trimmed first above 512 KB; Protobuf mapping and response helpers moved out of `routes_catalog.cpp` without a change in behaviour. `/health` now counts 5 systems.
+- **Brief gap:** the health count is asserted in `app_boundary_test.cpp` and `phase1_integration_test.cpp`, which the brief did not list. The main agent changed `4` to `5` there.
+- **Review (fresh Opus 5.6 `high`, read-only):** no blockers, no major, 6 minor, all fixed. Mainly: a refusal names the field that was wrong; a note with an unknown status is refused instead of becoming active; every stored field now has a test that fails without its mapping (150 of 154 mapping lines, the other 4 have no visible effect).
+- **Measured** (5 days, 7 exercises each, 5 sets): download with the last 6 workouts `179 KB` in `35 ms`; with the last 20 trimmed to `512 KB`; upload of 20 full workouts `19 ms` (`debug`).
+- **Self-Verify:** **PASS** — `debug`, `clang-debug`, `asan`, `tsan` `159/159` each; integration `20/20`; WASM build and parity; `lint_cpp`.
+- **Known limits:** a workout with a wrong future date still shows in the history; metadata with the same version and time but other content overwrites, as before.

@@ -78,7 +78,7 @@ Run all commands below from your `lift-lab` repository root (the directory conta
    )
    ```
    - **Expected:**
-     - `GET /health` returns HTTP `200` with `healthy_systems: 4`, `degraded_systems: 0`.
+     - `GET /health` returns HTTP `200` with `healthy_systems: 5`, `degraded_systems: 0`.
      - All **12** Playwright L3 E2E tests pass across both `desktop-chromium` (`1440×900`) and `mobile-chromium` (`390×844`):
        - **Phase 0 carry-forward (`phase0_offline_boot.spec.ts`, 6 tests):** Service Worker activation (`lift-lab-shell-v1`), Dexie v1 preference persistence, Airplane-Mode cold boot `< 1500 ms`, Light/Dark overflow & touch target checks, fail-loud `/config/ui` unknown-key alert.
        - **Phase 1 desktop authoring (`phase1_desktop_authoring.spec.ts`, 6 tests):**
@@ -109,7 +109,7 @@ Run all commands below from your `lift-lab` repository root (the directory conta
    ```
    - **Expected:**
      - Runs as non-root `liftlab`, carries zero build toolchains, packages `/app/bin/lift-lab-server`, `/app/migrations/0001_initial.sql`, `/app/config/master_exercises_seed.json`, and `/app/ui/dist/`.
-     - `/health` reports `4` healthy systems, `/api/v1/registry/muscle-groups` returns `14` groups, `/api/v1/registry/exercises` returns HTTP `200` `Content-Type: application/x-protobuf`, and SPA routes `/registry` and `/programs` return HTTP `200`.
+     - `/health` reports `5` healthy systems, `/api/v1/registry/muscle-groups` returns `14` groups, `/api/v1/registry/exercises` returns HTTP `200` `Content-Type: application/x-protobuf`, and SPA routes `/registry` and `/programs` return HTTP `200`.
 
 ---
 

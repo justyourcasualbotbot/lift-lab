@@ -256,7 +256,7 @@ TEST_CASE("Phase 1 full-app health, seeded registry, master append, overlays, pr
     CHECK(res["X-Correlation-Id"] == "corr-health-001");
     const auto json = nlohmann::json::parse(res.body());
     CHECK(json.at("status") == "ok");
-    CHECK(json.at("healthy_systems") == 4);
+    CHECK(json.at("healthy_systems") == 5);
     CHECK(json.at("degraded_systems") == 0);
   }
 

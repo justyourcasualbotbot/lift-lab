@@ -19,6 +19,7 @@
 #include "systems/catalog_program/catalog_program_system.hpp"
 #include "systems/config/config_system.hpp"
 #include "systems/persistence/persistence_system.hpp"
+#include "systems/session_sync/session_sync_system.hpp"
 #include "systems/transport/transport_system.hpp"
 #include "user/user_api.h"
 
@@ -170,6 +171,7 @@ void apply_string_env_override(std::optional<std::string>& target, const char* e
     const std::shared_ptr<config::ConfigSystem>& config_sys,
     const std::shared_ptr<persistence::PersistenceSystem>& persistence_sys,
     const std::shared_ptr<catalog_program::CatalogProgramSystem>& catalog_sys,
+    const std::shared_ptr<session_sync::SessionSyncSystem>& sync_sys,
     const std::shared_ptr<transport::TransportSystem>& transport_sys) {
   transport::HealthSummary summary{.healthy_systems = 0, .degraded_systems = 0};
   auto count_system = [&summary](const ISystem* sys) {
@@ -187,6 +189,7 @@ void apply_string_env_override(std::optional<std::string>& target, const char* e
   count_system(config_sys.get());
   count_system(persistence_sys.get());
   count_system(catalog_sys.get());
+  count_system(sync_sys.get());
   count_system(transport_sys.get());
   return summary;
 }
@@ -206,6 +209,7 @@ struct App::Impl {
   std::shared_ptr<config::ConfigSystem> config_system;
   std::shared_ptr<persistence::PersistenceSystem> persistence_system;
   std::shared_ptr<catalog_program::CatalogProgramSystem> catalog_program_system;
+  std::shared_ptr<session_sync::SessionSyncSystem> session_sync_system;
   std::shared_ptr<transport::TransportSystem> transport_system;
 
   explicit Impl(AppConfig cfg) : config(std::move(cfg)) {}
@@ -213,6 +217,7 @@ struct App::Impl {
   static void teardown_locked_components(
       std::shared_ptr<ws::Bus>& active_bus,
       std::shared_ptr<transport::TransportSystem>& active_transport,
+      std::shared_ptr<session_sync::SessionSyncSystem>& active_sync,
       std::shared_ptr<catalog_program::CatalogProgramSystem>& active_catalog,
       std::shared_ptr<persistence::PersistenceSystem>& active_persistence,
       std::shared_ptr<config::ConfigSystem>& active_config) {
@@ -222,6 +227,9 @@ struct App::Impl {
     }
     if (active_bus != nullptr && !active_bus->is_stopped()) {
       [[maybe_unused]] const auto drained = active_bus->stop_and_drain();
+    }
+    if (active_sync != nullptr) {
+      [[maybe_unused]] const auto sync_stopped = active_sync->stop();
     }
     if (active_catalog != nullptr) {
       [[maybe_unused]] const auto catalog_stopped = active_catalog->stop();
@@ -233,6 +241,7 @@ struct App::Impl {
       [[maybe_unused]] const auto config_stopped = active_config->stop();
     }
     active_transport.reset();
+    active_sync.reset();
     active_catalog.reset();
     active_persistence.reset();
     active_config.reset();
@@ -273,17 +282,18 @@ AppResult<void> App::start() {
     auto config_sys = std::make_shared<config::ConfigSystem>(bus, std::move(*cfg_options_res));
     std::shared_ptr<persistence::PersistenceSystem> persistence_sys;
     std::shared_ptr<catalog_program::CatalogProgramSystem> catalog_sys;
+    std::shared_ptr<session_sync::SessionSyncSystem> sync_sys;
     std::shared_ptr<transport::TransportSystem> transport_sys;
 
     auto fail_startup = [&](const SystemError& err) -> AppResult<void> {
-      Impl::teardown_locked_components(bus, transport_sys, catalog_sys, persistence_sys,
+      Impl::teardown_locked_components(bus, transport_sys, sync_sys, catalog_sys, persistence_sys,
                                        config_sys);
       std::scoped_lock lock(impl_->mutex);
       impl_->state = AppLifecycleState::Failed;
       return ws::unexpected_error(map_system_error(err.code), format_system_error(err), "app");
     };
 
-    // Startup order: config -> persistence -> catalog_program -> transport.
+    // Startup order: config -> persistence -> catalog_program -> session_sync -> transport.
     if (auto cfg_start = config_sys->start(); !cfg_start.has_value()) {
       return fail_startup(cfg_start.error());
     }
@@ -309,6 +319,13 @@ AppResult<void> App::start() {
       return fail_startup(catalog_start.error());
     }
 
+    sync_sys = std::make_shared<session_sync::SessionSyncSystem>(
+        bus,
+        session_sync::SessionSyncOptions{.bus_request_timeout_ms = kDefaultBusRequestTimeoutMs});
+    if (auto sync_start = sync_sys->start(); !sync_start.has_value()) {
+      return fail_startup(sync_start.error());
+    }
+
     const config::AppConfigSnapshot snap = config_sys->snapshot();
     transport::TransportConfig transport_cfg{
         .bind_address = snap.bind_address,
@@ -327,12 +344,13 @@ AppResult<void> App::start() {
     std::weak_ptr<config::ConfigSystem> weak_config = config_sys;
     std::weak_ptr<persistence::PersistenceSystem> weak_persistence = persistence_sys;
     std::weak_ptr<catalog_program::CatalogProgramSystem> weak_catalog = catalog_sys;
+    std::weak_ptr<session_sync::SessionSyncSystem> weak_sync = sync_sys;
     auto weak_transport_holder = std::make_shared<std::weak_ptr<transport::TransportSystem>>();
 
-    auto health_provider = [weak_config, weak_persistence, weak_catalog,
+    auto health_provider = [weak_config, weak_persistence, weak_catalog, weak_sync,
                             weak_transport_holder]() -> transport::HealthSummary {
       return summarize_health(weak_config.lock(), weak_persistence.lock(), weak_catalog.lock(),
-                              weak_transport_holder->lock());
+                              weak_sync.lock(), weak_transport_holder->lock());
     };
 
     transport_sys = std::make_shared<transport::TransportSystem>(bus, std::move(transport_cfg),
@@ -350,6 +368,7 @@ AppResult<void> App::start() {
       impl_->config_system = std::move(config_sys);
       impl_->persistence_system = std::move(persistence_sys);
       impl_->catalog_program_system = std::move(catalog_sys);
+      impl_->session_sync_system = std::move(sync_sys);
       impl_->transport_system = std::move(transport_sys);
       impl_->bind_address = snap.bind_address;
       impl_->auth_mode = snap.auth_mode;
@@ -370,6 +389,7 @@ AppResult<void> App::stop() {
     std::shared_ptr<ws::Bus> active_bus;
     std::shared_ptr<transport::TransportSystem> active_transport;
     std::shared_ptr<catalog_program::CatalogProgramSystem> active_catalog;
+    std::shared_ptr<session_sync::SessionSyncSystem> active_sync;
     std::shared_ptr<persistence::PersistenceSystem> active_persistence;
     std::shared_ptr<config::ConfigSystem> active_config;
 
@@ -377,19 +397,21 @@ AppResult<void> App::stop() {
       std::scoped_lock lock(impl_->mutex);
       if (impl_->state == AppLifecycleState::Stopped && impl_->bus == nullptr &&
           impl_->transport_system == nullptr && impl_->catalog_program_system == nullptr &&
-          impl_->persistence_system == nullptr && impl_->config_system == nullptr) {
+          impl_->session_sync_system == nullptr && impl_->persistence_system == nullptr &&
+          impl_->config_system == nullptr) {
         return {};
       }
       impl_->state = AppLifecycleState::Stopping;
       active_bus = std::move(impl_->bus);
       active_transport = std::move(impl_->transport_system);
       active_catalog = std::move(impl_->catalog_program_system);
+      active_sync = std::move(impl_->session_sync_system);
       active_persistence = std::move(impl_->persistence_system);
       active_config = std::move(impl_->config_system);
       impl_->bound_port.store(0, std::memory_order_release);
     }
 
-    Impl::teardown_locked_components(active_bus, active_transport, active_catalog,
+    Impl::teardown_locked_components(active_bus, active_transport, active_sync, active_catalog,
                                      active_persistence, active_config);
 
     {
@@ -408,6 +430,7 @@ AppStatus App::status() const {
   std::shared_ptr<config::ConfigSystem> config_sys;
   std::shared_ptr<persistence::PersistenceSystem> persistence_sys;
   std::shared_ptr<catalog_program::CatalogProgramSystem> catalog_sys;
+  std::shared_ptr<session_sync::SessionSyncSystem> sync_sys;
   std::shared_ptr<transport::TransportSystem> transport_sys;
   AppStatus out;
   {
@@ -419,11 +442,12 @@ AppStatus App::status() const {
     config_sys = impl_->config_system;
     persistence_sys = impl_->persistence_system;
     catalog_sys = impl_->catalog_program_system;
+    sync_sys = impl_->session_sync_system;
     transport_sys = impl_->transport_system;
   }
 
   const transport::HealthSummary summary =
-      summarize_health(config_sys, persistence_sys, catalog_sys, transport_sys);
+      summarize_health(config_sys, persistence_sys, catalog_sys, sync_sys, transport_sys);
   out.healthy_systems = summary.healthy_systems;
   out.degraded_systems = summary.degraded_systems;
   return out;

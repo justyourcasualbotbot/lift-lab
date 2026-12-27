@@ -79,7 +79,7 @@ WS_DOCKER_ARGS="--network=none" ./scripts/gen_proto.sh
 
 **Expected:**
 - [ ] Runs `lift_lab_phase1_integration_test` (`LABELS "integration"`) against a live `lift_lab::App` (`ConfigSystem` + SQLite WAL `PersistenceSystem` + `CatalogProgramSystem` + Boost.Beast `TransportSystem` on ephemeral port `0`).
-- [ ] `GET /health` reports `healthy_systems == 4`, `degraded_systems == 0`.
+- [ ] `GET /health` reports `healthy_systems == 5`, `degraded_systems == 0`.
 - [ ] `GET /api/v1/registry/muscle-groups` returns all `14` seeded muscle groups (binary Protobuf and ProtoJSON); `GET /api/v1/registry/exercises` returns all `32` seeded master exercises.
 - [ ] `POST /api/v1/registry/exercises/master` returns `201 Created`; duplicate/mutation returns `409 Conflict` with `CatalogApiErrorResponse`.
 - [ ] `PUT /api/v1/registry/exercises/overlay` archives/customizes an exercise; `POST /api/v1/profiles/equipment` saves a default `EquipmentSetupProfile`; `PUT /api/v1/notes/pinned` + `POST /api/v1/notes/pinned/{id}/dismiss` persist and dismiss notes.
@@ -124,7 +124,7 @@ sleep 1
 # Verify /app/migrations exists inside the running container
 docker exec "${RUNTIME_NAME}" ls -la /app/migrations
 
-# Probe 1: /health reports 4 healthy systems and echoes X-Correlation-Id
+# Probe 1: /health reports 5 healthy systems and echoes X-Correlation-Id
 curl -fsS -i -H "X-Correlation-Id: stage-1-2-health" \
   "http://127.0.0.1:${RUNTIME_PORT}/health"
 
@@ -147,7 +147,7 @@ docker rmi "${RUNTIME_TAG}"
 
 **Expected:**
 - [ ] Runtime image builds cleanly with `/app/migrations/0001_initial.sql` owned by `liftlab:liftlab`.
-- [ ] `/health` returns HTTP `200`, `X-Correlation-Id: stage-1-2-health`, `"status":"ok"`, `"healthy_systems":4`, `"degraded_systems":0`.
+- [ ] `/health` returns HTTP `200`, `X-Correlation-Id: stage-1-2-health`, `"status":"ok"`, `"healthy_systems":5`, `"degraded_systems":0`.
 - [ ] `/api/v1/registry/muscle-groups` with `Accept: application/json` returns HTTP `200` with all 14 seeded muscle groups.
 - [ ] `/api/v1/registry/exercises` without `Accept` returns HTTP `200` with `Content-Type: application/x-protobuf` and non-zero `Content-Length`.
 - [ ] `/api/v1/programs?user_id=other_user` returns `Cross-tenant status: 403`.
@@ -167,6 +167,6 @@ Because Stage `1.2` is a backend-only milestone (no Stage `1.3` Program Authorin
 
 - [ ] Pillar 1: `deps.json` valid, offline `gen_proto.sh` clean, all 5 presets (`debug`, `asan`, `tsan`, `clang-debug`, `wasm`) + `lint_cpp.sh` green.
 - [ ] Pillar 2: `scripts/test.sh integration` green + `persistence` 1-year budget & `catalog_program` / `lift_core` suites green.
-- [ ] Pillar 3: Slim runtime container boots cleanly with `/app/migrations`, passes live `/health` (`healthy_systems: 4`) and `/api/v1/*` probes, and cleans up.
+- [ ] Pillar 3: Slim runtime container boots cleanly with `/app/migrations`, passes live `/health` (`healthy_systems: 5`) and `/api/v1/*` probes, and cleans up.
 - [ ] Gate 4A: Cold-consumer CLI sandbox executed under `tmp/sandbox/stage_1_2/` and audit recorded in `tmp/handoff/gate4_stage_1_2.md`.
 - [ ] Gate 4B: Lead confirmation and Stage `1.2` closure sign-off.

@@ -31,7 +31,7 @@ Run every command from the `lift-lab` project root (the folder with `CMakeLists.
    LAN_HOST=$(sed -n 's/^LIFT_LAB_LAN_HOST=//p' deploy/.env)
    curl --cacert lift-lab-root.crt "https://$LAN_HOST:20643/health"
    ```
-   **Expected:** JSON with `"status":"ok"` and `"healthy_systems":4`. No certificate error.
+   **Expected:** JSON with `"status":"ok"` and `"healthy_systems":5`. No certificate error.
 
 ---
 
@@ -229,7 +229,7 @@ curl -fsS -H 'Accept: application/json' http://127.0.0.1:18080/api/v1/registry/m
 
 1. [ ] **Expected:**
    - the log has `catalog_program: seed entry for master exercise 'ex-barbell-back-squat' differs from the stored append-only row; keeping the stored row`;
-   - `/health` is `ok` with 4 healthy systems;
+   - `/health` is `ok` with 5 healthy systems;
    - the exercise is still `Barbell Back Squat` (stored row kept);
    - the muscle group is now `Calves EDITED` (muscle groups follow the seed).
 

@@ -61,6 +61,7 @@ else()
     "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/transport/transport_types.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/persistence/persistence_types.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/catalog_program/catalog_program_types.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/session_sync/session_sync_types.hpp"
   )
   string(JOIN "|" LIFT_LAB_SYSTEM_TYPE_HEADERS_JOINED ${LIFT_LAB_SYSTEM_TYPE_HEADERS})
   set(LIFT_LAB_GENERATED_USER_TYPES_H
@@ -114,7 +115,10 @@ else()
 
   # Transport system (standalone Boost.Beast library; communicates with peer systems only via ws::Bus).
   add_library(lift_lab_transport_system STATIC
+    src/systems/transport/api_response.cpp
+    src/systems/transport/proto_mapping.cpp
     src/systems/transport/routes_catalog.cpp
+    src/systems/transport/routes_sync.cpp
     src/systems/transport/transport_system.cpp
   )
   add_library(lift_lab::transport_system ALIAS lift_lab_transport_system)
@@ -183,6 +187,25 @@ else()
   )
   lift_lab_enable_warnings(lift_lab_catalog_program_system)
 
+  # Session sync system (hydration and upload; communicates with persistence and
+  # catalog_program only via ws::Bus).
+  add_library(lift_lab_session_sync_system STATIC
+    src/systems/session_sync/session_sync_system.cpp
+  )
+  add_library(lift_lab::session_sync_system ALIAS lift_lab_session_sync_system)
+  target_compile_features(lift_lab_session_sync_system PUBLIC cxx_std_23)
+  target_include_directories(lift_lab_session_sync_system
+    PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(lift_lab_session_sync_system
+    PUBLIC
+      ws::error
+      ws::bus
+      lift_lab::core
+  )
+  lift_lab_enable_warnings(lift_lab_session_sync_system)
+
   # Artifact 1 + 3: public user_api.h + hidden Pimpl src/app/app_api.cpp.
   # src/ and system targets are strictly PRIVATE so user code cannot include internal headers.
   add_library(lift_lab_user_api STATIC
@@ -204,6 +227,7 @@ else()
       lift_lab::config_system
       lift_lab::persistence_system
       lift_lab::catalog_program_system
+      lift_lab::session_sync_system
       lift_lab::transport_system
       ws::bus
   )
@@ -408,6 +432,24 @@ else()
       PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
     )
 
+    add_executable(lift_lab_session_sync_system_test
+      tests/cpp/session_sync_system_test.cpp
+    )
+    target_compile_features(lift_lab_session_sync_system_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_session_sync_system_test
+      PRIVATE
+        lift_lab::session_sync_system
+        lift_lab::transport_system
+        lift_lab::proto
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_session_sync_system_test)
+
+    catch_discover_tests(lift_lab_session_sync_system_test
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES TIMEOUT ${LIFT_LAB_DEFAULT_TEST_TIMEOUT}
+    )
+
     add_executable(lift_lab_app_hardening_test
       tests/cpp/app_hardening_test.cpp
     )
@@ -446,6 +488,29 @@ else()
     lift_lab_enable_warnings(lift_lab_phase1_integration_test)
 
     catch_discover_tests(lift_lab_phase1_integration_test
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      DISCOVERY_MODE PRE_TEST
+      PROPERTIES
+        LABELS "integration"
+        TIMEOUT ${LIFT_LAB_INTEGRATION_TEST_TIMEOUT}
+    )
+
+    add_executable(lift_lab_phase2_sync_integration_test
+      tests/cpp/phase2_sync_integration_test.cpp
+    )
+    target_compile_features(lift_lab_phase2_sync_integration_test PRIVATE cxx_std_23)
+    target_link_libraries(lift_lab_phase2_sync_integration_test
+      PRIVATE
+        lift_lab::user_api
+        lift_lab::proto
+        lift_lab::boost_headers
+        ${LIFT_LAB_SQLITE3_TARGET}
+        nlohmann_json::nlohmann_json
+        Catch2::Catch2WithMain
+    )
+    lift_lab_enable_warnings(lift_lab_phase2_sync_integration_test)
+
+    catch_discover_tests(lift_lab_phase2_sync_integration_test
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
       DISCOVERY_MODE PRE_TEST
       PROPERTIES
