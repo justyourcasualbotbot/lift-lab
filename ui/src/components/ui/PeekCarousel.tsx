@@ -7,7 +7,8 @@ export interface PeekCarouselProps {
 }
 
 /**
- * A row of choices that scrolls sideways. The next item peeks in from the right under
+ * A row of underlined tabs that scrolls sideways, flat so that it does not look like
+ * buttons. The next item peeks in from the right under
  * a fade; there are no arrows and no scrollbar. Touch swipes it, Shift and the wheel
  * scroll it, and choosing a peeking item brings the next ones into view. The plain
  * wheel keeps scrolling the page.
@@ -42,13 +43,13 @@ export function PeekCarousel({ label, testId, children }: PeekCarouselProps): Re
         ref={scrollerRef}
         data-testid={testId}
         aria-label={label}
-        className="peek-scroll m-0 min-w-0 border-0 py-1"
+        className="peek-scroll m-0 min-w-0 border-0 border-b border-divider py-0"
       >
         {children}
       </fieldset>
       <div
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-y-0 right-0 w-10 bg-linear-to-l from-app to-transparent transition-opacity duration-150 ${more ? "opacity-100" : "opacity-0"}`}
+        className={`pointer-events-none absolute top-0 right-0 bottom-px w-10 bg-linear-to-l from-app to-transparent transition-opacity duration-150 ${more ? "opacity-100" : "opacity-0"}`}
       />
     </div>
   );
@@ -57,7 +58,6 @@ export function PeekCarousel({ label, testId, children }: PeekCarouselProps): Re
 export interface PeekItemProps {
   readonly active: boolean;
   readonly onSelect: () => void;
-  readonly kicker?: string | undefined;
   readonly title: string;
   readonly sub: string;
   /** Marks an item that needs attention, with words for screen readers. */
@@ -68,7 +68,6 @@ export interface PeekItemProps {
 export function PeekItem({
   active,
   onSelect,
-  kicker,
   title,
   sub,
   problem,
@@ -93,23 +92,22 @@ export function PeekItem({
       data-testid={testId}
       aria-pressed={active}
       onClick={onSelect}
-      className="peek-item min-h-11 w-[8.875rem] px-3.5 py-2.5"
+      className="peek-item min-h-11 min-w-20 max-w-48 px-3.5 pt-2 pb-2.5 -outline-offset-2"
     >
-      {kicker !== undefined ? (
-        <span className="peek-sub flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider">
-          {kicker}
-          {problem !== undefined ? (
-            <>
-              <span className="peek-problem text-xs font-bold leading-none" aria-hidden="true">
-                !
-              </span>
-              <span className="sr-only">{problem}</span>
-            </>
-          ) : null}
-        </span>
-      ) : null}
-      <span className="mt-0.5 block truncate text-sm font-bold leading-tight">{title}</span>
-      <span className="peek-sub mt-1 block truncate text-[11px] tabular-nums-metric">{sub}</span>
+      <span className="flex items-center gap-1.5 text-sm font-bold leading-tight">
+        <span className="min-w-0 truncate">{title}</span>
+        {problem !== undefined ? (
+          <>
+            <span className="text-danger-text" aria-hidden="true">
+              !
+            </span>
+            <span className="sr-only">{problem}</span>
+          </>
+        ) : null}
+      </span>
+      <span className="mt-1 block truncate text-[11px] text-text-muted tabular-nums-metric">
+        {sub}
+      </span>
     </button>
   );
 }

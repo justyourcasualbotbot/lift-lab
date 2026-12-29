@@ -49,9 +49,10 @@ This document defines the **hard rules**, **soft rules**, **design tokens**, and
    - Default is **`Soft`** (`border-radius: 10px–12px`, borderless tonal fill).
    - `Pill`, `Sharp`, `Tactile 3D`, and `Soft Outline` are documented in the debugger as optional style presets; keep one consistent button style across the entire app rather than mixing radii arbitrarily.
 3. **Carousel / Selector Variants**
-   - Default is **`Wise Cards`** (compact elevated cards peeking off the right edge, ideal for split days with sub-metrics like set counts).
+   - Default is **`Underline Tabs`** everywhere *(lead decision, `2026-12-30`; it was `Wise Cards`)*: flat text with an accent line under the active item, so a selector does not look like a row of buttons. Items still peek off the right edge under the fade (hard rule 6), and the primary navigation keeps its full fill (hard rule 4).
+   - **`Wise Cards`** (compact elevated cards) were the first default.
    - **`Peek Pills`** work well for quick filter rows (e.g., Exercise Registry movement patterns).
-   - **`Underline Tabs`** or **`Metric Tiles`** can be used on dense data screens when vertical height is tight.
+   - **`Metric Tiles`** can be used on dense data screens when vertical height is tight.
 4. **Card Density & Grouping**
    - Group closely related stats (e.g., Weekly Sets + 7-day sparkline) into a single card rather than spawning many tiny 1-metric cards.
    - On taller forms (`Create Program`), group fields into logical sections (Program Identity, Mesocycle Structure, Split Days & Exercise Slots) with generous outer spacing (`16px–24px`) and tighter internal field spacing (`10px–12px`).
@@ -131,7 +132,7 @@ This document defines the **hard rules**, **soft rules**, **design tokens**, and
 
 | Feature | Mobile (`< 640px`) | Split Screen / V3 Vertical (`640px–820px`) | Desktop (`>= 1024px`) |
 | :--- | :--- | :--- | :--- |
-| **Navigation** | Fixed bottom tab bar (full-fill active tab) | Compact top bar: brand + status on row 1, full-fill 4-tab bar on row 2 | Persistent left sidebar (`240px`) with full-fill active nav items + bottom Local-First status footer |
+| **Navigation** | Fixed bottom tab bar (full-fill active tab) | Compact top bar: brand + status on row 1, full-fill 5-tab bar on row 2 (Overview, Programs, Registry, Create, Analytics) *(lead decision, `2026-12-30`; it was 4 tabs)* | Persistent left sidebar (`240px`) with full-fill active nav items + bottom Local-First status footer |
 | **Overview** | Single-column vertical stack: Hero Next Session → Weekly Sets → Local-First Engine → Recent Sessions | Hero card with 2×2 exercise preview grid → 2-col (`Weekly Sets` + `Local-First Engine`) → full-width `Recent Sessions` | 12-col bento grid: 8-col Hero + 4-col Weekly Sets/Engine on top, full-width or split Recent Sessions & Guardrails below |
 | **Programs & Guardrails** | Split-day horizontal carousel → active day slots → stacked Muscle Volume Guardrails | Split-day horizontal carousel → active day slots → 2-column Muscle Volume Guardrails grid | 2-column layout: left program authoring & split-day slots, right sticky Muscle Volume Guardrails rail |
 | **Exercise Registry** | Search bar → category carousel → vertical exercise list with expandable Equipment Profiles & Pinned Form Notes | Search bar + category carousel → stacked list/detail or compact 2-pane split depending on width | 2-pane master-detail: scrollable searchable exercise list on left, persistent detail editor (Equipment Setup Profiles, Pinned Form Notes) on right |

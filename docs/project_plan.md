@@ -762,6 +762,7 @@
 ## Stage 3.2 — Offline WASM Micro-Policy UI & Desktop Analytics / HITL
 
 - **Stage ID:** `3.2`
+- **Design:** the Analytics page follows `docs/ui-blueprints/lift_lab_ui_guidelines.md` on all three layouts *(lead, `2026-12-30`)*; its navigation entries exist since Stage `2.U`.
 - **Goal:** Run the compiled WASM Micro-Policy live in `/workout/today` and deliver Desktop `/analytics` (`uPlot` + Tailwind widgets) and `/recommendations` (HITL approval queue).
 - **Delivers:** Live offline Set $N \to N+1$ adjustments with off-policy trace logging, Desktop analytics & Benchmark views, HITL approval UI, and `tests/stage_3_2_user_test.md`.
 - **Depends on:** `3.1`.

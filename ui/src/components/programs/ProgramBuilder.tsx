@@ -1013,7 +1013,6 @@ export function ProgramBuilder({
                       testId={`day-tab-${dayIdx}`}
                       active={day.id === shownDay?.id}
                       onSelect={() => setShownDayId(day.id)}
-                      kicker={`Day ${dayIdx + 1}`}
                       title={splitDayName(day.name).title}
                       sub={dayCardLine(day.name, day.slots)}
                       problem={dayHasProblem(day) ? "Has a problem" : undefined}

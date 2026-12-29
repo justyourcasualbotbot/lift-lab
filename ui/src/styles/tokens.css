@@ -249,7 +249,7 @@
   /* Horizontal selector: the next item peeks in from the right, no arrows, no scrollbar. */
   .peek-scroll {
     display: flex;
-    gap: 0.625rem;
+    gap: 0.25rem;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x proximity;
@@ -271,34 +271,22 @@
   .peek-item {
     flex: 0 0 auto;
     scroll-snap-align: start;
-    border-radius: 0.875rem;
-    background-color: var(--surface-1);
-    color: var(--text-main);
+    border-bottom: 2px solid transparent;
+    color: var(--text-muted);
     text-align: left;
     transition:
-      background-color 150ms ease,
+      border-color 150ms ease,
       color 150ms ease;
   }
 
   .peek-item:hover {
-    background-color: var(--surface-2);
+    border-bottom-color: var(--surface-3);
+    color: var(--text-main);
   }
 
   .peek-item[aria-pressed="true"] {
-    background-color: var(--accent);
-    color: var(--accent-fg);
-  }
-
-  .peek-sub {
-    color: var(--text-muted);
-  }
-
-  .peek-problem {
-    color: var(--danger-text);
-  }
-
-  .peek-item[aria-pressed="true"] :is(.peek-sub, .peek-problem) {
-    color: inherit;
+    border-bottom-color: var(--accent);
+    color: var(--text-main);
   }
 
   /*

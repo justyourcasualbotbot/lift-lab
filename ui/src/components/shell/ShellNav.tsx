@@ -28,6 +28,7 @@ const TOP_ITEMS: readonly NavItem[] = [
   { to: "/programs", label: "Programs", icon: "programs" },
   { to: "/registry", label: "Registry", icon: "registry" },
   { to: "/programs/new", label: "Create", icon: "create" },
+  { to: "/analytics", label: "Analytics", icon: "analytics" },
 ];
 
 const BOTTOM_ITEMS: readonly NavItem[] = [
@@ -232,7 +233,7 @@ export function TopBar({
         </div>
       </div>
       {withTabs ? (
-        <nav aria-label="Primary" className="grid grid-cols-4 border-t border-divider">
+        <nav aria-label="Primary" className="grid grid-cols-5 border-t border-divider">
           <NavTabs
             items={TOP_ITEMS}
             pathname={pathname}

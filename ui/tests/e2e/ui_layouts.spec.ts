@@ -20,6 +20,7 @@ const ROUTES = [
   { path: "/programs", nav: { mobile: "Plans", split: "Programs", desktop: "Programs & Splits" } },
   { path: "/registry", nav: { mobile: "Lifts", split: "Registry", desktop: "Exercise Registry" } },
   { path: "/programs/new", nav: { mobile: "Plans", split: "Create", desktop: "Create Program" } },
+  { path: "/analytics", nav: { mobile: "Stats", split: "Analytics", desktop: "Analytics" } },
 ] as const;
 
 test.beforeEach(({ page: _page }, testInfo) => {
@@ -130,7 +131,11 @@ test("a selector peeks past the edge, without arrows or a scrollbar", async ({ p
         item.getBoundingClientRect(),
       );
       return {
-        bar: element.offsetHeight - element.clientHeight,
+        // Without the divider line below the items.
+        bar:
+          element.offsetHeight -
+          element.clientHeight -
+          Number.parseFloat(getComputedStyle(element).borderBottomWidth),
         cut: items.some((box) => box.left < window.innerWidth && box.right > window.innerWidth),
         fade: getComputedStyle(element.nextElementSibling ?? element).opacity,
         left: element.scrollLeft,
@@ -138,6 +143,15 @@ test("a selector peeks past the edge, without arrows or a scrollbar", async ({ p
     });
   await expect.poll(async () => (await look()).fade).toBe("1");
   expect(await look()).toMatchObject({ bar: 0, cut: true, left: 0 });
+
+  // Underlined, not filled: it must not look like a button.
+  const [chosen, other] = [strip.locator("button").nth(0), strip.locator("button").nth(1)];
+  for (const item of [chosen, other]) {
+    await expect(item).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(item).toHaveCSS("border-bottom-width", "2px");
+  }
+  await expect(other).toHaveCSS("border-bottom-color", "rgba(0, 0, 0, 0)");
+  await expect(chosen).not.toHaveCSS("border-bottom-color", "rgba(0, 0, 0, 0)");
 
   // The plain wheel scrolls the page, sideways it scrolls the strip; the fade goes at the end.
   await strip.hover();

@@ -87,7 +87,6 @@ export function ProgramPreview({
               testId={`preview-day-${index}`}
               active={item.id === day?.id}
               onSelect={() => setSelectedDayId(item.id)}
-              kicker={`Day ${index + 1}`}
               title={splitDayName(item.name).title}
               sub={dayCardLine(item.name, item.slots)}
             />
