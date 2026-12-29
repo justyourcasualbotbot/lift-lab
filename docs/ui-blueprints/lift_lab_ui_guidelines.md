@@ -49,7 +49,7 @@ This document defines the **hard rules**, **soft rules**, **design tokens**, and
    - Default is **`Soft`** (`border-radius: 10px–12px`, borderless tonal fill).
    - `Pill`, `Sharp`, `Tactile 3D`, and `Soft Outline` are documented in the debugger as optional style presets; keep one consistent button style across the entire app rather than mixing radii arbitrarily.
 3. **Carousel / Selector Variants**
-   - Default is **`Underline Tabs`** everywhere *(lead decision, `2026-12-30`; it was `Wise Cards`)*: flat text with an accent line under the active item, so a selector does not look like a row of buttons. Items still peek off the right edge under the fade (hard rule 6), and the primary navigation keeps its full fill (hard rule 4).
+   - Default is **`Underline Tabs`** everywhere *(lead decision, `2026-12-30`; it was `Wise Cards`)*: flat text with an accent line under the active item, so a selector does not look like a row of buttons. While there are more items, the right edge always cuts through the text of one: the gaps widen a little when the edge would fall between two *(lead decision, `2026-12-30`)*. A fade at the left shows that there is something to go back to, and a mouse can drag the strip. Hard rule 6 still holds, and the primary navigation keeps its full fill (hard rule 4).
    - **`Wise Cards`** (compact elevated cards) were the first default.
    - **`Peek Pills`** work well for quick filter rows (e.g., Exercise Registry movement patterns).
    - **`Metric Tiles`** can be used on dense data screens when vertical height is tight.

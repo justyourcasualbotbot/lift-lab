@@ -249,6 +249,7 @@
   /* Horizontal selector: the next item peeks in from the right, no arrows, no scrollbar. */
   .peek-scroll {
     display: flex;
+    /* PeekCarousel widens it when the right edge would fall between two items. */
     gap: 0.25rem;
     overflow-x: auto;
     overscroll-behavior-x: contain;
@@ -262,6 +263,12 @@
     .peek-scroll {
       scroll-behavior: smooth;
     }
+  }
+
+  /* Follows the mouse directly: no easing and no snapping until it lets go. */
+  .peek-scroll[data-dragging] {
+    scroll-behavior: auto;
+    scroll-snap-type: none;
   }
 
   .peek-scroll::-webkit-scrollbar {
@@ -287,6 +294,12 @@
   .peek-item[aria-pressed="true"] {
     border-bottom-color: var(--accent);
     color: var(--text-main);
+  }
+
+  .peek-scroll[data-dragging],
+  .peek-scroll[data-dragging] .peek-item {
+    cursor: grabbing;
+    user-select: none;
   }
 
   /*

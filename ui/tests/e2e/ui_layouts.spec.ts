@@ -137,7 +137,7 @@ test("a selector peeks past the edge, without arrows or a scrollbar", async ({ p
           element.clientHeight -
           Number.parseFloat(getComputedStyle(element).borderBottomWidth),
         cut: items.some((box) => box.left < window.innerWidth && box.right > window.innerWidth),
-        fade: getComputedStyle(element.nextElementSibling ?? element).opacity,
+        fade: getComputedStyle(element.parentElement?.lastElementChild ?? element).opacity,
         left: element.scrollLeft,
       };
     });
@@ -166,6 +166,55 @@ test("a selector peeks past the edge, without arrows or a scrollbar", async ({ p
   // Choosing an item brings its neighbours into view.
   await strip.locator("button").first().click();
   await expect.poll(async () => (await look()).left).toBe(0);
+});
+
+test("the edge of a selector always cuts through a tab", async ({ page }) => {
+  await page.goto("/registry", { waitUntil: "domcontentloaded" });
+  const strip = page.getByTestId("registry-muscle-filters");
+  await expect(strip.locator("button")).toHaveCount(15);
+  await page.evaluate(() => document.fonts.ready);
+  // How much of the tab at the right edge shows, and how much is hidden.
+  const edge = () =>
+    strip.evaluate((element) => {
+      const end = element.getBoundingClientRect().right;
+      const item = [...element.querySelectorAll("button")]
+        .map((button) => button.getBoundingClientRect())
+        .find((box) => box.left < end && box.right > end);
+      return item === undefined ? null : Math.min(end - item.left - 39, item.right - end - 21);
+    });
+  for (let width = 360; width <= 1400; width += 26) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(edge, { message: `${width}px` }).toBeGreaterThan(0);
+  }
+});
+
+test("a mouse drags a selector without choosing an item", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.goto("/registry", { waitUntil: "domcontentloaded" });
+  const strip = page.getByTestId("registry-muscle-filters");
+  await expect(strip.locator("button")).toHaveCount(15);
+  const left = () => strip.evaluate((element) => element.scrollLeft);
+  const chosen = strip.locator('[aria-pressed="true"]');
+  const box = (await strip.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+  const y = box.y + box.height / 2;
+
+  await page.mouse.move(500, y);
+  await page.mouse.down();
+  await page.mouse.move(400, y, { steps: 5 });
+  // At once, with the pointer, and also outside the strip.
+  expect(await left()).toBe(100);
+  await page.mouse.move(300, y + 200, { steps: 5 });
+  expect(await left()).toBe(200);
+  await page.mouse.up();
+  await expect(chosen).toHaveText(/All Lifts/);
+  expect(await left()).toBeGreaterThan(100);
+
+  // No longer held: moving does nothing. A plain click still chooses.
+  const rest = await left();
+  await page.mouse.move(500, y, { steps: 3 });
+  await expect.poll(left).toBeGreaterThan(rest - 60);
+  await strip.getByText("Glutes").click();
+  await expect(chosen).toHaveText(/Glutes/);
 });
 
 test("a larger browser font keeps one layout", async ({ page }) => {

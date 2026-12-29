@@ -1,4 +1,19 @@
-import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type MouseEvent,
+  type PointerEvent,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { peekGap } from "@/components/ui/peekGap";
+
+/** A mouse that moves less than this between press and release is a click. */
+const DRAG_START_PX = 5;
+
+const FADE_CLASS =
+  "pointer-events-none absolute top-0 bottom-px w-7 from-app to-transparent transition-opacity duration-150";
 
 export interface PeekCarouselProps {
   readonly label: string;
@@ -8,25 +23,36 @@ export interface PeekCarouselProps {
 
 /**
  * A row of underlined tabs that scrolls sideways, flat so that it does not look like
- * buttons. The next item peeks in from the right under
- * a fade; there are no arrows and no scrollbar. Touch swipes it, Shift and the wheel
- * scroll it, and choosing a peeking item brings the next ones into view. The plain
- * wheel keeps scrolling the page.
+ * buttons. The right edge always cuts through a tab to show that there is more, with a
+ * fade on each side that goes on; there are no arrows and no scrollbar. Touch swipes it,
+ * a mouse drags it, Shift and the wheel scroll it, and choosing a tab brings its
+ * neighbours into view. The plain wheel keeps scrolling the page.
  */
 export function PeekCarousel({ label, testId, children }: PeekCarouselProps): ReactElement {
   const scrollerRef = useRef<HTMLFieldSetElement>(null);
   const [more, setMore] = useState<boolean>(false);
+  const [back, setBack] = useState<boolean>(false);
+  const dragRef = useRef<{ readonly x: number; readonly left: number } | null>(null);
+  const draggedRef = useRef<boolean>(false);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (scroller === null) {
       return;
     }
-    const update = (): void =>
+    const update = (): void => {
       setMore(scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft > 8);
-    update();
+      setBack(scroller.scrollLeft > 8);
+    };
+    const adjust = (): void => {
+      const widths = [...scroller.children].map((item) => item.getBoundingClientRect().width);
+      const inset = Number.parseFloat(getComputedStyle(scroller).paddingLeft) || 0;
+      scroller.style.columnGap = `${peekGap(widths, scroller.clientWidth, inset)}px`;
+      update();
+    };
+    adjust();
     scroller.addEventListener("scroll", update, { passive: true });
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(adjust);
     observer?.observe(scroller);
     for (const item of scroller.children) {
       observer?.observe(item);
@@ -37,10 +63,56 @@ export function PeekCarousel({ label, testId, children }: PeekCarouselProps): Re
     };
   });
 
+  // Touch and pen scroll by themselves; only a mouse needs help.
+  const startDrag = (event: PointerEvent<HTMLFieldSetElement>): void => {
+    draggedRef.current = false;
+    if (event.pointerType === "mouse" && event.button === 0) {
+      dragRef.current = { x: event.clientX, left: event.currentTarget.scrollLeft };
+    }
+  };
+
+  const drag = (event: PointerEvent<HTMLFieldSetElement>): void => {
+    const start = dragRef.current;
+    if (start === null) {
+      return;
+    }
+    const scroller = event.currentTarget;
+    const distance = event.clientX - start.x;
+    if (!draggedRef.current) {
+      if (Math.abs(distance) < DRAG_START_PX) {
+        return;
+      }
+      draggedRef.current = true;
+      scroller.dataset["dragging"] = "";
+      // Goes on when the pointer leaves the strip.
+      scroller.setPointerCapture(event.pointerId);
+    }
+    scroller.scrollLeft = start.left - distance;
+  };
+
+  const endDrag = (event: PointerEvent<HTMLFieldSetElement>): void => {
+    dragRef.current = null;
+    delete event.currentTarget.dataset["dragging"];
+  };
+
+  /** Letting go after a drag must not choose the item under the pointer. */
+  const swallowDragClick = (event: MouseEvent<HTMLFieldSetElement>): void => {
+    if (draggedRef.current) {
+      draggedRef.current = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
   return (
     <div className="relative -mx-(--bleed)">
       <fieldset
         ref={scrollerRef}
+        onPointerDown={startDrag}
+        onPointerMove={drag}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onClickCapture={swallowDragClick}
         data-testid={testId}
         aria-label={label}
         className="peek-scroll m-0 min-w-0 border-0 border-b border-divider py-0"
@@ -49,7 +121,11 @@ export function PeekCarousel({ label, testId, children }: PeekCarouselProps): Re
       </fieldset>
       <div
         aria-hidden="true"
-        className={`pointer-events-none absolute top-0 right-0 bottom-px w-10 bg-linear-to-l from-app to-transparent transition-opacity duration-150 ${more ? "opacity-100" : "opacity-0"}`}
+        className={`${FADE_CLASS} left-0 bg-linear-to-r ${back ? "opacity-100" : "opacity-0"}`}
+      />
+      <div
+        aria-hidden="true"
+        className={`${FADE_CLASS} right-0 bg-linear-to-l ${more ? "opacity-100" : "opacity-0"}`}
       />
     </div>
   );

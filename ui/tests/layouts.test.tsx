@@ -14,6 +14,7 @@ import {
 } from "@/components/programs/planSummary";
 import { createBlankExerciseSlot } from "@/components/programs/SplitDayEditor";
 import { useViewportClass } from "@/components/shell/viewportClass";
+import { peekGap } from "@/components/ui/peekGap";
 import { ProgramsView } from "@/routes/programs";
 import { useCatalogStore } from "@/stores/catalogStore";
 import { useShellStore } from "@/stores/shellStore";
@@ -120,6 +121,31 @@ describe("useViewportClass", () => {
     expect(shown()).toBe("split");
     resize(1024);
     expect(shown()).toBe("desktop");
+  });
+});
+
+describe("peekGap", () => {
+  it("leaves items that all fit alone", () => {
+    expect(peekGap([90, 90, 90], 300, 0)).toBe(4);
+    expect(peekGap([], 300, 0)).toBe(4);
+  });
+
+  it("cuts through the text of an item at every width", () => {
+    const widths = [98, 104, 86, 90, 82, 96, 102, 80, 110, 80, 98, 88];
+    for (const inset of [0, 16, 20]) {
+      for (let visible = 280; visible <= 1100; visible += 1) {
+        const gap = peekGap(widths, visible, inset);
+        let start = inset;
+        const cut = widths.some((width) => {
+          const shown = visible - start;
+          start += width + gap;
+          // Text starts at 14 px and ends 14 px before the end.
+          return shown >= 40 && shown <= width - 22;
+        });
+        expect(cut, `${visible}px, inset ${inset}, gap ${gap}`).toBe(true);
+        expect(gap).toBeLessThanOrEqual(32);
+      }
+    }
   });
 });
 

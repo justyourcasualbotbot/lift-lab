@@ -578,4 +578,5 @@
 - **Lead feedback (`2026-12-30`):** selectors use the `Underline Tabs` style instead of cards, everywhere; Analytics is the fifth tab of the split layout; the mobile mockup is the right one; Sonnet 5.6 `medium` may run Gate 4A of Stage `2.1` after the sign-off.
 - **CI:** Fast Gate green on `9dc4c06`.
 - **Self-Verify after the feedback:** **PASS** — `lint_ui`, `build_ui`, UI unit `194/194`, Playwright E2E `53` passed, `9` skipped. This small change had no separate review; the external review at the end of the phase covers it.
+- **Second round of feedback (`2026-12-30`):** a mouse can drag the selectors, and their right edge always cuts through a tab (`ui/src/components/ui/peekGap.ts`), so it is visible that they slide; a fade at the left shows the way back. **PASS** — `lint_ui`, `build_ui`, UI unit `196/196`, Playwright E2E `55` passed, `11` skipped. No separate review, as above.
 - **Waiting for the lead's sign-off.** Nothing else starts before it.
