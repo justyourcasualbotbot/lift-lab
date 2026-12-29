@@ -1,0 +1,2168 @@
+<!DOCTYPE html>
+<html lang="en" data-direction="mono-accent" data-mode="dark" data-btn-style="soft" data-carousel-style="wise">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lift Lab — Mobile UI Polish & Component Mockups</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap');
+
+    :root {
+      --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    }
+
+    /* =====================================================================
+       DIRECTION 1: TONAL OBSIDIAN (Borderless Surface Elevation)
+       ===================================================================== */
+    [data-direction="obsidian"][data-mode="dark"] {
+      --app-bg: #080a0f;
+      --surface-1: #121620;
+      --surface-2: #1b2232;
+      --surface-3: #252f44;
+      --card-border: transparent;
+      --row-divider: rgba(255, 255, 255, 0.05);
+      --input-bg: #151a26;
+      --input-border: rgba(148, 163, 184, 0.18);
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-subtle: #64748b;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --accent-text: #93c5fd;
+      --accent-fg: #ffffff;
+      --success: #34d399;
+      --success-soft: rgba(52, 211, 153, 0.15);
+      --warning: #fbbf24;
+      --warning-soft: rgba(251, 191, 36, 0.15);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.14);
+      --info: #38bdf8;
+      --info-soft: rgba(56, 189, 248, 0.15);
+      --card-radius: 18px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+      --nav-bg: rgba(18, 22, 32, 0.92);
+      --nav-border: rgba(255, 255, 255, 0.06);
+      --btn-sec-bg: #1f2738;
+      --btn-sec-border: transparent;
+      --chip-border: transparent;
+    }
+
+    [data-direction="obsidian"][data-mode="light"] {
+      --app-bg: #f1f4f9;
+      --surface-1: #ffffff;
+      --surface-2: #eef2f7;
+      --surface-3: #e2e8f0;
+      --card-border: transparent;
+      --row-divider: rgba(15, 23, 42, 0.06);
+      --input-bg: #eef2f7;
+      --input-border: transparent;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.12);
+      --accent-text: #1d4ed8;
+      --accent-fg: #ffffff;
+      --success: #059669;
+      --success-soft: rgba(5, 150, 105, 0.12);
+      --warning: #d97706;
+      --warning-soft: rgba(217, 119, 6, 0.13);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.11);
+      --info: #0284c7;
+      --info-soft: rgba(2, 132, 199, 0.12);
+      --card-radius: 18px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+      --nav-bg: rgba(255, 255, 255, 0.92);
+      --nav-border: rgba(15, 23, 42, 0.06);
+      --btn-sec-bg: #e8eef6;
+      --btn-sec-border: transparent;
+      --chip-border: transparent;
+    }
+
+    /* =====================================================================
+       DIRECTION 2: TACTILE GYM (Warm Charcoal + Bold Action Fills + Hairlines)
+       ===================================================================== */
+    [data-direction="tactile"][data-mode="dark"] {
+      --app-bg: #0c0d10;
+      --surface-1: #16181d;
+      --surface-2: #21242c;
+      --surface-3: #2b2f3a;
+      --card-border: rgba(255, 255, 255, 0.05);
+      --row-divider: rgba(255, 255, 255, 0.07);
+      --input-bg: #121419;
+      --input-border: rgba(255, 255, 255, 0.12);
+      --text-main: #fafafa;
+      --text-muted: #a1a1aa;
+      --text-subtle: #71717a;
+      --accent: #f59e0b;
+      --accent-soft: rgba(245, 158, 11, 0.16);
+      --accent-text: #fcd34d;
+      --accent-fg: #0c0d10;
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.15);
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.16);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.15);
+      --info: #38bdf8;
+      --info-soft: rgba(56, 189, 248, 0.15);
+      --card-radius: 14px;
+      --btn-radius: 10px;
+      --pill-radius: 8px;
+      --card-shadow: none;
+      --nav-bg: rgba(16, 18, 22, 0.96);
+      --nav-border: rgba(255, 255, 255, 0.08);
+      --btn-sec-bg: #262a33;
+      --btn-sec-border: transparent;
+      --chip-border: rgba(255, 255, 255, 0.07);
+    }
+
+    [data-direction="tactile"][data-mode="light"] {
+      --app-bg: #f4f4f5;
+      --surface-1: #ffffff;
+      --surface-2: #f0f0f2;
+      --surface-3: #e4e4e7;
+      --card-border: rgba(24, 24, 27, 0.07);
+      --row-divider: rgba(24, 24, 27, 0.08);
+      --input-bg: #ffffff;
+      --input-border: rgba(24, 24, 27, 0.16);
+      --text-main: #18181b;
+      --text-muted: #52525b;
+      --text-subtle: #71717a;
+      --accent: #d97706;
+      --accent-soft: rgba(217, 119, 6, 0.13);
+      --accent-text: #b45309;
+      --accent-fg: #ffffff;
+      --success: #16a34a;
+      --success-soft: rgba(22, 163, 74, 0.12);
+      --warning: #d97706;
+      --warning-soft: rgba(217, 119, 6, 0.13);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.12);
+      --info: #0284c7;
+      --info-soft: rgba(2, 132, 199, 0.12);
+      --card-radius: 14px;
+      --btn-radius: 10px;
+      --pill-radius: 8px;
+      --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+      --nav-bg: rgba(255, 255, 255, 0.96);
+      --nav-border: rgba(24, 24, 27, 0.08);
+      --btn-sec-bg: #e4e4e7;
+      --btn-sec-border: transparent;
+      --chip-border: rgba(24, 24, 27, 0.08);
+    }
+
+    /* =====================================================================
+       DIRECTION 3: CRISP MODULAR (Flat Canvas + Whitespace + Selective Borders)
+       ===================================================================== */
+    [data-direction="modular"][data-mode="dark"] {
+      --app-bg: #0b1017;
+      --surface-1: #0f1621;
+      --surface-2: #182232;
+      --surface-3: #223047;
+      --card-border: rgba(148, 163, 184, 0.12);
+      --row-divider: rgba(148, 163, 184, 0.10);
+      --input-bg: #0f1621;
+      --input-border: rgba(148, 163, 184, 0.24);
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-subtle: #64748b;
+      --accent: #14b8a6;
+      --accent-soft: rgba(20, 184, 166, 0.15);
+      --accent-text: #5eead4;
+      --accent-fg: #042f2e;
+      --success: #34d399;
+      --success-soft: rgba(52, 211, 153, 0.14);
+      --warning: #fbbf24;
+      --warning-soft: rgba(251, 191, 36, 0.14);
+      --danger: #fb7185;
+      --danger-soft: rgba(251, 113, 133, 0.14);
+      --info: #38bdf8;
+      --info-soft: rgba(56, 189, 248, 0.14);
+      --card-radius: 12px;
+      --btn-radius: 999px;
+      --pill-radius: 999px;
+      --card-shadow: none;
+      --nav-bg: #0b1017;
+      --nav-border: rgba(148, 163, 184, 0.14);
+      --btn-sec-bg: transparent;
+      --btn-sec-border: rgba(148, 163, 184, 0.25);
+      --chip-border: rgba(148, 163, 184, 0.18);
+    }
+
+    [data-direction="modular"][data-mode="light"] {
+      --app-bg: #ffffff;
+      --surface-1: #f8fafc;
+      --surface-2: #f1f5f9;
+      --surface-3: #e2e8f0;
+      --card-border: rgba(15, 23, 42, 0.08);
+      --row-divider: rgba(15, 23, 42, 0.08);
+      --input-bg: #f8fafc;
+      --input-border: rgba(15, 23, 42, 0.18);
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --accent: #0d9488;
+      --accent-soft: rgba(13, 148, 136, 0.11);
+      --accent-text: #0f766e;
+      --accent-fg: #ffffff;
+      --success: #059669;
+      --success-soft: rgba(5, 150, 105, 0.12);
+      --warning: #d97706;
+      --warning-soft: rgba(217, 119, 6, 0.12);
+      --danger: #e11d48;
+      --danger-soft: rgba(225, 29, 72, 0.11);
+      --info: #0284c7;
+      --info-soft: rgba(2, 132, 199, 0.12);
+      --card-radius: 12px;
+      --btn-radius: 999px;
+      --pill-radius: 999px;
+      --card-shadow: none;
+      --nav-bg: #ffffff;
+      --nav-border: rgba(15, 23, 42, 0.09);
+      --btn-sec-bg: transparent;
+      --btn-sec-border: rgba(15, 23, 42, 0.18);
+      --chip-border: rgba(15, 23, 42, 0.14);
+    }
+
+    /* =====================================================================
+       DIRECTION 4: MONOCHROME (Softened Matte Grey / Dulled Charcoal)
+       ===================================================================== */
+    [data-direction="monochrome"][data-mode="dark"] {
+      --app-bg: #121316;
+      --surface-1: #1b1d22;
+      --surface-2: #252830;
+      --surface-3: #30343e;
+      --card-border: transparent;
+      --row-divider: rgba(255, 255, 255, 0.06);
+      --input-bg: #17191e;
+      --input-border: rgba(255, 255, 255, 0.11);
+      --text-main: #d5d9e2;
+      --text-muted: #8f95a3;
+      --text-subtle: #666c78;
+      --accent: #b8beca;
+      --accent-soft: rgba(184, 190, 202, 0.14);
+      --accent-text: #d5d9e2;
+      --accent-fg: #14161a;
+      --success: #b4bcc8;
+      --success-soft: rgba(180, 188, 200, 0.13);
+      --warning: #9fa7b5;
+      --warning-soft: rgba(159, 167, 181, 0.11);
+      --danger: #e07a7a;
+      --danger-soft: rgba(224, 122, 122, 0.14);
+      --info: #8f95a3;
+      --info-soft: rgba(143, 149, 163, 0.11);
+      --card-radius: 16px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: none;
+      --nav-bg: rgba(22, 24, 29, 0.96);
+      --nav-border: rgba(255, 255, 255, 0.06);
+      --btn-sec-bg: #272b33;
+      --btn-sec-border: transparent;
+      --chip-border: transparent;
+    }
+
+    [data-direction="monochrome"][data-mode="light"] {
+      --app-bg: #eaecf0;
+      --surface-1: #f6f7f9;
+      --surface-2: #e2e5eb;
+      --surface-3: #d3d7e0;
+      --card-border: transparent;
+      --row-divider: rgba(40, 44, 52, 0.07);
+      --input-bg: #eef0f4;
+      --input-border: rgba(40, 44, 52, 0.12);
+      --text-main: #323640;
+      --text-muted: #616775;
+      --text-subtle: #828998;
+      --accent: #454b58;
+      --accent-soft: rgba(69, 75, 88, 0.11);
+      --accent-text: #323640;
+      --accent-fg: #f4f5f7;
+      --success: #4a505e;
+      --success-soft: rgba(74, 80, 94, 0.11);
+      --warning: #646b7a;
+      --warning-soft: rgba(100, 107, 122, 0.10);
+      --danger: #c84b4b;
+      --danger-soft: rgba(200, 75, 75, 0.11);
+      --info: #687080;
+      --info-soft: rgba(104, 112, 128, 0.10);
+      --card-radius: 16px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: 0 2px 8px rgba(30, 34, 42, 0.04);
+      --nav-bg: rgba(246, 247, 249, 0.96);
+      --nav-border: rgba(40, 44, 52, 0.07);
+      --btn-sec-bg: #dfe3ea;
+      --btn-sec-border: transparent;
+      --chip-border: transparent;
+    }
+
+    /* =====================================================================
+       DIRECTION 5: MONOCHROME + KEY ACCENTS (Color ONLY on status & metrics)
+       ===================================================================== */
+    [data-direction="mono-accent"][data-mode="dark"] {
+      --app-bg: #121316;
+      --surface-1: #1b1d22;
+      --surface-2: #252830;
+      --surface-3: #30343e;
+      --card-border: transparent;
+      --row-divider: rgba(255, 255, 255, 0.06);
+      --input-bg: #17191e;
+      --input-border: rgba(255, 255, 255, 0.11);
+      --text-main: #d5d9e2;
+      --text-muted: #8f95a3;
+      --text-subtle: #666c78;
+      --accent: #b8beca;
+      --accent-soft: rgba(184, 190, 202, 0.14);
+      --accent-text: #d5d9e2;
+      --accent-fg: #14161a;
+      --metric-bar: #38bdf8;
+      --success: #34d399;
+      --success-soft: rgba(52, 211, 153, 0.15);
+      --warning: #fbbf24;
+      --warning-soft: rgba(251, 191, 36, 0.15);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.15);
+      --info: #38bdf8;
+      --info-soft: rgba(56, 189, 248, 0.15);
+      --card-radius: 16px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: none;
+      --nav-bg: rgba(22, 24, 29, 0.96);
+      --nav-border: rgba(255, 255, 255, 0.06);
+      --btn-sec-bg: #272b33;
+      --btn-sec-border: transparent;
+      --chip-border: transparent;
+    }
+
+    [data-direction="mono-accent"][data-mode="light"] {
+      --app-bg: #eaecf0;
+      --surface-1: #f6f7f9;
+      --surface-2: #e2e5eb;
+      --surface-3: #d3d7e0;
+      --card-border: transparent;
+      --row-divider: rgba(40, 44, 52, 0.07);
+      --input-bg: #eef0f4;
+      --input-border: rgba(40, 44, 52, 0.12);
+      --text-main: #323640;
+      --text-muted: #616775;
+      --text-subtle: #828998;
+      --accent: #454b58;
+      --accent-soft: rgba(69, 75, 88, 0.11);
+      --accent-text: #323640;
+      --accent-fg: #f4f5f7;
+      --metric-bar: #0284c7;
+      --success: #059669;
+      --success-soft: rgba(5, 150, 105, 0.12);
+      --warning: #d97706;
+      --warning-soft: rgba(217, 119, 6, 0.13);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.11);
+      --info: #0284c7;
+      --info-soft: rgba(2, 132, 199, 0.12);
+      --card-radius: 16px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: 0 2px 8px rgba(30, 34, 42, 0.04);
+      --nav-bg: rgba(246, 247, 249, 0.96);
+      --nav-border: rgba(40, 44, 52, 0.07);
+      --btn-sec-bg: #dfe3ea;
+      --btn-sec-border: transparent;
+      --chip-border: transparent;
+    }
+
+    /* =====================================================================
+       BUTTON STYLE OVERRIDES (Live Experimentation)
+       ===================================================================== */
+    [data-btn-style="soft"] .ll-btn-primary,
+    [data-btn-style="soft"] .ll-btn-tonal,
+    [data-btn-style="soft"] .ll-btn-accent-soft {
+      border-radius: 12px;
+      box-shadow: none;
+      text-transform: none;
+      letter-spacing: 0;
+    }
+
+    [data-btn-style="pill"] .ll-btn-primary,
+    [data-btn-style="pill"] .ll-btn-tonal,
+    [data-btn-style="pill"] .ll-btn-accent-soft,
+    [data-btn-style="pill"] .ll-segment-track,
+    [data-btn-style="pill"] .ll-segment-btn {
+      border-radius: 999px;
+      box-shadow: none;
+      text-transform: none;
+      letter-spacing: 0;
+    }
+
+    [data-btn-style="sharp"] .ll-btn-primary,
+    [data-btn-style="sharp"] .ll-btn-tonal,
+    [data-btn-style="sharp"] .ll-btn-accent-soft,
+    [data-btn-style="sharp"] .ll-segment-track,
+    [data-btn-style="sharp"] .ll-segment-btn {
+      border-radius: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-size: 11px;
+    }
+
+    [data-btn-style="tactile"] .ll-btn-primary {
+      border-radius: 12px;
+      box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    [data-btn-style="tactile"] .ll-btn-tonal {
+      border-radius: 12px;
+      box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    }
+    [data-btn-style="tactile"] .ll-btn-primary:active,
+    [data-btn-style="tactile"] .ll-btn-tonal:active {
+      box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.3);
+      transform: translateY(1px);
+    }
+
+    [data-btn-style="outlined"] .ll-btn-primary {
+      border-radius: 10px;
+      background-color: var(--accent-soft);
+      color: var(--accent-text);
+      border: 1.5px solid var(--accent);
+    }
+    [data-btn-style="outlined"] .ll-btn-tonal {
+      border-radius: 10px;
+      background-color: transparent;
+      border: 1px solid var(--input-border);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: #06080d;
+      color: #f1f5f9;
+      margin: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Phone Shell Styling */
+    .phone-frame {
+      width: 100%;
+      max-width: 390px;
+      min-height: 760px;
+      background-color: var(--app-bg);
+      color: var(--text-main);
+      border-radius: 34px;
+      border: 6px solid #1e2433;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .ll-card {
+      background-color: var(--surface-1);
+      border: 1px solid var(--card-border);
+      border-radius: var(--card-radius);
+      box-shadow: var(--card-shadow);
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .ll-surface-2 {
+      background-color: var(--surface-2);
+      border-radius: calc(var(--card-radius) - 4px);
+    }
+
+    .ll-btn-primary {
+      background-color: var(--accent);
+      color: var(--accent-fg);
+      border: 1px solid transparent;
+      border-radius: var(--active-btn-radius, var(--btn-radius));
+      box-shadow: var(--active-btn-shadow, none);
+      letter-spacing: var(--active-btn-tracking, 0);
+      text-transform: var(--active-btn-transform, none);
+      font-weight: 600;
+      transition: transform 0.12s ease, opacity 0.15s ease, border-radius 0.15s ease;
+    }
+    .ll-btn-primary:hover { opacity: 0.92; }
+    .ll-btn-primary:active { transform: translateY(1px) scale(0.985); }
+
+    .ll-btn-tonal {
+      background-color: var(--btn-sec-bg);
+      color: var(--text-main);
+      border: 1px solid var(--btn-sec-border);
+      border-radius: var(--active-btn-radius, var(--btn-radius));
+      box-shadow: var(--active-btn-shadow, none);
+      letter-spacing: var(--active-btn-tracking, 0);
+      font-weight: 600;
+      transition: background-color 0.15s ease, border-radius 0.15s ease;
+    }
+    .ll-btn-tonal:hover { opacity: 0.9; }
+
+    .ll-btn-accent-soft {
+      background-color: var(--accent-soft);
+      color: var(--accent-text);
+      border: 1px solid transparent;
+      border-radius: var(--active-btn-radius, var(--btn-radius));
+      font-weight: 600;
+    }
+
+    .ll-btn-ghost {
+      background-color: transparent;
+      color: var(--text-muted);
+      border: 1px solid transparent;
+      border-radius: var(--active-btn-radius, var(--btn-radius));
+      font-weight: 500;
+    }
+
+    /* Full-bleed Edge-Peek Sliding Carousels (4 Switchable Styles) */
+    .wise-carousel-wrap {
+      position: relative;
+      margin-left: -16px;
+      margin-right: -16px;
+    }
+    .wise-carousel {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scroll-behavior: smooth;
+      padding: 2px 24px 4px 16px;
+      cursor: grab;
+      -webkit-overflow-scrolling: touch;
+      user-select: none;
+    }
+    .wise-carousel:active {
+      cursor: grabbing;
+    }
+    .wise-card {
+      scroll-snap-align: start;
+      flex: 0 0 auto;
+      background-color: var(--surface-1);
+      color: var(--text-main);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      text-align: left;
+      transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+    }
+    .wise-card:hover:not(.active) {
+      background-color: var(--surface-2);
+    }
+    .wise-card.active {
+      background-color: var(--accent);
+      color: var(--accent-fg);
+      border-color: transparent;
+    }
+    .wise-card .wise-sub {
+      color: var(--text-muted);
+    }
+    .wise-card.active .wise-sub {
+      color: var(--accent-fg);
+      opacity: 0.78;
+    }
+    .wise-fade-right {
+      pointer-events: none;
+      position: absolute;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: 28px;
+      background: linear-gradient(to left, var(--app-bg) 5%, transparent 100%);
+      transition: opacity 0.2s ease;
+    }
+
+    /* Style 1: Wise Cards (sized so 2 full + ~35% of 3rd peeks at right edge) */
+    [data-carousel-style="wise"] #reg-carousel .wise-card {
+      width: 132px;
+      padding: 10px 12px;
+    }
+    [data-carousel-style="wise"] #day-carousel .wise-card {
+      width: 152px;
+      padding: 12px 14px;
+    }
+
+    /* Style 2: Compact Peek Pills (single-line, tight vertical footprint) */
+    [data-carousel-style="pills"] .wise-carousel {
+      gap: 8px;
+    }
+    [data-carousel-style="pills"] .wise-card {
+      border-radius: 999px;
+      padding: 8px 14px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: auto !important;
+      width: auto;
+    }
+    [data-carousel-style="pills"] .wise-card .wise-kicker {
+      display: none;
+    }
+    [data-carousel-style="pills"] .wise-card .wise-sub {
+      margin-top: 0 !important;
+      font-size: 11px;
+    }
+
+    /* Style 3: Underline Tabs (Material / Editorial sliding tab bar) */
+    [data-carousel-style="tabs"] .wise-carousel {
+      gap: 4px;
+      border-bottom: 1px solid var(--row-divider);
+      padding-bottom: 0;
+    }
+    [data-carousel-style="tabs"] .wise-card {
+      background-color: transparent !important;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      padding: 8px 14px 10px;
+      min-width: 106px;
+      color: var(--text-muted);
+    }
+    [data-carousel-style="tabs"] .wise-card.active {
+      color: var(--text-main);
+      border-bottom-color: var(--accent);
+    }
+    [data-carousel-style="tabs"] .wise-card.active .wise-sub {
+      color: var(--text-muted);
+      opacity: 1;
+    }
+    [data-carousel-style="tabs"] .wise-card .wise-kicker {
+      display: none;
+    }
+
+    /* Style 4: Metric Tiles (Square-ish Fitness / Whoop-style peeking tiles) */
+    [data-carousel-style="tiles"] #reg-carousel .wise-card {
+      width: 126px;
+      min-height: 76px;
+      padding: 12px;
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    [data-carousel-style="tiles"] #day-carousel .wise-card {
+      width: 144px;
+      min-height: 88px;
+      padding: 13px;
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    [data-carousel-style="tiles"] .wise-card .wise-title {
+      font-size: 14px;
+      line-height: 1.2;
+    }
+    .ll-btn-ghost:hover {
+      background-color: var(--surface-2);
+      color: var(--text-main);
+    }
+
+    .ll-input {
+      background-color: var(--input-bg);
+      color: var(--text-main);
+      border: 1px solid var(--input-border);
+      border-radius: var(--btn-radius);
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .ll-input::placeholder {
+      color: var(--text-subtle);
+    }
+    .ll-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .ll-chip {
+      background-color: var(--surface-2);
+      color: var(--text-muted);
+      border: 1px solid var(--chip-border);
+      border-radius: var(--pill-radius);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .ll-chip.active {
+      background-color: var(--accent);
+      color: var(--accent-fg);
+      border-color: transparent;
+    }
+
+    .ll-divider {
+      border-top: 1px solid var(--row-divider);
+    }
+
+    .ll-bottom-nav {
+      background-color: var(--nav-bg);
+      border-top: 1px solid var(--nav-border);
+      backdrop-filter: blur(12px);
+    }
+
+    .ll-nav-item {
+      color: var(--text-subtle);
+      background-color: transparent;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .ll-nav-item:hover:not(.active) {
+      color: var(--text-main);
+      background-color: var(--surface-2);
+    }
+    .ll-nav-item.active {
+      background-color: var(--accent);
+      color: var(--accent-fg);
+      font-weight: 600;
+    }
+
+    .ll-input-error {
+      border-color: var(--danger) !important;
+      box-shadow: 0 0 0 3px var(--danger-soft);
+    }
+
+    .ll-segment-track {
+      background-color: var(--surface-2);
+      border-radius: var(--btn-radius);
+      padding: 3px;
+    }
+    .ll-segment-btn {
+      border-radius: calc(var(--btn-radius) - 3px);
+      color: var(--text-muted);
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    .ll-segment-btn.active {
+      background-color: var(--accent);
+      color: var(--accent-fg);
+    }
+
+    .ll-switch {
+      width: 40px;
+      height: 22px;
+      border-radius: 999px;
+      background-color: var(--surface-3);
+      position: relative;
+      transition: background-color 0.18s ease;
+      flex-shrink: 0;
+    }
+    .ll-switch.on {
+      background-color: var(--accent);
+    }
+    .ll-switch::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background-color: #ffffff;
+      transition: transform 0.18s ease;
+    }
+    .ll-switch.on::after {
+      transform: translateX(18px);
+    }
+
+    /* Hide scrollbar for horizontal chip strips */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Current-style "Before" preview for Component Lab */
+    .before-card {
+      background: #12161f;
+      border: 1px solid #334155;
+      border-radius: 14px;
+      color: #f8fafc;
+    }
+    .before-btn-sec {
+      background: #12161f;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      color: #f8fafc;
+    }
+    .before-pill {
+      background: #1b2230;
+      border: 1px solid #334155;
+      border-radius: 999px;
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body class="min-h-screen pb-16">
+  <!-- Top Workbench Controls -->
+  <header class="sticky top-0 z-40 border-b border-slate-800/80 bg-[#080b12]/95 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-blue-500/20 text-blue-400 flex items-center justify-center font-bold text-sm">LL</div>
+        <div>
+          <h1 class="text-sm sm:text-base font-semibold text-white leading-tight">Lift Lab · Mobile UI Concepts</h1>
+          <p class="text-xs text-slate-400">3 style directions · flexible border rules · 4 mobile pages</p>
+        </div>
+      </div>
+
+      <!-- Mode & View Controls -->
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Main View Tabs -->
+        <div class="inline-flex rounded-lg bg-slate-900 p-1">
+          <button id="tab-pages" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white transition" type="button">
+            Mobile Pages (4)
+          </button>
+          <button id="tab-components" class="px-3 py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:text-white transition" type="button">
+            Component Lab & Rules
+          </button>
+        </div>
+
+        <!-- Dark / Light Theme Toggle -->
+        <button id="toggle-mode" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 transition" type="button">
+          ☀ Light Preview
+        </button>
+      </div>
+    </div>
+
+    <!-- Style Direction & Button Style Selector Strip -->
+    <div class="border-t border-slate-800/60 bg-[#0b0f18]">
+      <div class="max-w-7xl mx-auto px-4 py-2.5 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400 mr-1">Theme:</span>
+            <button data-dir="mono-accent" class="dir-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-white text-black transition" type="button">
+              Mono + Accents
+            </button>
+            <button data-dir="monochrome" class="dir-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800/80 text-slate-300 hover:bg-slate-800 transition" type="button">
+              Monochrome
+            </button>
+            <button data-dir="obsidian" class="dir-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800/80 text-slate-300 hover:bg-slate-800 transition" type="button">
+              Tonal Obsidian
+            </button>
+            <button data-dir="tactile" class="dir-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800/80 text-slate-300 hover:bg-slate-800 transition" type="button">
+              Tactile Gym
+            </button>
+            <button data-dir="modular" class="dir-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800/80 text-slate-300 hover:bg-slate-800 transition" type="button">
+              Crisp Modular
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400 mr-1">Buttons:</span>
+            <button data-bstyle="soft" class="bstyle-btn px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white transition" type="button">Soft</button>
+            <button data-bstyle="pill" class="bstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Pill</button>
+            <button data-bstyle="sharp" class="bstyle-btn px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Sharp</button>
+            <button data-bstyle="tactile" class="bstyle-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Tactile 3D</button>
+            <button data-bstyle="outlined" class="bstyle-btn px-2.5 py-1 rounded-md text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Soft Outline</button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/50">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400 mr-1">Carousel:</span>
+            <button data-cstyle="wise" class="cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-600 text-white transition" type="button">Wise Cards</button>
+            <button data-cstyle="pills" class="cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Peek Pills</button>
+            <button data-cstyle="tabs" class="cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Underline Tabs</button>
+            <button data-cstyle="tiles" class="cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Metric Tiles</button>
+          </div>
+          <p id="direction-summary" class="text-xs text-slate-400">
+            Softened matte monochrome: muted greys in dark mode and dulled charcoal in light mode for comfortable, low-glare gym viewing.
+          </p>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- =======================================================================
+       VIEW 1: MOBILE PAGE MOCKUPS (3 PAGES)
+       ======================================================================= -->
+  <main id="view-pages" class="max-w-7xl mx-auto px-4 pt-6">
+    <!-- Page Picker -->
+    <div class="flex flex-wrap justify-center gap-2 mb-5">
+      <button data-phone="all" class="phone-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-600 text-white" type="button">All 4</button>
+      <button data-phone="home" class="phone-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300" type="button">Overview</button>
+      <button data-phone="registry" class="phone-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300" type="button">Registry</button>
+      <button data-phone="programs" class="phone-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300" type="button">Programs</button>
+      <button data-phone="create-program" class="phone-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300" type="button">Create Program</button>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-8 justify-items-center">
+      <!-- ==================== PHONE 1: HOME / OVERVIEW ==================== -->
+      <section data-phone-card="home" class="w-full max-w-[390px] flex flex-col items-center">
+        <div class="w-full flex items-center justify-between mb-2.5 px-1">
+          <span class="text-xs font-semibold text-slate-300">Page 1 · Overview (Home)</span>
+          <span class="text-[11px] text-slate-500">Gym-first launchpad</span>
+        </div>
+
+        <div class="phone-frame">
+          <!-- Compact Single-Row Header (fixes double-row chrome) -->
+          <div class="px-4 pt-4 pb-3 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs" style="background: var(--accent-soft); color: var(--accent-text);">LL</div>
+              <div>
+                <div class="text-sm font-bold leading-none">Lift Lab</div>
+                <div class="flex items-center gap-1.5 mt-1">
+                  <span id="online-status-dot" class="w-2 h-2 rounded-full" style="background: var(--success);"></span>
+                  <span class="text-[11px] font-medium" style="color: var(--text-muted);">Local-first · Ready</span>
+                </div>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button class="unit-toggle-btn ll-btn-tonal px-2.5 py-1.5 text-xs mono" type="button">KG</button>
+              <button class="ll-btn-tonal px-2.5 py-1.5 text-xs" id="sync-ping-btn" type="button" title="Toggle offline simulation">
+                <span id="sync-ping-label">Synced</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Scrollable Body -->
+          <div class="flex-1 px-4 pb-20 space-y-4 overflow-y-auto">
+            <!-- Hero: Next Session (Action-first instead of diagnostic Control Deck) -->
+            <div class="ll-card p-4">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-[11px] font-semibold uppercase tracking-wider" style="color: var(--accent-text);">Up Next · Week 3</span>
+                <span class="px-2 py-0.5 text-[11px] font-semibold" style="background: var(--surface-2); color: var(--text-muted); border-radius: var(--pill-radius);">~55 min</span>
+              </div>
+              <h2 class="text-xl font-bold tracking-tight">Upper A — Push Focus</h2>
+              <p class="text-xs mt-1" style="color: var(--text-muted);">Hypertrophy Block 1 · 6 exercises · 18 working sets</p>
+
+              <!-- Exercise Preview Chips (soft tonal fill, no borders) -->
+              <div class="flex flex-wrap gap-1.5 mt-3">
+                <span class="px-2.5 py-1 text-[11px] font-medium" style="background: var(--surface-2); color: var(--text-muted); border-radius: var(--pill-radius);">Incline DB Press</span>
+                <span class="px-2.5 py-1 text-[11px] font-medium" style="background: var(--surface-2); color: var(--text-muted); border-radius: var(--pill-radius);">Weighted Pull-Up</span>
+                <span class="px-2.5 py-1 text-[11px] font-medium" style="background: var(--surface-2); color: var(--text-muted); border-radius: var(--pill-radius);">+4 more</span>
+              </div>
+
+              <!-- Primary CTA: Solid fill, NO border -->
+              <div class="mt-4 flex gap-2">
+                <button id="start-workout-btn" class="ll-btn-primary flex-1 py-2.5 px-4 text-sm" type="button">
+                  Start Upper A
+                </button>
+                <button class="ll-btn-tonal px-3.5 py-2.5 text-xs" id="swap-day-btn" type="button">
+                  Swap
+                </button>
+              </div>
+              <div id="workout-toast" class="hidden mt-2.5 px-3 py-2 text-xs font-medium rounded-lg" style="background: var(--success-soft); color: var(--success);"></div>
+            </div>
+
+            <!-- Glanceable 2-Column Metrics (Surface-only, clean mono numbers) -->
+            <div class="grid grid-cols-2 gap-3">
+              <div class="ll-card p-3.5">
+                <div class="text-[11px] font-medium" style="color: var(--text-muted);">Weekly Sets</div>
+                <div class="mt-1 flex items-baseline gap-1.5">
+                  <span class="text-2xl font-bold mono">42</span>
+                  <span class="text-xs mono" style="color: var(--text-subtle);">/ 64</span>
+                </div>
+                <div class="mt-2 h-1.5 w-full rounded-full overflow-hidden" style="background: var(--surface-2);">
+                  <div class="h-full rounded-full" style="width: 66%; background: var(--metric-bar, var(--accent));"></div>
+                </div>
+              </div>
+
+              <div class="ll-card p-3.5">
+                <div class="text-[11px] font-medium" style="color: var(--text-muted);">Offline Queue</div>
+                <div class="mt-1 flex items-baseline gap-1.5">
+                  <span id="queue-count" class="text-2xl font-bold mono">0</span>
+                  <span class="text-xs" style="color: var(--success);">pending</span>
+                </div>
+                <div class="mt-2 text-[11px]" style="color: var(--text-subtle);">Dexie v1 · 5 cached</div>
+              </div>
+            </div>
+
+            <!-- Recent Sessions / Quick Access List (Grouped inside ONE card with hairlines, not 5 separate boxes!) -->
+            <div>
+              <div class="flex items-center justify-between px-1 mb-2">
+                <span class="text-xs font-semibold uppercase tracking-wider" style="color: var(--text-subtle);">Workspace</span>
+              </div>
+              <div class="ll-card overflow-hidden">
+                <button class="w-full px-4 py-3.5 flex items-center justify-between text-left hover:opacity-90 transition" type="button" data-jump="programs">
+                  <div>
+                    <div class="text-sm font-semibold">Programs & Mesocycles</div>
+                    <div class="text-xs mt-0.5" style="color: var(--text-muted);">Hypertrophy Block 1 · Active</div>
+                  </div>
+                  <span class="text-xs font-semibold px-2.5 py-1" style="background: var(--accent-soft); color: var(--accent-text); border-radius: var(--pill-radius);">Open</span>
+                </button>
+                <div class="ll-divider"></div>
+                <button class="w-full px-4 py-3.5 flex items-center justify-between text-left hover:opacity-90 transition" type="button" data-jump="registry">
+                  <div>
+                    <div class="text-sm font-semibold">Exercise Registry</div>
+                    <div class="text-xs mt-0.5" style="color: var(--text-muted);">48 canonical · 6 custom profiles</div>
+                  </div>
+                  <span class="text-xs font-semibold px-2.5 py-1" style="background: var(--surface-2); color: var(--text-muted); border-radius: var(--pill-radius);">Browse</span>
+                </button>
+                <div class="ll-divider"></div>
+                <div class="px-4 py-3.5 flex items-center justify-between">
+                  <div>
+                    <div class="text-sm font-semibold">System & PWA Diagnostics</div>
+                    <div class="text-xs mt-0.5" style="color: var(--text-muted);">SW ready · WASM core idle</div>
+                  </div>
+                  <span class="text-[11px] mono" style="color: var(--text-subtle);">v1</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Full-Fill Active Tab Bottom Navigation -->
+          <nav class="ll-bottom-nav absolute bottom-0 inset-x-0 grid grid-cols-5 text-center">
+            <button class="ll-nav-item active flex flex-col items-center justify-center gap-1 py-2.5" type="button">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z" /></svg>
+              <span class="text-[11px] leading-none">Home</span>
+            </button>
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12" /></svg>
+              <span class="text-[11px] leading-none">Today</span>
+            </button>
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button" data-jump="programs">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" /><path stroke-linecap="round" d="M8 9h8M8 13h8M8 17h5" /></svg>
+              <span class="text-[11px] leading-none">Plans</span>
+            </button>
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button" data-jump="registry">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10" /></svg>
+              <span class="text-[11px] leading-none">Lifts</span>
+            </button>
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M6 15l4-4 3 3 5-6" /></svg>
+              <span class="text-[11px] leading-none">Stats</span>
+            </button>
+          </nav>
+        </div>
+      </section>
+
+      <!-- ==================== PHONE 2: EXERCISE REGISTRY ==================== -->
+      <section data-phone-card="registry" class="w-full max-w-[390px] flex flex-col items-center">
+        <div class="w-full flex items-center justify-between mb-2.5 px-1">
+          <span class="text-xs font-semibold text-slate-300">Page 2 · Exercise Registry</span>
+          <span class="text-[11px] text-slate-500">Searchable list + expandable profiles</span>
+        </div>
+
+        <div class="phone-frame">
+          <!-- Compact Page Header (No giant wrapper box!) -->
+          <div class="px-4 pt-4 pb-2 flex items-center justify-between">
+            <div>
+              <h2 class="text-lg font-bold tracking-tight">Exercise Registry</h2>
+              <p class="text-[11px]" style="color: var(--text-muted);" id="reg-count-label">5 lifts shown · tap row for setup</p>
+            </div>
+            <button id="add-exercise-btn" class="ll-btn-primary px-3 py-1.5 text-xs" type="button">
+              + Custom
+            </button>
+          </div>
+
+          <!-- Search + Filter Strip (Direct on canvas — saves ~180px of vertical chrome!) -->
+          <div class="px-4 py-2 space-y-2.5">
+            <div class="relative">
+              <input id="reg-search" type="text" placeholder="Search lifts, muscles, equipment…" class="ll-input w-full pl-3.5 pr-9 py-2.5 text-xs" />
+              <span class="absolute right-3 top-1/2 -translate-y-1/2 text-xs" style="color: var(--text-subtle);">⌕</span>
+            </div>
+
+            <!-- Edge-Peek Sliding Category Carousel (No arrows or bar — 3rd item peeks off screen) -->
+            <div class="wise-carousel-wrap">
+              <div id="reg-carousel" class="wise-carousel no-scrollbar">
+                <button data-filter="all" class="reg-chip wise-card active" type="button">
+                  <div class="wise-title text-xs font-bold leading-tight">All Lifts</div>
+                  <div class="wise-sub text-[10px] mono mt-1">5 active</div>
+                </button>
+                <button data-filter="upper_push" class="reg-chip wise-card" type="button">
+                  <div class="wise-title text-xs font-bold leading-tight">Upper Push</div>
+                  <div class="wise-sub text-[10px] mono mt-1">1 lift</div>
+                </button>
+                <button data-filter="upper_pull" class="reg-chip wise-card" type="button">
+                  <div class="wise-title text-xs font-bold leading-tight">Upper Pull</div>
+                  <div class="wise-sub text-[10px] mono mt-1">2 lifts</div>
+                </button>
+                <button data-filter="lower_quad" class="reg-chip wise-card" type="button">
+                  <div class="wise-title text-xs font-bold leading-tight">Quads</div>
+                  <div class="wise-sub text-[10px] mono mt-1">1 lift</div>
+                </button>
+                <button data-filter="lower_hinge" class="reg-chip wise-card" type="button">
+                  <div class="wise-title text-xs font-bold leading-tight">Hinge</div>
+                  <div class="wise-sub text-[10px] mono mt-1">1 lift</div>
+                </button>
+                <button id="toggle-archived-chip" class="wise-card" type="button">
+                  <div class="wise-title text-xs font-bold leading-tight">Archived</div>
+                  <div class="wise-sub text-[10px] mono mt-1">1 hidden</div>
+                </button>
+              </div>
+              <div id="reg-carousel-fade" class="wise-fade-right"></div>
+            </div>
+          </div>
+
+          <!-- Inline Quick-Add Drawer (toggled by + Custom) -->
+          <div id="custom-exercise-drawer" class="hidden mx-4 mb-2 p-3.5 ll-card">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-semibold">New Custom Exercise</span>
+              <button id="close-drawer-btn" class="text-xs" style="color: var(--text-muted);" type="button">Close</button>
+            </div>
+            <input id="new-ex-name" type="text" placeholder="e.g. Cable Lateral Raise" class="ll-input w-full px-3 py-2 text-xs mb-2" />
+            <div class="flex gap-2">
+              <select id="new-ex-region" class="ll-input flex-1 px-2.5 py-2 text-xs">
+                <option value="upper_push">Upper Push</option>
+                <option value="upper_pull">Upper Pull</option>
+                <option value="lower_quad">Quads</option>
+                <option value="lower_hinge">Hinge</option>
+              </select>
+              <button id="save-new-ex-btn" class="ll-btn-primary px-3.5 py-2 text-xs" type="button">Save</button>
+            </div>
+          </div>
+
+          <!-- Exercise List Container (One grouped surface with clean internal dividers) -->
+          <div class="flex-1 px-4 pb-20 overflow-y-auto">
+            <div id="registry-list" class="ll-card overflow-hidden"></div>
+          </div>
+
+          <!-- Full-Fill Active Tab Bottom Navigation -->
+          <nav class="ll-bottom-nav absolute bottom-0 inset-x-0 grid grid-cols-5 text-center">
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button" data-jump="home">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z" /></svg>
+              <span class="text-[11px] leading-none">Home</span>
+            </button>
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12" /></svg>
+              <span class="text-[11px] leading-none">Today</span>
+            </button>
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button" data-jump="programs">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" /><path stroke-linecap="round" d="M8 9h8M8 13h8M8 17h5" /></svg>
+              <span class="text-[11px] leading-none">Plans</span>
+            </button>
+            <button class="ll-nav-item active flex flex-col items-center justify-center gap-1 py-2.5" type="button">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10" /></svg>
+              <span class="text-[11px] leading-none">Lifts</span>
+            </button>
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M6 15l4-4 3 3 5-6" /></svg>
+              <span class="text-[11px] leading-none">Stats</span>
+            </button>
+          </nav>
+        </div>
+      </section>
+
+      <!-- ==================== PHONE 3: PROGRAMS & MESOCYCLE ==================== -->
+      <section data-phone-card="programs" class="w-full max-w-[390px] flex flex-col items-center">
+        <div class="w-full flex items-center justify-between mb-2.5 px-1">
+          <span class="text-xs font-semibold text-slate-300">Page 3 · Programs & Guardrails</span>
+          <span class="text-[11px] text-slate-500">Split days + muscle balance strip</span>
+        </div>
+
+        <div class="phone-frame">
+          <!-- Compact Header -->
+          <div class="px-4 pt-4 pb-2 flex items-center justify-between">
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="text-lg font-bold tracking-tight">Hypertrophy Block 1</h2>
+              </div>
+              <p class="text-[11px]" style="color: var(--text-muted);">4-day Upper/Lower · Week 3 of 6</p>
+            </div>
+            <span class="px-2.5 py-1 text-[11px] font-semibold" style="background: var(--success-soft); color: var(--success); border-radius: var(--pill-radius);">Active</span>
+          </div>
+
+          <!-- Scrollable Content -->
+          <div class="flex-1 px-4 pt-2 pb-20 space-y-4 overflow-y-auto">
+            <!-- Muscle Balance Guardrail Strip (No boxed badges — soft tonal fills + clean bars) -->
+            <div class="ll-card p-3.5">
+              <div class="flex items-center justify-between mb-2.5">
+                <span class="text-xs font-semibold">Weekly Volume Guardrails</span>
+                <span class="text-[11px] mono" style="color: var(--text-subtle);">eff. sets</span>
+              </div>
+              <div class="space-y-2.5" id="guardrail-bars">
+                <!-- Populated by JS -->
+              </div>
+            </div>
+
+            <!-- Edge-Peek Sliding Split Day Carousel (No arrows or bar — 3rd day peeks off screen) -->
+            <div class="wise-carousel-wrap">
+              <div id="day-carousel" class="wise-carousel no-scrollbar">
+                <button data-day="upper_a" class="day-chip wise-card active" type="button">
+                  <div class="wise-kicker wise-sub text-[10px] uppercase tracking-wider font-semibold">Day 1</div>
+                  <div class="wise-title text-sm font-bold mt-0.5">Upper A</div>
+                  <div class="wise-sub text-[11px] mt-1 mono">Push · 14 sets</div>
+                </button>
+                <button data-day="lower_a" class="day-chip wise-card" type="button">
+                  <div class="wise-kicker wise-sub text-[10px] uppercase tracking-wider font-semibold">Day 2</div>
+                  <div class="wise-title text-sm font-bold mt-0.5">Lower A</div>
+                  <div class="wise-sub text-[11px] mt-1 mono">Quads · 13 sets</div>
+                </button>
+                <button data-day="upper_b" class="day-chip wise-card" type="button">
+                  <div class="wise-kicker wise-sub text-[10px] uppercase tracking-wider font-semibold">Day 3</div>
+                  <div class="wise-title text-sm font-bold mt-0.5">Upper B</div>
+                  <div class="wise-sub text-[11px] mt-1 mono">Pull · 11 sets</div>
+                </button>
+                <button data-day="lower_b" class="day-chip wise-card" type="button">
+                  <div class="wise-kicker wise-sub text-[10px] uppercase tracking-wider font-semibold">Day 4</div>
+                  <div class="wise-title text-sm font-bold mt-0.5">Lower B</div>
+                  <div class="wise-sub text-[11px] mt-1 mono">Hinge · 10 sets</div>
+                </button>
+              </div>
+              <div id="day-carousel-fade" class="wise-fade-right"></div>
+            </div>
+
+            <!-- Selected Split Day Exercise Slots -->
+            <div class="ll-card overflow-hidden">
+              <div class="px-4 py-3 flex items-center justify-between" style="background: var(--surface-2);">
+                <div>
+                  <div id="day-title" class="text-sm font-bold">Upper A — Push Focus</div>
+                  <div id="day-meta" class="text-[11px]" style="color: var(--text-muted);">4 slots · 14 effective sets</div>
+                </div>
+                <button id="add-slot-btn" class="ll-btn-accent-soft px-2.5 py-1 text-xs" type="button">+ Slot</button>
+              </div>
+              <div id="day-slots"></div>
+            </div>
+
+            <!-- Compact Error / Offline Banner Concept (Soft tint + left accent bar instead of harsh red box) -->
+            <div class="p-3 rounded-xl flex items-center justify-between gap-3" style="background: var(--danger-soft); border-left: 3px solid var(--danger);">
+              <div>
+                <div class="text-xs font-semibold" style="color: var(--danger);">Offline Mode Active</div>
+                <div class="text-[11px]" style="color: var(--text-muted);">Edits save to local Dexie queue.</div>
+              </div>
+              <button class="ll-btn-tonal px-2.5 py-1 text-[11px]" id="retry-sync-btn" type="button">Retry</button>
+            </div>
+          </div>
+
+          <!-- Full-Fill Active Tab Bottom Navigation -->
+          <nav class="ll-bottom-nav absolute bottom-0 inset-x-0 grid grid-cols-5 text-center">
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button" data-jump="home">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z" /></svg>
+              <span class="text-[11px] leading-none">Home</span>
+            </button>
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12" /></svg>
+              <span class="text-[11px] leading-none">Today</span>
+            </button>
+            <button class="ll-nav-item active flex flex-col items-center justify-center gap-1 py-2.5" type="button">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" /><path stroke-linecap="round" d="M8 9h8M8 13h8M8 17h5" /></svg>
+              <span class="text-[11px] leading-none">Plans</span>
+            </button>
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button" data-jump="registry">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10" /></svg>
+              <span class="text-[11px] leading-none">Lifts</span>
+            </button>
+            <button class="ll-nav-item flex flex-col items-center justify-center gap-1 py-2.5" type="button">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M6 15l4-4 3 3 5-6" /></svg>
+              <span class="text-[11px] leading-none">Stats</span>
+            </button>
+          </nav>
+        </div>
+      </section>
+
+      <!-- ==================== PHONE 4: CREATE PROGRAM (INPUT DESIGNS) ==================== -->
+      <section data-phone-card="create-program" class="w-full max-w-[390px] flex flex-col items-center">
+        <div class="w-full flex items-center justify-between mb-2.5 px-1">
+          <span class="text-xs font-semibold text-slate-300">Page 4 · Create Program</span>
+          <span class="text-[11px] text-slate-500">Form & input patterns</span>
+        </div>
+
+        <div class="phone-frame">
+          <!-- Compact Modal-Style Form Header -->
+          <div class="px-4 pt-4 pb-3 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <button class="ll-btn-tonal w-8 h-8 flex items-center justify-center text-sm" type="button" data-jump="programs" aria-label="Back to Programs">←</button>
+              <div>
+                <h2 class="text-base font-bold tracking-tight leading-tight">New Program</h2>
+                <p class="text-[11px]" style="color: var(--text-muted);">Mesocycle & split setup</p>
+              </div>
+            </div>
+            <span id="cp-status-badge" class="px-2.5 py-1 text-[11px] font-semibold" style="background: var(--surface-2); color: var(--text-muted); border-radius: var(--pill-radius);">Draft</span>
+          </div>
+
+          <!-- Scrollable Form Body -->
+          <div class="flex-1 px-4 pb-24 space-y-4 overflow-y-auto">
+            <!-- Validation Summary (hidden until triggered) -->
+            <div id="cp-error-banner" class="hidden p-3 rounded-xl text-xs" style="background: var(--danger-soft); border-left: 3px solid var(--danger);">
+              <div class="font-semibold" style="color: var(--danger);">Check highlighted fields</div>
+              <div id="cp-error-text" class="text-[11px] mt-0.5" style="color: var(--text-muted);"></div>
+            </div>
+
+            <!-- Group 1: Program Basics -->
+            <div class="ll-card p-4 space-y-3.5">
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label for="cp-name" class="text-xs font-semibold">Program Name</label>
+                  <span class="text-[10px]" style="color: var(--text-subtle);">Required</span>
+                </div>
+                <input id="cp-name" type="text" value="Upper / Lower Hypertrophy" placeholder="e.g. 4-Day Strength Block" class="ll-input w-full px-3.5 py-2.5 text-xs" />
+                <p id="cp-name-err" class="hidden text-[11px] mt-1" style="color: var(--danger);">Enter a program name to save.</p>
+              </div>
+
+              <!-- Segmented Control (No outer borders) -->
+              <div>
+                <span class="block text-xs font-semibold mb-1.5">Initial Status</span>
+                <div class="ll-segment-track grid grid-cols-2 gap-1">
+                  <button type="button" data-cp-status="draft" class="cp-status-btn ll-segment-btn active py-2 text-xs">Draft</button>
+                  <button type="button" data-cp-status="active" class="cp-status-btn ll-segment-btn py-2 text-xs">Set Active</button>
+                </div>
+              </div>
+
+              <!-- Thumb-Friendly Stepper Row (History Window X) -->
+              <div class="flex items-center justify-between pt-1">
+                <div>
+                  <div class="text-xs font-semibold">History Window</div>
+                  <div class="text-[11px]" style="color: var(--text-muted);">Sessions used for e1RM</div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button id="cp-hist-dec" class="ll-btn-tonal w-8 h-8 flex items-center justify-center text-sm font-bold" type="button">−</button>
+                  <span id="cp-hist-val" class="w-8 text-center text-sm font-bold mono">6</span>
+                  <button id="cp-hist-inc" class="ll-btn-tonal w-8 h-8 flex items-center justify-center text-sm font-bold" type="button">+</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Group 2: Mesocycle Weeks & Deload Switch -->
+            <div class="ll-card p-4 space-y-3.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold">Mesocycle Length</span>
+                <span id="cp-total-weeks" class="text-[11px] mono font-semibold" style="color: var(--accent-text);">6 wks total</span>
+              </div>
+
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label for="cp-accum-wks" class="block text-[11px] font-medium mb-1" style="color: var(--text-muted);">Accumulation</label>
+                  <div class="relative">
+                    <input id="cp-accum-wks" type="number" min="1" max="12" value="5" class="ll-input w-full pl-3 pr-10 py-2 text-xs mono font-semibold" />
+                    <span class="absolute right-3 top-1/2 -translate-y-1/2 text-[11px]" style="color: var(--text-subtle);">wks</span>
+                  </div>
+                </div>
+                <div>
+                  <label for="cp-deload-wks" class="block text-[11px] font-medium mb-1" style="color: var(--text-muted);">Deload</label>
+                  <div class="relative">
+                    <input id="cp-deload-wks" type="number" min="0" max="2" value="1" class="ll-input w-full pl-3 pr-10 py-2 text-xs mono font-semibold" />
+                    <span class="absolute right-3 top-1/2 -translate-y-1/2 text-[11px]" style="color: var(--text-subtle);">wks</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ll-divider pt-3 flex items-center justify-between">
+                <div>
+                  <div class="text-xs font-semibold">Auto-schedule Deload</div>
+                  <div class="text-[11px]" style="color: var(--text-muted);">Reduce volume 40% final week</div>
+                </div>
+                <button id="cp-deload-toggle" class="ll-switch on" type="button" role="switch" aria-checked="true" aria-label="Auto-schedule deload"></button>
+              </div>
+            </div>
+
+            <!-- Group 3: First Split Day & Slot Inputs -->
+            <div class="ll-card p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold">Split Day 1 · First Slot</span>
+                <button id="cp-test-err-btn" class="text-[11px] font-semibold" style="color: var(--accent-text);" type="button">Test error state</button>
+              </div>
+
+              <div>
+                <label for="cp-day-name" class="block text-[11px] font-medium mb-1" style="color: var(--text-muted);">Day Label</label>
+                <input id="cp-day-name" type="text" value="Upper A — Push Focus" class="ll-input w-full px-3 py-2 text-xs" />
+              </div>
+
+              <div>
+                <label for="cp-exercise" class="block text-[11px] font-medium mb-1" style="color: var(--text-muted);">Exercise</label>
+                <select id="cp-exercise" class="ll-input w-full px-3 py-2 text-xs">
+                  <option>Incline Dumbbell Press</option>
+                  <option>Weighted Pull-Up</option>
+                  <option>Hack Squat (Pendulum)</option>
+                  <option>Romanian Deadlift</option>
+                </select>
+              </div>
+
+              <div class="grid grid-cols-3 gap-2">
+                <div>
+                  <label for="cp-sets" class="block text-[11px] font-medium mb-1" style="color: var(--text-muted);">Sets</label>
+                  <input id="cp-sets" type="number" min="1" max="10" value="4" class="ll-input w-full px-2.5 py-2 text-xs mono text-center font-semibold" />
+                </div>
+                <div>
+                  <label for="cp-reps" class="block text-[11px] font-medium mb-1" style="color: var(--text-muted);">Reps</label>
+                  <input id="cp-reps" type="text" value="8–10" class="ll-input w-full px-2.5 py-2 text-xs mono text-center font-semibold" />
+                </div>
+                <div>
+                  <label for="cp-rir" class="block text-[11px] font-medium mb-1" style="color: var(--text-muted);">Target RIR</label>
+                  <input id="cp-rir" type="text" value="1–2" class="ll-input w-full px-2.5 py-2 text-xs mono text-center font-semibold" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Saved Feedback Toast -->
+            <div id="cp-saved-toast" class="hidden p-3 rounded-xl text-xs font-medium" style="background: var(--success-soft); color: var(--success);"></div>
+          </div>
+
+          <!-- Sticky Form Action Footer (Borderless buttons) -->
+          <div class="ll-bottom-nav absolute bottom-0 inset-x-0 px-4 py-3 flex items-center gap-2.5">
+            <button id="cp-reset-btn" class="ll-btn-tonal px-4 py-2.5 text-xs" type="button">Reset</button>
+            <button id="cp-save-btn" class="ll-btn-primary flex-1 py-2.5 text-xs" type="button">Create Program</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- =======================================================================
+       VIEW 2: COMPONENT LAB & FLEXIBLE BORDER RULES
+       ======================================================================= -->
+  <section id="view-components" class="hidden max-w-6xl mx-auto px-4 pt-6 space-y-6">
+    <!-- Flexible Border Rules Card -->
+    <div class="rounded-2xl bg-slate-900/90 border border-slate-800 p-5">
+      <h2 class="text-base font-bold text-white mb-1">Flexible Border Rules (Guidelines, Not Dogma)</h2>
+      <p class="text-xs text-slate-400 mb-4">The main reason the current UI feels rigid is that every container, button, pill, and nested card uses the exact same high-contrast <code class="mono text-slate-200">#334155</code> border. Replacing uniform borders with tonal elevation creates immediate polish.</p>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+        <div class="rounded-xl bg-slate-950/70 p-4">
+          <div class="font-semibold text-emerald-400 mb-1.5">1. Drop borders by default</div>
+          <p class="text-slate-300 leading-relaxed">Buttons, status badges, filter chips, and primary cards look cleaner using <strong>tonal background fills</strong> (step 1 → step 2 → step 3 surface shades) instead of 1px outlines.</p>
+        </div>
+        <div class="rounded-xl bg-slate-950/70 p-4">
+          <div class="font-semibold text-amber-400 mb-1.5">2. Keep borders where they guide action</div>
+          <p class="text-slate-300 leading-relaxed">Text inputs (especially on focus), validation errors, and low-emphasis outlined chips/toggles still benefit from a <strong>subtle border</strong> so users know where to type or tap.</p>
+        </div>
+        <div class="rounded-xl bg-slate-950/70 p-4">
+          <div class="font-semibold text-sky-400 mb-1.5">3. Group rows, don't box every item</div>
+          <p class="text-slate-300 leading-relaxed">Put related rows (exercises, workspace links, program slots) inside <strong>one surface</strong> separated by 5–8% opacity hairlines instead of stacking separate bordered cards.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Side-by-Side Component Comparisons -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- 1. Buttons -->
+      <div class="rounded-2xl bg-slate-900/70 border border-slate-800 p-5 space-y-4">
+        <div>
+          <h3 class="text-sm font-bold text-white">Buttons & Actions</h3>
+          <p class="text-xs text-slate-400">Replace bordered secondary buttons with tonal background fills.</p>
+        </div>
+
+        <div class="space-y-3">
+          <div class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Current (Border-heavy)</div>
+          <div class="p-3.5 rounded-xl bg-[#090b0f] flex flex-wrap gap-2">
+            <button class="before-btn-sec px-3.5 py-2 text-xs font-semibold" type="button">Refresh</button>
+            <button class="px-3.5 py-2 text-xs font-semibold rounded-[10px] bg-[#60a5fa] text-[#090b0f]" type="button">+ New Program</button>
+            <button class="before-btn-sec px-3 py-2 text-xs font-semibold mono" type="button">KG</button>
+          </div>
+
+          <div class="text-[11px] uppercase tracking-wider text-blue-400 font-semibold">Proposed (Selected Direction)</div>
+          <div class="p-3.5 rounded-xl flex flex-wrap gap-2" style="background: var(--app-bg);">
+            <button class="ll-btn-primary px-4 py-2 text-xs" type="button">+ New Program</button>
+            <button class="ll-btn-tonal px-3.5 py-2 text-xs" type="button">Refresh</button>
+            <button class="ll-btn-accent-soft px-3.5 py-2 text-xs" type="button">+ Slot</button>
+            <button class="ll-btn-ghost px-3 py-2 text-xs" type="button">Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Status Badges & Guardrails -->
+      <div class="rounded-2xl bg-slate-900/70 border border-slate-800 p-5 space-y-4">
+        <div>
+          <h3 class="text-sm font-bold text-white">Status Pills & Guardrail Badges</h3>
+          <p class="text-xs text-slate-400">Translucent semantic tints read faster than hard colored borders.</p>
+        </div>
+
+        <div class="space-y-3">
+          <div class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Current (Hard colored outlines)</div>
+          <div class="p-3.5 rounded-xl bg-[#090b0f] flex flex-wrap gap-2">
+            <span class="px-2.5 py-1 text-xs rounded-full border border-[#4ade80] text-[#4ade80] bg-[#1b2230]">Optimal</span>
+            <span class="px-2.5 py-1 text-xs rounded-full border border-[#fbbf24] text-[#fbbf24] bg-[#1b2230]">Approaching</span>
+            <span class="px-2.5 py-1 text-xs rounded-full border border-[#f87171] text-[#f87171] bg-[#1b2230]">Over-trained</span>
+          </div>
+
+          <div class="text-[11px] uppercase tracking-wider text-blue-400 font-semibold">Proposed (Soft semantic fills)</div>
+          <div class="p-3.5 rounded-xl flex flex-wrap gap-2" style="background: var(--app-bg);">
+            <span class="px-2.5 py-1 text-xs font-semibold" style="background: var(--success-soft); color: var(--success); border-radius: var(--pill-radius);">Optimal</span>
+            <span class="px-2.5 py-1 text-xs font-semibold" style="background: var(--warning-soft); color: var(--warning); border-radius: var(--pill-radius);">Approaching</span>
+            <span class="px-2.5 py-1 text-xs font-semibold" style="background: var(--danger-soft); color: var(--danger); border-radius: var(--pill-radius);">Over-trained</span>
+            <span class="px-2.5 py-1 text-xs font-semibold" style="background: var(--info-soft); color: var(--info); border-radius: var(--pill-radius);">Under-trained</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. Inputs & Error Banners -->
+      <div class="rounded-2xl bg-slate-900/70 border border-slate-800 p-5 space-y-4">
+        <div>
+          <h3 class="text-sm font-bold text-white">Inputs & Error Banners (Selective Borders)</h3>
+          <p class="text-xs text-slate-400">Keep a crisp border/ring on focused inputs; swap full red boxes for a soft tint + accent bar.</p>
+        </div>
+
+        <div class="p-4 rounded-xl space-y-3" style="background: var(--app-bg);">
+          <input type="text" placeholder="Focus me to see subtle border + focus halo…" class="ll-input w-full px-3.5 py-2.5 text-xs" />
+          <div class="p-3 rounded-xl flex items-center justify-between gap-3" style="background: var(--danger-soft); border-left: 3px solid var(--danger);">
+            <div>
+              <div class="text-xs font-semibold" style="color: var(--danger);">Service Temporarily Unavailable</div>
+              <div class="text-[11px]" style="color: var(--text-muted);">HTTP 502 · Cached data still available offline</div>
+            </div>
+            <button class="ll-btn-primary px-3 py-1.5 text-xs" type="button">Retry</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. Surface Elevation vs Nested Boxes -->
+      <div class="rounded-2xl bg-slate-900/70 border border-slate-800 p-5 space-y-4">
+        <div>
+          <h3 class="text-sm font-bold text-white">Grouped Rows vs. Box-in-Box</h3>
+          <p class="text-xs text-slate-400">One outer surface + subtle dividers cuts visual noise in half on 390px screens.</p>
+        </div>
+
+        <div class="p-4 rounded-xl" style="background: var(--app-bg);">
+          <div class="ll-card overflow-hidden">
+            <div class="px-3.5 py-3 flex items-center justify-between">
+              <div>
+                <div class="text-xs font-semibold" style="color: var(--text-main);">Incline Dumbbell Press</div>
+                <div class="text-[11px]" style="color: var(--text-muted);">Upper Push · Dumbbell</div>
+              </div>
+              <span class="px-2 py-0.5 text-[11px] font-semibold mono" style="background: var(--surface-2); color: var(--text-muted); border-radius: var(--pill-radius);">3 × 8–10</span>
+            </div>
+            <div class="ll-divider"></div>
+            <div class="px-3.5 py-3 flex items-center justify-between">
+              <div>
+                <div class="text-xs font-semibold" style="color: var(--text-main);">Weighted Pull-Up</div>
+                <div class="text-[11px]" style="color: var(--text-muted);">Upper Pull · Bodyweight</div>
+              </div>
+              <span class="px-2 py-0.5 text-[11px] font-semibold mono" style="background: var(--surface-2); color: var(--text-muted); border-radius: var(--pill-radius);">3 × 6–8</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    // =========================================================================
+    // STATE & SAMPLE LIFT LAB DOMAIN DATA
+    // =========================================================================
+    const state = {
+      direction: 'mono-accent',
+      btnStyle: 'soft',
+      mode: 'dark',
+      view: 'pages',
+      unit: 'KG',
+      offlineSim: false,
+      regFilter: 'all',
+      regQuery: '',
+      showArchived: false,
+      expandedExerciseId: 'ex-1',
+      activeDay: 'upper_a',
+      exercises: [
+        {
+          id: 'ex-1',
+          name: 'Incline Dumbbell Press',
+          region: 'upper_push',
+          regionLabel: 'Upper Push',
+          equipment: 'Dumbbell',
+          custom: false,
+          archived: false,
+          setup: 'Bench 30° · Seat notch 2 · Neutral-angled grip',
+          note: 'Pause 1s at bottom stretch; keep elbows ~45°.'
+        },
+        {
+          id: 'ex-2',
+          name: 'Weighted Pull-Up',
+          region: 'upper_pull',
+          regionLabel: 'Upper Pull',
+          equipment: 'Bodyweight',
+          custom: false,
+          archived: false,
+          setup: 'Dip belt · Shoulder-width pronated grip',
+          note: 'Full dead hang each rep; drive chest toward bar.'
+        },
+        {
+          id: 'ex-3',
+          name: 'Hack Squat (Pendulum)',
+          region: 'lower_quad',
+          regionLabel: 'Quads',
+          equipment: 'Machine',
+          custom: true,
+          archived: false,
+          setup: 'Footplate low · Safety stopper pin 3',
+          note: 'Control 3s eccentric; knees track over toes.'
+        },
+        {
+          id: 'ex-4',
+          name: 'Romanian Deadlift',
+          region: 'lower_hinge',
+          regionLabel: 'Hinge',
+          equipment: 'Barbell',
+          custom: false,
+          archived: false,
+          setup: 'Straps · Rack height pin 5',
+          note: 'Hinge until hips stop moving back; soft knees.'
+        },
+        {
+          id: 'ex-5',
+          name: 'Seated Cable Row (Wide)',
+          region: 'upper_pull',
+          regionLabel: 'Upper Pull',
+          equipment: 'Cable',
+          custom: true,
+          archived: false,
+          setup: 'MAG wide grip · Foot brace notch 4',
+          note: 'Let scapulae protract cleanly on the stretch.'
+        },
+        {
+          id: 'ex-6',
+          name: 'Barbell Back Squat (Old)',
+          region: 'lower_quad',
+          regionLabel: 'Quads',
+          equipment: 'Barbell',
+          custom: false,
+          archived: true,
+          setup: 'High bar · J-cup hole 11',
+          note: 'Archived for current hypertrophy block.'
+        }
+      ],
+      guardrails: [
+        { muscle: 'Chest', sets: 14, max: 20, status: 'optimal', label: 'Optimal' },
+        { muscle: 'Back / Lats', sets: 18, max: 20, status: 'warning', label: 'Approaching' },
+        { muscle: 'Quads', sets: 5, max: 20, status: 'info', label: 'Under-trained' }
+      ],
+      splitDays: {
+        upper_a: {
+          title: 'Upper A — Push Focus',
+          meta: '4 slots · 14 effective sets',
+          slots: [
+            { name: 'Incline Dumbbell Press', muscle: 'Chest', sets: 4, reps: '8–10', rir: '1–2 RIR', loadKg: 34 },
+            { name: 'Weighted Pull-Up', muscle: 'Lats', sets: 4, reps: '6–8', rir: '1 RIR', loadKg: 15 },
+            { name: 'Cable Lateral Raise', muscle: 'Side Delt', sets: 3, reps: '12–15', rir: '0–1 RIR', loadKg: 10 },
+            { name: 'Overhead Triceps Ext.', muscle: 'Triceps', sets: 3, reps: '10–12', rir: '1 RIR', loadKg: 27.5 }
+          ]
+        },
+        lower_a: {
+          title: 'Lower A — Quad Focus',
+          meta: '4 slots · 13 effective sets',
+          slots: [
+            { name: 'Hack Squat (Pendulum)', muscle: 'Quads', sets: 4, reps: '8–10', rir: '1–2 RIR', loadKg: 110 },
+            { name: 'Romanian Deadlift', muscle: 'Hamstrings', sets: 3, reps: '6–8', rir: '2 RIR', loadKg: 125 },
+            { name: 'Seated Leg Curl', muscle: 'Hamstrings', sets: 3, reps: '10–12', rir: '1 RIR', loadKg: 55 },
+            { name: 'Standing Calf Raise', muscle: 'Calves', sets: 3, reps: '12–15', rir: '0 RIR', loadKg: 80 }
+          ]
+        },
+        upper_b: {
+          title: 'Upper B — Pull Focus',
+          meta: '3 slots · 11 effective sets',
+          slots: [
+            { name: 'Seated Cable Row (Wide)', muscle: 'Upper Back', sets: 4, reps: '8–12', rir: '1 RIR', loadKg: 72.5 },
+            { name: 'Flat Machine Press', muscle: 'Chest', sets: 4, reps: '8–10', rir: '1–2 RIR', loadKg: 85 },
+            { name: 'Incline DB Curl', muscle: 'Biceps', sets: 3, reps: '10–12', rir: '0–1 RIR', loadKg: 14 }
+          ]
+        },
+        lower_b: {
+          title: 'Lower B — Hinge Focus',
+          meta: '3 slots · 10 effective sets',
+          slots: [
+            { name: 'Romanian Deadlift', muscle: 'Posterior', sets: 4, reps: '6–8', rir: '1–2 RIR', loadKg: 130 },
+            { name: 'Bulgarian Split Squat', muscle: 'Quads', sets: 3, reps: '8–10', rir: '1 RIR', loadKg: 24 },
+            { name: 'Hanging Leg Raise', muscle: 'Core', sets: 3, reps: '10–15', rir: '1 RIR', loadKg: 0 }
+          ]
+        }
+      }
+    };
+
+    const directionSummaries = {
+      ['mono-accent']: 'Softened monochrome chrome with selective semantic color ONLY on online/offline dots, status badges (Hydrated/Optimal), and metric bars.',
+      monochrome: 'Softened matte monochrome: muted greys in dark mode and dulled charcoal in light mode for comfortable, low-glare gym viewing.',
+      obsidian: 'Uses layered slate-blue background tones instead of box borders. Borders appear only on focused inputs and semantic alerts.',
+      tactile: 'Warm dark gym charcoal with bold amber primary fills and subtle 5–7% hairline dividers between grouped rows.',
+      modular: 'Flatter modular surfaces with pill buttons, crisp spacing, and selective borders on secondary/outlined controls.'
+    };
+
+    // =========================================================================
+    // RENDER HELPERS
+    // =========================================================================
+    function formatWeight(kg) {
+      if (!kg) return 'BW';
+      if (state.unit === 'KG') return `${kg} kg`;
+      const lb = Math.round(kg * 2.20462);
+      return `${lb} lb`;
+    }
+
+    function renderRegistry() {
+      const listEl = document.getElementById('registry-list');
+      const countEl = document.getElementById('reg-count-label');
+      const q = state.regQuery.trim().toLowerCase();
+
+      const filtered = state.exercises.filter((ex) => {
+        if (!state.showArchived && ex.archived) return false;
+        if (state.regFilter !== 'all' && ex.region !== state.regFilter) return false;
+        if (q && !(`${ex.name} ${ex.regionLabel} ${ex.equipment}`.toLowerCase().includes(q))) return false;
+        return true;
+      });
+
+      countEl.textContent = `${filtered.length} lift${filtered.length === 1 ? '' : 's'} shown · tap row for setup`;
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="p-6 text-center text-xs" style="color: var(--text-muted);">No matching exercises. Try clearing filters.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map((ex, idx) => {
+        const isOpen = state.expandedExerciseId === ex.id;
+        return `
+          ${idx > 0 ? '<div class="ll-divider"></div>' : ''}
+          <div class="p-3.5">
+            <button type="button" data-ex-toggle="${ex.id}" class="w-full flex items-center justify-between gap-2 text-left">
+              <div>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-sm font-semibold">${ex.name}</span>
+                  ${ex.custom ? `<span class="px-1.5 py-0.5 text-[10px] font-semibold" style="background: var(--accent-soft); color: var(--accent-text); border-radius: 6px;">Custom</span>` : ''}
+                  ${ex.archived ? `<span class="px-1.5 py-0.5 text-[10px] font-semibold" style="background: var(--surface-2); color: var(--text-subtle); border-radius: 6px;">Archived</span>` : ''}
+                </div>
+                <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">${ex.regionLabel} · ${ex.equipment}</div>
+              </div>
+              <span class="text-xs px-2 py-1" style="color: var(--text-subtle);">${isOpen ? '▲' : '▼'}</span>
+            </button>
+
+            ${isOpen ? `
+              <div class="mt-3 p-3 ll-surface-2 space-y-2 text-xs">
+                <div>
+                  <div class="text-[10px] uppercase tracking-wider font-semibold" style="color: var(--text-subtle);">Equipment Setup Profile</div>
+                  <div class="mt-0.5 font-medium">${ex.setup}</div>
+                </div>
+                <div class="ll-divider pt-2">
+                  <div class="text-[10px] uppercase tracking-wider font-semibold" style="color: var(--text-subtle);">Pinned Form Note</div>
+                  <div class="mt-0.5" style="color: var(--text-muted);">${ex.note}</div>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderGuardrails() {
+      const container = document.getElementById('guardrail-bars');
+      const colorMap = {
+        optimal: { fg: 'var(--success)', bg: 'var(--success-soft)' },
+        warning: { fg: 'var(--warning)', bg: 'var(--warning-soft)' },
+        info: { fg: 'var(--info)', bg: 'var(--info-soft)' }
+      };
+
+      container.innerHTML = state.guardrails.map((g) => {
+        const pct = Math.min(100, Math.round((g.sets / g.max) * 100));
+        const c = colorMap[g.status];
+        return `
+          <div>
+            <div class="flex items-center justify-between text-xs mb-1">
+              <span class="font-medium">${g.muscle}</span>
+              <div class="flex items-center gap-2">
+                <span class="mono text-[11px]" style="color: var(--text-muted);">${g.sets}/${g.max}</span>
+                <span class="px-2 py-0.5 text-[10px] font-semibold" style="background: ${c.bg}; color: ${c.fg}; border-radius: var(--pill-radius);">${g.label}</span>
+              </div>
+            </div>
+            <div class="h-1.5 w-full rounded-full overflow-hidden" style="background: var(--surface-2);">
+              <div class="h-full rounded-full transition-all duration-300" style="width: ${pct}%; background: ${c.fg};"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderSplitDay() {
+      const day = state.splitDays[state.activeDay];
+      document.getElementById('day-title').textContent = day.title;
+      document.getElementById('day-meta').textContent = day.meta;
+
+      const slotsEl = document.getElementById('day-slots');
+      slotsEl.innerHTML = day.slots.map((slot, idx) => `
+        ${idx > 0 ? '<div class="ll-divider"></div>' : ''}
+        <div class="px-4 py-3 flex items-center justify-between gap-2">
+          <div>
+            <div class="text-sm font-semibold">${slot.name}</div>
+            <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">${slot.muscle} · ${slot.rir}</div>
+          </div>
+          <div class="text-right">
+            <div class="text-xs font-semibold mono">${slot.sets} × ${slot.reps}</div>
+            <div class="text-[11px] mono mt-0.5" style="color: var(--accent-text);">${formatWeight(slot.loadKg)}</div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // =========================================================================
+    // EVENT WIRING
+    // =========================================================================
+    document.querySelectorAll('.dir-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.direction = btn.dataset.dir;
+        document.documentElement.setAttribute('data-direction', state.direction);
+        document.getElementById('direction-summary').textContent = directionSummaries[state.direction];
+
+        document.querySelectorAll('.dir-btn').forEach((b) => {
+          const active = b.dataset.dir === state.direction;
+          if (active && (state.direction === 'monochrome' || state.direction === 'mono-accent')) {
+            b.className = 'dir-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-white text-black transition';
+          } else if (active) {
+            b.className = 'dir-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-500/20 text-blue-300 ring-1 ring-blue-500/40 transition';
+          } else {
+            b.className = 'dir-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800/80 text-slate-300 hover:bg-slate-800 transition';
+          }
+        });
+      });
+    });
+
+    document.getElementById('toggle-mode').addEventListener('click', (e) => {
+      state.mode = state.mode === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-mode', state.mode);
+      e.currentTarget.textContent = state.mode === 'dark' ? '☀ Light Preview' : '☾ Dark Preview';
+    });
+
+    // View Switcher (Pages vs Component Lab)
+    const tabPages = document.getElementById('tab-pages');
+    const tabComponents = document.getElementById('tab-components');
+    const viewPages = document.getElementById('view-pages');
+    const viewComponents = document.getElementById('view-components');
+
+    function setMainView(v) {
+      state.view = v;
+      viewPages.classList.toggle('hidden', v !== 'pages');
+      viewComponents.classList.toggle('hidden', v !== 'components');
+      tabPages.className = v === 'pages'
+        ? 'px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white transition'
+        : 'px-3 py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:text-white transition';
+      tabComponents.className = v === 'components'
+        ? 'px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white transition'
+        : 'px-3 py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:text-white transition';
+    }
+    tabPages.addEventListener('click', () => setMainView('pages'));
+    tabComponents.addEventListener('click', () => setMainView('components'));
+
+    // Mobile phone filter buttons
+    document.querySelectorAll('.phone-filter-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.phone;
+        document.querySelectorAll('[data-phone-card]').forEach((card) => {
+          card.classList.toggle('hidden', target !== 'all' && card.dataset.phoneCard !== target);
+        });
+        document.querySelectorAll('.phone-filter-btn').forEach((b) => {
+          b.className = b.dataset.phone === target
+            ? 'phone-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-600 text-white'
+            : 'phone-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300';
+        });
+      });
+    });
+
+    // Jump buttons inside phone frames
+    document.querySelectorAll('[data-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.jump;
+        const card = document.querySelector(`[data-phone-card="${target}"]`);
+        if (card) {
+          card.classList.remove('hidden');
+          card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
+    });
+
+    // Unit toggle (KG / LB)
+    document.querySelectorAll('.unit-toggle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.unit = state.unit === 'KG' ? 'LB' : 'KG';
+        document.querySelectorAll('.unit-toggle-btn').forEach((b) => { b.textContent = state.unit; });
+        renderSplitDay();
+      });
+    });
+
+    // Home interactive actions
+    document.getElementById('start-workout-btn').addEventListener('click', () => {
+      const toast = document.getElementById('workout-toast');
+      toast.textContent = 'Session started · Logging locally to Dexie v1.';
+      toast.classList.remove('hidden');
+    });
+
+    document.getElementById('swap-day-btn').addEventListener('click', () => {
+      const toast = document.getElementById('workout-toast');
+      toast.textContent = 'Switched preview to Lower A — Quad Focus.';
+      toast.classList.remove('hidden');
+    });
+
+    document.getElementById('sync-ping-btn').addEventListener('click', () => {
+      state.offlineSim = !state.offlineSim;
+      document.getElementById('sync-ping-label').textContent = state.offlineSim ? 'Offline' : 'Synced';
+      document.getElementById('queue-count').textContent = state.offlineSim ? '2' : '0';
+      const dot = document.getElementById('online-status-dot');
+      if (dot) dot.style.background = state.offlineSim ? 'var(--danger)' : 'var(--success)';
+    });
+
+    // Registry search, filters, accordion & custom exercise drawer
+    document.getElementById('reg-search').addEventListener('input', (e) => {
+      state.regQuery = e.target.value;
+      renderRegistry();
+    });
+
+    document.querySelectorAll('.reg-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        state.regFilter = chip.dataset.filter;
+        document.querySelectorAll('.reg-chip').forEach((c) => {
+          c.classList.toggle('active', c.dataset.filter === state.regFilter);
+        });
+        renderRegistry();
+      });
+    });
+
+    document.getElementById('toggle-archived-chip').addEventListener('click', (e) => {
+      state.showArchived = !state.showArchived;
+      e.currentTarget.classList.toggle('active', state.showArchived);
+      renderRegistry();
+    });
+
+    document.getElementById('registry-list').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ex-toggle]');
+      if (!btn) return;
+      const id = btn.dataset.exToggle;
+      state.expandedExerciseId = state.expandedExerciseId === id ? null : id;
+      renderRegistry();
+    });
+
+    const drawer = document.getElementById('custom-exercise-drawer');
+    document.getElementById('add-exercise-btn').addEventListener('click', () => {
+      drawer.classList.toggle('hidden');
+    });
+    document.getElementById('close-drawer-btn').addEventListener('click', () => {
+      drawer.classList.add('hidden');
+    });
+    document.getElementById('save-new-ex-btn').addEventListener('click', () => {
+      const nameInput = document.getElementById('new-ex-name');
+      const regionSelect = document.getElementById('new-ex-region');
+      const name = nameInput.value.trim();
+      if (!name) return;
+      const labels = { upper_push: 'Upper Push', upper_pull: 'Upper Pull', lower_quad: 'Quads', lower_hinge: 'Hinge' };
+      const newId = 'ex-' + (state.exercises.length + 1);
+      state.exercises.unshift({
+        id: newId,
+        name,
+        region: regionSelect.value,
+        regionLabel: labels[regionSelect.value],
+        equipment: 'Custom',
+        custom: true,
+        archived: false,
+        setup: 'Default setup — tap Edit to add seat/pin heights.',
+        note: 'No form cue pinned yet.'
+      });
+      state.expandedExerciseId = newId;
+      nameInput.value = '';
+      drawer.classList.add('hidden');
+      renderRegistry();
+    });
+
+    // Programs split day switcher & add slot
+    document.querySelectorAll('.day-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        state.activeDay = chip.dataset.day;
+        document.querySelectorAll('.day-chip').forEach((c) => {
+          c.classList.toggle('active', c.dataset.day === state.activeDay);
+        });
+        renderSplitDay();
+      });
+    });
+
+    document.getElementById('add-slot-btn').addEventListener('click', () => {
+      const day = state.splitDays[state.activeDay];
+      day.slots.push({ name: 'Face Pull (Rope)', muscle: 'Rear Delt', sets: 3, reps: '12–15', rir: '1 RIR', loadKg: 22.5 });
+      day.meta = `${day.slots.length} slots · updated`;
+      renderSplitDay();
+    });
+
+    document.getElementById('retry-sync-btn').addEventListener('click', (e) => {
+      e.currentTarget.textContent = 'Checked';
+      setTimeout(() => { e.currentTarget.textContent = 'Retry'; }, 1200);
+    });
+
+    // Create Program (Page 4) interactive input behaviors
+    let cpHistoryWindow = 6;
+    let cpDeloadEnabled = true;
+
+    function updateCpTotalWeeks() {
+      const accum = Math.max(0, parseInt(document.getElementById('cp-accum-wks').value || '0', 10));
+      const deload = cpDeloadEnabled ? Math.max(0, parseInt(document.getElementById('cp-deload-wks').value || '0', 10)) : 0;
+      document.getElementById('cp-total-weeks').textContent = `${accum + deload} wks total`;
+    }
+
+    document.querySelectorAll('.cp-status-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const isActive = btn.dataset.cpStatus === 'active';
+        document.querySelectorAll('.cp-status-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        const badge = document.getElementById('cp-status-badge');
+        badge.textContent = isActive ? 'Active' : 'Draft';
+        badge.style.background = isActive ? 'var(--success-soft)' : 'var(--surface-2)';
+        badge.style.color = isActive ? 'var(--success)' : 'var(--text-muted)';
+      });
+    });
+
+    document.getElementById('cp-hist-dec').addEventListener('click', () => {
+      cpHistoryWindow = Math.max(2, cpHistoryWindow - 1);
+      document.getElementById('cp-hist-val').textContent = String(cpHistoryWindow);
+    });
+    document.getElementById('cp-hist-inc').addEventListener('click', () => {
+      cpHistoryWindow = Math.min(20, cpHistoryWindow + 1);
+      document.getElementById('cp-hist-val').textContent = String(cpHistoryWindow);
+    });
+
+    document.getElementById('cp-accum-wks').addEventListener('input', updateCpTotalWeeks);
+    document.getElementById('cp-deload-wks').addEventListener('input', updateCpTotalWeeks);
+
+    document.getElementById('cp-deload-toggle').addEventListener('click', (e) => {
+      cpDeloadEnabled = !cpDeloadEnabled;
+      e.currentTarget.classList.toggle('on', cpDeloadEnabled);
+      e.currentTarget.setAttribute('aria-checked', String(cpDeloadEnabled));
+      const deloadInput = document.getElementById('cp-deload-wks');
+      deloadInput.disabled = !cpDeloadEnabled;
+      deloadInput.style.opacity = cpDeloadEnabled ? '1' : '0.45';
+      updateCpTotalWeeks();
+    });
+
+    function clearCpErrors() {
+      document.getElementById('cp-name').classList.remove('ll-input-error');
+      document.getElementById('cp-sets').classList.remove('ll-input-error');
+      document.getElementById('cp-name-err').classList.add('hidden');
+      document.getElementById('cp-error-banner').classList.add('hidden');
+    }
+
+    function validateCpForm() {
+      clearCpErrors();
+      const nameInput = document.getElementById('cp-name');
+      const setsInput = document.getElementById('cp-sets');
+      const issues = [];
+      if (!nameInput.value.trim()) {
+        nameInput.classList.add('ll-input-error');
+        document.getElementById('cp-name-err').classList.remove('hidden');
+        issues.push('Program name is required');
+      }
+      const setsVal = parseInt(setsInput.value || '0', 10);
+      if (Number.isNaN(setsVal) || setsVal < 1) {
+        setsInput.classList.add('ll-input-error');
+        issues.push('Sets must be at least 1');
+      }
+      if (issues.length > 0) {
+        document.getElementById('cp-error-text').textContent = issues.join(' · ');
+        document.getElementById('cp-error-banner').classList.remove('hidden');
+        document.getElementById('cp-saved-toast').classList.add('hidden');
+        return false;
+      }
+      return true;
+    }
+
+    document.getElementById('cp-test-err-btn').addEventListener('click', () => {
+      document.getElementById('cp-name').value = '';
+      document.getElementById('cp-sets').value = '0';
+      validateCpForm();
+    });
+
+    document.getElementById('cp-name').addEventListener('input', () => {
+      if (document.getElementById('cp-name').value.trim()) {
+        document.getElementById('cp-name').classList.remove('ll-input-error');
+        document.getElementById('cp-name-err').classList.add('hidden');
+      }
+    });
+
+    document.getElementById('cp-save-btn').addEventListener('click', () => {
+      if (!validateCpForm()) return;
+      const name = document.getElementById('cp-name').value.trim();
+      const ex = document.getElementById('cp-exercise').value;
+      const sets = document.getElementById('cp-sets').value;
+      const reps = document.getElementById('cp-reps').value;
+      const toast = document.getElementById('cp-saved-toast');
+      toast.textContent = `Saved "${name}" (${ex} · ${sets}×${reps}).`;
+      toast.classList.remove('hidden');
+    });
+
+    document.getElementById('cp-reset-btn').addEventListener('click', () => {
+      document.getElementById('cp-name').value = 'Upper / Lower Hypertrophy';
+      document.getElementById('cp-accum-wks').value = '5';
+      document.getElementById('cp-deload-wks').value = '1';
+      document.getElementById('cp-day-name').value = 'Upper A — Push Focus';
+      document.getElementById('cp-sets').value = '4';
+      document.getElementById('cp-reps').value = '8–10';
+      document.getElementById('cp-rir').value = '1–2';
+      cpHistoryWindow = 6;
+      document.getElementById('cp-hist-val').textContent = '6';
+      clearCpErrors();
+      document.getElementById('cp-saved-toast').classList.add('hidden');
+      updateCpTotalWeeks();
+    });
+
+    // Button Style Switcher (Soft / Pill / Sharp / Tactile 3D / Soft Outline)
+    document.querySelectorAll('.bstyle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.btnStyle = btn.dataset.bstyle;
+        document.documentElement.setAttribute('data-btn-style', state.btnStyle);
+        document.querySelectorAll('.bstyle-btn').forEach((b) => {
+          const active = b.dataset.bstyle === state.btnStyle;
+          const shape = b.dataset.bstyle === 'pill' ? 'rounded-full' : b.dataset.bstyle === 'sharp' ? 'rounded' : b.dataset.bstyle === 'tactile' ? 'rounded-lg' : 'rounded-md';
+          b.className = active
+            ? `bstyle-btn px-2.5 py-1 ${shape} text-xs font-semibold bg-blue-600 text-white transition`
+            : `bstyle-btn px-2.5 py-1 ${shape} text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition`;
+        });
+      });
+    });
+
+    // Carousel Style Switcher (Wise Cards / Peek Pills / Underline Tabs / Metric Tiles)
+    document.querySelectorAll('.cstyle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cStyle = btn.dataset.cstyle;
+        document.documentElement.setAttribute('data-carousel-style', cStyle);
+        document.querySelectorAll('.cstyle-btn').forEach((b) => {
+          const active = b.dataset.cstyle === cStyle;
+          b.className = active
+            ? 'cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-600 text-white transition'
+            : 'cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition';
+        });
+        document.getElementById('reg-carousel')?.scrollTo({ left: 0, behavior: 'smooth' });
+        document.getElementById('day-carousel')?.scrollTo({ left: 0, behavior: 'smooth' });
+      });
+    });
+
+    // Edge-Peek Carousel Interaction (right edge fade + mouse drag + mouse wheel + tap-to-center)
+    function initPeekCarousel(carouselId, fadeId) {
+      const el = document.getElementById(carouselId);
+      const fade = document.getElementById(fadeId);
+      if (!el || !fade) return;
+
+      function updateFade() {
+        const maxScroll = Math.max(1, el.scrollWidth - el.clientWidth);
+        const ratio = Math.min(1, Math.max(0, el.scrollLeft / maxScroll));
+        fade.style.opacity = ratio > 0.92 ? '0' : '1';
+      }
+
+      el.addEventListener('scroll', updateFade, { passive: true });
+      window.addEventListener('resize', updateFade);
+
+      // Horizontal mouse-wheel convenience on desktop
+      el.addEventListener('wheel', (e) => {
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          el.scrollLeft += e.deltaY;
+        }
+      }, { passive: false });
+
+      // Mouse drag support for desktop preview
+      let isDown = false;
+      let startX = 0;
+      let scrollStart = 0;
+      el.addEventListener('mousedown', (e) => {
+        isDown = true;
+        startX = e.pageX - el.offsetLeft;
+        scrollStart = el.scrollLeft;
+      });
+      window.addEventListener('mouseup', () => { isDown = false; });
+      el.addEventListener('mousemove', (e) => {
+        if (!isDown) return;
+        const x = e.pageX - el.offsetLeft;
+        el.scrollLeft = scrollStart - (x - startX) * 1.25;
+      });
+
+      // Smoothly bring tapped card into view
+      el.addEventListener('click', (e) => {
+        const card = e.target.closest('.wise-card');
+        if (card) {
+          card.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+        }
+      });
+
+      setTimeout(updateFade, 60);
+    }
+
+    // Initial Render
+    renderRegistry();
+    renderGuardrails();
+    renderSplitDay();
+    updateCpTotalWeeks();
+    initPeekCarousel('reg-carousel', 'reg-carousel-fade');
+    initPeekCarousel('day-carousel', 'day-carousel-fade');
+  </script>
+</body>
+</html>

@@ -1,7 +1,9 @@
 import { type ReactElement, useSyncExternalStore } from "react";
 import { type CatalogApiError, formatCatalogError } from "@/api/errorMap";
 import type { WeightUnit } from "@/api/types";
+import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from "@/components/forms/classes";
 import { fromKg } from "@/components/forms/numbers";
+import { Notice } from "@/components/ui/Notice";
 import { type CatalogStore, useCatalogStore } from "@/stores/catalogStore";
 import { type ShellStore, useShellStore } from "@/stores/shellStore";
 
@@ -76,26 +78,17 @@ export function CatalogErrorAlert({
   const formatted = formatCatalogError(error);
 
   return (
-    <div
-      role="alert"
-      data-testid={testId}
-      className="rounded-lg border border-danger bg-surface p-3.5 text-sm text-text"
-    >
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 flex-1 border-l-4 border-danger pl-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded bg-danger px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-text-inverse">
-              Error
-            </span>
-            <strong className="font-semibold text-danger">{formatted.title}</strong>
-          </div>
-          <p className="mt-1 text-sm text-text">{formatted.detail}</p>
+    <Notice role="alert" tone="danger" testId={testId}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-60">
+          <p className="font-semibold text-danger-text">{formatted.title}</p>
+          <p className="mt-0.5 break-words">{formatted.detail}</p>
           {formatted.fieldErrors.length > 0 ? (
-            <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-text-muted">
+            <ul className="mt-2 list-disc space-y-1 pl-5">
               {formatted.fieldErrors.map((issue) => (
                 <li key={`${issue.fieldPath}-${issue.code}-${issue.message}`}>
                   {issue.fieldPath.length > 0 ? (
-                    <code className="mr-1 rounded bg-surface-elevated px-1 py-0.5 font-mono text-[11px] text-text">
+                    <code className="mr-1 font-mono text-[11px] text-text-muted">
                       {issue.fieldPath}
                     </code>
                   ) : null}
@@ -112,28 +105,20 @@ export function CatalogErrorAlert({
         </div>
 
         {onRetry !== undefined || onDismiss !== undefined ? (
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
             {onRetry !== undefined ? (
-              <button
-                type="button"
-                onClick={onRetry}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md bg-accent px-3.5 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover"
-              >
+              <button type="button" onClick={onRetry} className={PRIMARY_BUTTON_CLASS}>
                 {retryLabel}
               </button>
             ) : null}
             {onDismiss !== undefined ? (
-              <button
-                type="button"
-                onClick={onDismiss}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent"
-              >
+              <button type="button" onClick={onDismiss} className={SECONDARY_BUTTON_CLASS}>
                 Dismiss
               </button>
             ) : null}
           </div>
         ) : null}
       </div>
-    </div>
+    </Notice>
   );
 }

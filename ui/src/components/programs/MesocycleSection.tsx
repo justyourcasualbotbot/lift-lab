@@ -1,11 +1,12 @@
 import type { ReactElement } from "react";
 import type { Mesocycle, MesocyclePhase, PhaseWeekPlan } from "@/api/types";
-import { PRIMARY_BUTTON_CLASS } from "@/components/forms/classes";
+import { SECONDARY_BUTTON_CLASS } from "@/components/forms/classes";
 import { parseWholeNumber } from "@/components/forms/numbers";
 import { TextField } from "@/components/forms/TextField";
 import type { ProgramFormBinding } from "@/components/programs/programBinding";
 import { fieldDomId, fieldKeys, WEEK_FIELDS, weekLabel } from "@/components/programs/programForm";
 import { formatEnumLabel } from "@/components/registry/formatters";
+import { Badge } from "@/components/ui/Badge";
 
 const PHASE_ORDER: readonly MesocyclePhase[] = ["initial", "intense", "deload", "benchmark"];
 
@@ -63,33 +64,23 @@ export function MesocycleSection({
     <section
       data-testid="mesocycle-section"
       aria-labelledby="mesocycle-heading"
-      className="rounded-lg border border-border bg-surface p-4 sm:p-5"
+      className="card p-4 lg:p-5"
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 id="mesocycle-heading" className="text-base font-bold text-text">
+            <h2 id="mesocycle-heading" className="text-sm font-bold">
               2. Mesocycle Phase Plan
             </h2>
             {mesocycle !== undefined ? (
               <>
-                <span
-                  data-testid="mesocycle-cycle-number"
-                  className="rounded-full border border-border bg-surface-elevated px-2.5 py-0.5 text-xs font-semibold text-text"
-                >
-                  Cycle {mesocycle.cycleNumber}
-                </span>
-                <span
-                  data-testid="mesocycle-current-phase"
-                  className="rounded-full border border-accent bg-surface-elevated px-2.5 py-0.5 text-xs font-semibold text-accent"
-                >
+                <Badge testId="mesocycle-cycle-number">Cycle {mesocycle.cycleNumber}</Badge>
+                <Badge testId="mesocycle-current-phase">
                   Phase: {formatEnumLabel(mesocycle.currentPhase)}
-                </span>
+                </Badge>
               </>
             ) : null}
-            <span className="rounded-full border border-border bg-surface-elevated px-2.5 py-0.5 text-xs font-medium text-text-muted tabular-nums-metric">
-              {totalWeeks} wks total
-            </span>
+            <Badge>{totalWeeks} wks total</Badge>
           </div>
           <p className="mt-1 text-xs text-text-muted">
             Phases run in this order: Initial, Intense, Deload, Benchmark. Then a new cycle starts.
@@ -104,7 +95,7 @@ export function MesocycleSection({
               disabled={advance.busy || advance.blockedReason !== null}
               aria-describedby={advance.blockedReason !== null ? "advance-blocked" : undefined}
               onClick={advance.onAdvance}
-              className={PRIMARY_BUTTON_CLASS}
+              className={SECONDARY_BUTTON_CLASS}
             >
               {advance.busy ? "Advancing…" : `Advance to ${formatEnumLabel(advance.nextPhase)}`}
             </button>
@@ -124,7 +115,7 @@ export function MesocycleSection({
       {mesocycle !== undefined ? (
         <ol
           aria-label="Mesocycle phase progression"
-          className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4"
+          className="mt-4 grid grid-cols-2 gap-2 @lg:grid-cols-4"
         >
           {PHASE_ORDER.map((phase) => {
             const isCurrent = mesocycle.currentPhase === phase;
@@ -132,25 +123,19 @@ export function MesocycleSection({
               <li
                 key={phase}
                 aria-current={isCurrent ? "step" : undefined}
-                className={`flex flex-wrap items-center justify-between gap-1 rounded-md border px-3 py-2 text-xs font-semibold ${
-                  isCurrent
-                    ? "border-accent bg-surface-elevated text-accent"
-                    : "border-border bg-bg text-text-muted"
+                className={`flex flex-wrap items-center justify-between gap-1 rounded-tile px-3 py-2 text-xs font-semibold ${
+                  isCurrent ? "bg-accent text-accent-fg" : "bg-surface-2 text-text-muted"
                 }`}
               >
                 <span>{formatEnumLabel(phase)}</span>
-                {isCurrent ? (
-                  <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase text-text-inverse">
-                    Active
-                  </span>
-                ) : null}
+                {isCurrent ? <span className="text-[10px] font-bold uppercase">Now</span> : null}
               </li>
             );
           })}
         </ol>
       ) : null}
 
-      <div className="mt-4 grid grid-cols-2 items-start gap-3 sm:grid-cols-4">
+      <div className="mt-4 grid grid-cols-2 items-start gap-3 @lg:grid-cols-4">
         {WEEK_FIELDS.map((week) => {
           const key = fieldKeys.week(week);
           return (
@@ -160,6 +145,7 @@ export function MesocycleSection({
               testId={WEEK_TEST_IDS[week]}
               label={weekLabel(week)}
               inputMode="numeric"
+              suffix="wks"
               disabled={disabled}
               value={form.text(key, String(plan[week]))}
               error={form.error(key)}
@@ -178,8 +164,8 @@ export function MesocycleSection({
 
       {history.length > 0 ? (
         <div className="mt-4">
-          <h3 className="text-sm font-bold text-text">Cycles</h3>
-          <ol data-testid="mesocycle-history" className="mt-2 flex flex-col gap-2">
+          <h3 className="text-xs font-semibold">Cycles</h3>
+          <ol data-testid="mesocycle-history" className="mt-1 divide-y divide-divider">
             {history.map((cycle) => {
               const isCurrent = cycle.id === mesocycle?.id;
               return (
@@ -187,11 +173,11 @@ export function MesocycleSection({
                   key={cycle.id}
                   data-testid={`mesocycle-cycle-${cycle.cycleNumber}`}
                   aria-current={isCurrent ? "true" : undefined}
-                  className={`rounded-md border bg-bg p-3 text-xs ${isCurrent ? "border-accent" : "border-border"}`}
+                  className="py-2.5 text-xs"
                 >
                   <p className="font-semibold text-text">
                     Cycle {cycle.cycleNumber}
-                    {isCurrent ? <span className="text-accent"> · Current</span> : null}
+                    {isCurrent ? <span className="text-text-muted"> · Current</span> : null}
                   </p>
                   <p className="mt-0.5 text-text-muted">
                     {cycle.endDateEpochMs === undefined

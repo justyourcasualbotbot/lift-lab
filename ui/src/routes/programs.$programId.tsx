@@ -2,6 +2,7 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 import { makeCatalogApiError } from "@/api/errorMap";
 import type { Program, ProgramWithBalance } from "@/api/types";
+import { SECONDARY_BUTTON_CLASS } from "@/components/forms/classes";
 import { ProgramBuilder } from "@/components/programs/ProgramBuilder";
 import { setJustSavedProgram } from "@/components/programs/savedProgram";
 import {
@@ -9,16 +10,15 @@ import {
   formatEnumLabel,
   useCatalogSelector,
 } from "@/components/registry/formatters";
+import { Badge } from "@/components/ui/Badge";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { isCacheFallbackEligible, useCatalogStore } from "@/stores/catalogStore";
 import { useShellStore } from "@/stores/shellStore";
 
-const BACK_LINK_CLASS =
-  "inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3.5 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent";
-
 function defaultBackLink(): ReactElement {
   return (
-    <a href="/programs" data-testid="back-to-programs-link" className={BACK_LINK_CLASS}>
-      ← Back to Programs
+    <a href="/programs" data-testid="back-to-programs-link" className={SECONDARY_BUTTON_CLASS}>
+      ← Programs
     </a>
   );
 }
@@ -132,43 +132,30 @@ export function ProgramDetailView({
 
   return (
     <div className="flex flex-col gap-5" data-testid="program-detail-route">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {renderBackLink()}
-        {builderProgram !== null && current !== undefined ? (
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {builderProgram.cached ? (
-              <span
-                data-testid="detail-cached-badge"
-                className="rounded-full border border-warning bg-surface-elevated px-2.5 py-1 text-xs font-semibold text-warning"
-              >
-                Cached Snapshot
-              </span>
-            ) : null}
-            <span className="min-w-0 break-all rounded-full border border-border bg-surface-elevated px-2.5 py-1 font-mono text-xs text-text-muted">
-              {current.program.id}
-            </span>
-            {current.program.activeMesocycle !== undefined ? (
-              <span
-                data-testid="detail-header-phase-badge"
-                className="rounded-full border border-accent bg-surface-elevated px-2.5 py-1 text-xs font-semibold text-accent"
-              >
-                Phase: {formatEnumLabel(current.program.activeMesocycle.currentPhase)}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-
       {builderProgram !== null && current !== undefined ? (
         <div className="flex flex-col gap-5" data-testid="program-detail-view">
-          <section className="rounded-lg border border-border bg-surface p-4 sm:p-6">
-            <h1 className="break-words text-2xl font-bold tracking-tight text-text">
-              {current.program.name}
-            </h1>
-            {current.program.goal.length > 0 ? (
-              <p className="mt-1 break-words text-sm text-text-muted">{current.program.goal}</p>
-            ) : null}
-          </section>
+          <PageHeader
+            title={current.program.name}
+            subtitle={current.program.goal.length > 0 ? current.program.goal : undefined}
+            badges={
+              <>
+                <Badge tone={current.program.status === "active" ? "success" : "neutral"}>
+                  {formatEnumLabel(current.program.status)}
+                </Badge>
+                {builderProgram.cached ? (
+                  <Badge tone="warning" testId="detail-cached-badge">
+                    Cached Snapshot
+                  </Badge>
+                ) : null}
+                {current.program.activeMesocycle !== undefined ? (
+                  <Badge testId="detail-header-phase-badge">
+                    Phase: {formatEnumLabel(current.program.activeMesocycle.currentPhase)}
+                  </Badge>
+                ) : null}
+              </>
+            }
+            actions={renderBackLink()}
+          />
 
           <ProgramBuilder
             key={`${programId}:${builderProgram.generation}`}
@@ -182,15 +169,9 @@ export function ProgramDetailView({
           />
         </div>
       ) : programDetailStatus === "error" && programDetailError?.code === "NOT_FOUND" ? (
-        <section
-          data-testid="program-detail-not-found"
-          className="rounded-lg border border-border bg-surface p-6 text-center"
-        >
-          <p className="font-mono text-xs font-semibold uppercase tracking-wider text-warning">
-            Not Found
-          </p>
-          <h1 className="mt-1 text-xl font-bold text-text">Program Not Found</h1>
-          <p className="mx-auto mt-1.5 max-w-md break-words text-sm text-text-muted">
+        <section data-testid="program-detail-not-found" className="card p-6 text-center">
+          <h1 className="text-xl font-bold tracking-tight">Program Not Found</h1>
+          <p className="mx-auto mt-1.5 max-w-md break-words text-xs text-text-muted">
             No program matching <code className="font-mono text-text">{programId}</code> was found.
             It may have been removed or belongs to a different account.
           </p>
@@ -215,21 +196,12 @@ export function ProgramDetailView({
         <section
           data-testid="program-detail-loading"
           aria-busy="true"
-          className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-6"
+          className="card flex flex-col gap-3 p-4 lg:p-5"
         >
-          <p className="text-sm font-semibold text-text">Loading program builder…</p>
-          <p className="text-xs text-text-muted">
-            Fetching split days, exercise slots, active mesocycle, and planned muscle-group balance.
-          </p>
-          <div className="mt-2 grid gap-3">
-            {[1, 2, 3].map((row) => (
-              <div
-                key={row}
-                className="h-24 animate-pulse rounded-md border border-border bg-surface-elevated"
-                aria-hidden="true"
-              />
-            ))}
-          </div>
+          <p className="text-xs font-semibold">Loading program…</p>
+          {[1, 2, 3].map((row) => (
+            <div key={row} className="tile h-20 animate-pulse" aria-hidden="true" />
+          ))}
         </section>
       )}
     </div>
@@ -249,8 +221,8 @@ export function ProgramDetailRouteView(): ReactElement {
         void navigate({ to: "/programs" });
       }}
       renderBackLink={() => (
-        <Link to="/programs" data-testid="back-to-programs-link" className={BACK_LINK_CLASS}>
-          ← Back to Programs
+        <Link to="/programs" data-testid="back-to-programs-link" className={SECONDARY_BUTTON_CLASS}>
+          ← Programs
         </Link>
       )}
     />

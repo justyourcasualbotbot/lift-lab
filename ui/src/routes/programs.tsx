@@ -1,50 +1,65 @@
 import { Link } from "@tanstack/react-router";
 import { type ReactElement, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Result } from "ws-error-typescript";
 import { type CatalogApiError, makeCatalogApiError } from "@/api/errorMap";
-import type { Program, ProgramStatus, ProgramWithBalance } from "@/api/types";
-import { DANGER_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from "@/components/forms/classes";
-import { askToDiscard, confirmDiscard } from "@/components/guard/discardPrompt";
-import { PROGRAM_BUILDER_SOURCE, ProgramBuilder } from "@/components/programs/ProgramBuilder";
+import type { Program } from "@/api/types";
+import {
+  CHECK_LABEL_CLASS,
+  CHECKBOX_CLASS,
+  DESTRUCTIVE_BUTTON_CLASS,
+  EYEBROW_CLASS,
+  PRIMARY_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+} from "@/components/forms/classes";
+import { askToDiscard } from "@/components/guard/discardPrompt";
+import { ProgramPreview } from "@/components/programs/ProgramPreview";
+import { featuredProgram, plural } from "@/components/programs/planSummary";
 import { peekJustSavedProgram, setJustSavedProgram } from "@/components/programs/savedProgram";
 import {
   CatalogErrorAlert,
   formatEnumLabel,
   useCatalogSelector,
 } from "@/components/registry/formatters";
+import { Badge } from "@/components/ui/Badge";
+import { Notice, noticeClass } from "@/components/ui/Notice";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { useCatalogStore } from "@/stores/catalogStore";
 
+/** A link to one program. The router provides it; tests use a plain anchor. */
+export type RenderProgramLink = (
+  programId: string,
+  label: string,
+  testId: string,
+  className: string,
+) => ReactElement;
+
 export interface ProgramsViewProps {
-  readonly initialShowBuilder?: boolean | undefined;
-  readonly renderProgramLink?:
-    | ((programId: string, label: string, testId: string) => ReactElement)
+  readonly renderProgramLink?: RenderProgramLink | undefined;
+  readonly renderCreateLink?:
+    | ((label: string, testId: string, className: string) => ReactElement)
     | undefined;
 }
 
-const PROGRAM_LINK_CLASS =
-  "inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover";
-
-function defaultProgramLink(programId: string, label: string, testId: string): ReactElement {
+function defaultProgramLink(
+  programId: string,
+  label: string,
+  testId: string,
+  className: string,
+): ReactElement {
   return (
-    <a href={`/programs/${programId}`} data-testid={testId} className={PROGRAM_LINK_CLASS}>
+    <a href={`/programs/${programId}`} data-testid={testId} className={className}>
       {label}
     </a>
   );
 }
 
-function statusBadgeClass(status: ProgramStatus): string {
-  switch (status) {
-    case "active":
-      return "border-success text-success bg-surface-elevated";
-    case "draft":
-      return "border-info text-info bg-surface-elevated";
-    case "completed":
-      return "border-accent text-accent bg-surface-elevated";
-    case "archived":
-      return "border-warning text-warning bg-surface-elevated";
-    case "unspecified":
-      return "border-border text-text-muted bg-surface-elevated";
-  }
+function defaultCreateLink(label: string, testId: string, className: string): ReactElement {
+  return (
+    <a href="/programs/new" data-testid={testId} className={className}>
+      {label}
+    </a>
+  );
 }
 
 function countProgramSlots(program: Program): number {
@@ -56,8 +71,8 @@ function countProgramSlots(program: Program): number {
 }
 
 export function ProgramsView({
-  initialShowBuilder = false,
   renderProgramLink = defaultProgramLink,
+  renderCreateLink = defaultCreateLink,
 }: ProgramsViewProps): ReactElement {
   const catalogStatus = useCatalogSelector((state) => state.catalogStatus);
   const programsStatus = useCatalogSelector((state) => state.programsStatus);
@@ -84,7 +99,8 @@ export function ProgramsView({
       mountedRef.current = false;
     };
   }, []);
-  const [showBuilder, setShowBuilder] = useState<boolean>(initialShowBuilder);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
   const [recentlySaved, setRecentlySaved] = useState<Program | null>(peekJustSavedProgram);
   const savedBannerRef = useRef<HTMLOutputElement>(null);
 
@@ -114,23 +130,14 @@ export function ProgramsView({
     void loadPrograms({ includeArchived: true });
   };
 
-  const handleToggleBuilder = async (): Promise<void> => {
-    if (!showBuilder) {
-      setShowBuilder(true);
-    } else if (await confirmDiscard(PROGRAM_BUILDER_SOURCE)) {
-      setShowBuilder(false);
-    }
-  };
-
-  const handleProgramSaved = (saved: ProgramWithBalance): void => {
-    setRecentlySaved(saved.program);
-    setShowBuilder(false);
-  };
-
   const archivedCount = programs.filter((program) => program.status === "archived").length;
   const visiblePrograms = showArchived
     ? programs
     : programs.filter((program) => program.status !== "archived");
+  const selected =
+    visiblePrograms.find((program) => program.id === selectedId) ??
+    featuredProgram(visiblePrograms) ??
+    visiblePrograms[0];
   // A saved copy on this device cannot be changed.
   const readOnly = programsSource !== "live";
 
@@ -181,6 +188,13 @@ export function ProgramsView({
     }
   };
 
+  /** The button that was pressed goes away, so focus moves to what it opened. */
+  const handleView = (programId: string): void => {
+    flushSync(() => setSelectedId(programId));
+    previewRef.current?.querySelector("h2")?.focus({ preventScroll: true });
+    previewRef.current?.scrollIntoView?.({ block: "start" });
+  };
+
   const handleArchive = (program: Program, archived: boolean): Promise<void> =>
     runAction(
       () => setProgramArchived(program, archived),
@@ -212,102 +226,78 @@ export function ProgramsView({
           ? "Loading…"
           : "Unavailable";
 
-  const sourceDotClass =
+  const sourceTone =
     programsSource === "live"
-      ? "bg-success"
+      ? "success"
       : programsSource === "cache"
-        ? "bg-warning"
+        ? "warning"
         : programsStatus === "error"
-          ? "bg-danger"
-          : "bg-info";
+          ? "danger"
+          : "neutral";
 
   return (
-    <div className="flex flex-col gap-5" data-testid="programs-view">
-      {/* Header Bar */}
-      <section className="rounded-lg border border-border bg-surface p-4 sm:p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight text-text">
-                Training Programs &amp; Mesocycles
-              </h1>
-              <span
-                data-testid="programs-source-badge"
-                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-elevated px-2.5 py-0.5 text-xs font-semibold text-text"
-              >
-                <span
-                  className={`h-2 w-2 shrink-0 rounded-full ${sourceDotClass}`}
-                  aria-hidden="true"
-                />
-                <span>{sourceLabel}</span>
-              </span>
-            </div>
-            <p className="mt-1.5 max-w-2xl text-sm text-text-muted">
-              Author multi-week mesocycle plans, split days, and muscle-group-first exercise slots
-              with live planned frequency and effective-set guardrails.
-            </p>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+    <div className="flex flex-col gap-5 lg:gap-6" data-testid="programs-view">
+      <PageHeader
+        title="Programs & Splits"
+        badges={
+          <Badge testId="programs-source-badge" dot={sourceTone}>
+            {sourceLabel}
+          </Badge>
+        }
+        actions={
+          <>
             <button
               type="button"
               data-testid="programs-refresh-btn"
               onClick={handleRefresh}
               disabled={programsStatus === "loading"}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3.5 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
+              className={SECONDARY_BUTTON_CLASS}
             >
               {programsStatus === "loading" ? "Refreshing…" : "Refresh"}
             </button>
+            {renderCreateLink(
+              "+ New Program",
+              "toggle-new-program-builder",
+              SECONDARY_BUTTON_CLASS,
+            )}
+          </>
+        }
+      />
 
-            <button
-              type="button"
-              data-testid="toggle-new-program-builder"
-              aria-expanded={showBuilder}
-              onClick={() => {
-                void handleToggleBuilder();
-              }}
-              className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover"
-            >
-              {showBuilder ? "Hide Program Builder" : "+ New Program"}
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* Recently Saved Banner */}
-      {recentlySaved !== null && !showBuilder ? (
+      {recentlySaved !== null ? (
         <output
           ref={savedBannerRef}
           tabIndex={-1}
           data-testid="program-created-banner"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-success bg-surface px-4 py-3 text-sm text-text"
+          className={`flex flex-wrap items-center justify-between gap-3 ${noticeClass("success")}`}
         >
-          <div>
-            <strong className="font-semibold text-success">Saved:</strong>{" "}
-            <span>{recentlySaved.name}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 break-words">
+            <strong className="font-semibold text-success-text">Saved:</strong> {recentlySaved.name}
+          </span>
+          <span className="ml-auto flex flex-wrap items-center gap-2">
             {renderProgramLink(
               recentlySaved.id,
-              "Open Saved Program →",
+              "Open Saved Program",
               "open-created-program-link",
+              PRIMARY_BUTTON_CLASS,
             )}
             <button
               type="button"
               onClick={() => setRecentlySaved(null)}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text hover:border-accent hover:text-accent"
+              className={SECONDARY_BUTTON_CLASS}
             >
               Dismiss
             </button>
-          </div>
+          </span>
         </output>
       ) : null}
 
       {actionNotice !== null ? (
         <div ref={actionResultRef} tabIndex={-1}>
-          <output
-            data-testid="program-action-notice"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-success bg-surface px-4 py-3 text-sm font-semibold text-text"
+          <Notice
+            tone="success"
+            testId="program-action-notice"
+            className="flex flex-wrap items-center justify-between gap-3 font-semibold"
           >
             <span className="min-w-0 break-words">{actionNotice}</span>
             <button
@@ -317,7 +307,7 @@ export function ProgramsView({
             >
               Dismiss
             </button>
-          </output>
+          </Notice>
         </div>
       ) : actionError !== null ? (
         <div ref={actionResultRef} tabIndex={-1}>
@@ -329,53 +319,17 @@ export function ProgramsView({
         </div>
       ) : null}
 
-      {/* Inline New Program Builder */}
-      {showBuilder ? (
-        <ProgramBuilder
-          mode="create"
-          onSaved={handleProgramSaved}
-          onCancel={() => setShowBuilder(false)}
-          renderProgramLink={renderProgramLink}
-        />
-      ) : null}
-
-      {programsStatus === "ready" && (archivedCount > 0 || showArchived) ? (
-        <label
-          htmlFor="programs-show-archived"
-          className="inline-flex min-h-11 cursor-pointer items-center gap-2 self-end rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text"
-        >
-          <input
-            id="programs-show-archived"
-            data-testid="programs-show-archived"
-            type="checkbox"
-            checked={showArchived}
-            onChange={(event) => setShowArchived(event.target.checked)}
-            className="h-4 w-4 accent-accent"
-          />
-          <span>Show archived ({archivedCount})</span>
-        </label>
-      ) : null}
-
       {/* UX states: loading, error, empty, all archived, populated */}
       {programsStatus === "loading" || programsStatus === "idle" ? (
         <section
           data-testid="programs-loading"
           aria-busy="true"
-          className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-6"
+          className="card flex flex-col gap-3 p-4 lg:p-5"
         >
-          <p className="text-sm font-semibold text-text">Loading training programs…</p>
-          <p className="text-xs text-text-muted">
-            Fetching saved programs, split schedules, and active mesocycles.
-          </p>
-          <div className="mt-2 grid gap-3 sm:grid-cols-2">
-            {[1, 2].map((item) => (
-              <div
-                key={item}
-                className="h-28 animate-pulse rounded-md border border-border bg-surface-elevated"
-                aria-hidden="true"
-              />
-            ))}
-          </div>
+          <p className="text-xs font-semibold">Loading training programs…</p>
+          {[1, 2].map((item) => (
+            <div key={item} className="tile h-20 animate-pulse" aria-hidden="true" />
+          ))}
         </section>
       ) : programsStatus === "error" ? (
         <section data-testid="programs-error">
@@ -393,133 +347,155 @@ export function ProgramsView({
           />
         </section>
       ) : programs.length === 0 ? (
-        <section
-          data-testid="programs-empty"
-          className="rounded-lg border border-border bg-surface p-6 text-center"
-        >
-          <h2 className="text-base font-bold text-text">No training programs yet</h2>
-          <p className="mx-auto mt-1.5 max-w-md text-sm text-text-muted">
-            Create your first structured program with mesocycle phases, split days, and live
-            muscle-group volume guardrails.
+        <section data-testid="programs-empty" className="card p-6 text-center">
+          <h2 className="text-sm font-bold">No training programs yet</h2>
+          <p className="mx-auto mt-1.5 max-w-md text-xs text-text-muted">
+            Plan your training cycle, your split days, and the exercises of each day.
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              data-testid="empty-new-program-btn"
-              onClick={() => setShowBuilder(true)}
-              className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover"
-            >
-              + New Program
-            </button>
-            <button
-              type="button"
-              onClick={handleRefresh}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-4 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent"
-            >
-              Refresh
-            </button>
+            {renderCreateLink("Create Program", "empty-new-program-btn", PRIMARY_BUTTON_CLASS)}
           </div>
         </section>
-      ) : visiblePrograms.length === 0 ? (
-        <p
-          data-testid="programs-all-archived"
-          className="rounded-lg border border-border bg-surface p-6 text-center text-sm text-text-muted"
-        >
-          All your programs are archived. Tick &ldquo;Show archived&rdquo; to see them.
-        </p>
       ) : (
-        <ul data-testid="programs-list" className="grid gap-4 md:grid-cols-2">
-          {visiblePrograms.map((program) => {
-            const archived = program.status === "archived";
-            const actionsDisabled = readOnly || mutating || program.version === undefined;
-            const slotCount = countProgramSlots(program);
-            const activePhase = program.activeMesocycle?.currentPhase;
-            return (
-              <li
-                key={program.id}
-                data-testid={`program-card-${program.id}`}
-                className="flex flex-col justify-between gap-4 rounded-lg border border-border bg-surface p-4 sm:p-5"
+        <>
+          {selected !== undefined ? (
+            <div ref={previewRef} className="scroll-mt-32 lg:scroll-mt-8">
+              <ProgramPreview
+                key={selected.id}
+                program={selected}
+                action={renderProgramLink(
+                  selected.id,
+                  "Edit Program",
+                  "edit-selected-program",
+                  PRIMARY_BUTTON_CLASS,
+                )}
+              />
+            </div>
+          ) : null}
+
+          <section aria-labelledby="programs-list-heading" className="card">
+            <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-divider px-4 py-1.5 lg:px-5">
+              <h2 id="programs-list-heading" className={EYEBROW_CLASS}>
+                All Programs
+              </h2>
+              {archivedCount > 0 || showArchived ? (
+                <label
+                  htmlFor="programs-show-archived"
+                  className={`${CHECK_LABEL_CLASS} -mr-3 text-text-muted`}
+                >
+                  <input
+                    id="programs-show-archived"
+                    data-testid="programs-show-archived"
+                    type="checkbox"
+                    checked={showArchived}
+                    onChange={(event) => setShowArchived(event.target.checked)}
+                    className={CHECKBOX_CLASS}
+                  />
+                  <span>Show archived ({archivedCount})</span>
+                </label>
+              ) : null}
+            </div>
+            {visiblePrograms.length === 0 ? (
+              <p
+                data-testid="programs-all-archived"
+                className="p-6 text-center text-xs text-text-muted"
               >
-                <div className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h2 className="text-base font-bold text-text">{program.name}</h2>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClass(program.status)}`}
-                      >
-                        {formatEnumLabel(program.status)}
-                      </span>
-                      {activePhase !== undefined && activePhase !== "unspecified" ? (
-                        <span
-                          data-testid={`program-phase-badge-${program.id}`}
-                          className="rounded-full border border-accent bg-surface-elevated px-2 py-0.5 text-[11px] font-semibold text-accent"
-                        >
-                          Phase: {formatEnumLabel(activePhase)}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {program.goal.length > 0 ? (
-                    <p className="text-sm text-text-muted">{program.goal}</p>
-                  ) : (
-                    <p className="text-xs text-text-muted">No goal description provided.</p>
-                  )}
-
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted">
-                    <span className="rounded border border-border bg-surface-elevated px-2 py-0.5 text-text tabular-nums-metric">
-                      {program.splitDays.length}{" "}
-                      {program.splitDays.length === 1 ? "split day" : "split days"}
-                    </span>
-                    <span className="rounded border border-border bg-surface-elevated px-2 py-0.5 text-text tabular-nums-metric">
-                      {slotCount} {slotCount === 1 ? "exercise slot" : "exercise slots"}
-                    </span>
-                    <span className="rounded border border-border bg-surface-elevated px-2 py-0.5 text-text tabular-nums-metric">
-                      Window: {program.historyWindowX} sessions
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
-                  {readOnly || program.version === undefined ? (
-                    <p className="mr-auto text-xs text-text-muted">
-                      {readOnly
-                        ? "Saved copy. Connect to the server to archive or delete."
-                        : "This copy may be out of date. Refresh to archive or delete."}
-                    </p>
-                  ) : null}
-                  {archived ? (
-                    <button
-                      type="button"
-                      data-testid={`delete-program-${program.id}`}
-                      aria-label={`Delete ${program.name}`}
-                      disabled={actionsDisabled}
-                      onClick={() => {
-                        void handleDelete(program);
-                      }}
-                      className={DANGER_BUTTON_CLASS}
+                All your programs are archived. Tick &ldquo;Show archived&rdquo; to see them.
+              </p>
+            ) : (
+              <ul data-testid="programs-list" className="divide-y divide-divider">
+                {visiblePrograms.map((program) => {
+                  const archived = program.status === "archived";
+                  const actionsDisabled = readOnly || mutating || program.version === undefined;
+                  const activePhase = program.activeMesocycle?.currentPhase;
+                  const isSelected = program.id === selected?.id;
+                  return (
+                    <li
+                      key={program.id}
+                      data-testid={`program-card-${program.id}`}
+                      className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 py-3.5 last:rounded-b-card lg:px-5 ${isSelected ? "bg-surface-2 [--tonal:var(--surface-3)]" : ""}`}
                     >
-                      Delete
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    data-testid={`archive-program-${program.id}`}
-                    aria-label={`${archived ? "Restore" : "Archive"} ${program.name}`}
-                    disabled={actionsDisabled}
-                    onClick={() => {
-                      void handleArchive(program, !archived);
-                    }}
-                    className={SECONDARY_BUTTON_CLASS}
-                  >
-                    {archived ? "Restore" : "Archive"}
-                  </button>
-                  {renderProgramLink(program.id, "Open Builder", `open-program-${program.id}`)}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                      <div className="min-w-0 flex-1 basis-60">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <h3 className="break-words text-sm font-semibold">{program.name}</h3>
+                          <Badge tone={program.status === "active" ? "success" : "neutral"}>
+                            {formatEnumLabel(program.status)}
+                          </Badge>
+                          {activePhase !== undefined && activePhase !== "unspecified" ? (
+                            <Badge testId={`program-phase-badge-${program.id}`}>
+                              Phase: {formatEnumLabel(activePhase)}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        {program.goal.length > 0 ? (
+                          <p className="mt-1 break-words text-xs">{program.goal}</p>
+                        ) : null}
+                        <p className="mt-1 text-[11px] text-text-muted tabular-nums">
+                          {plural(program.splitDays.length, "split day")} ·{" "}
+                          {plural(countProgramSlots(program), "exercise slot")} · History{" "}
+                          {plural(program.historyWindowX, "session")}
+                        </p>
+                        {readOnly || program.version === undefined ? (
+                          <p className="mt-1 text-[11px] text-text-muted">
+                            {readOnly
+                              ? "Saved copy. Connect to the server to archive or delete."
+                              : "This copy may be out of date. Refresh to archive or delete."}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                        {archived ? (
+                          <button
+                            type="button"
+                            data-testid={`delete-program-${program.id}`}
+                            aria-label={`Delete ${program.name}`}
+                            disabled={actionsDisabled}
+                            onClick={() => {
+                              void handleDelete(program);
+                            }}
+                            className={DESTRUCTIVE_BUTTON_CLASS}
+                          >
+                            Delete
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          data-testid={`archive-program-${program.id}`}
+                          aria-label={`${archived ? "Restore" : "Archive"} ${program.name}`}
+                          disabled={actionsDisabled}
+                          onClick={() => {
+                            void handleArchive(program, !archived);
+                          }}
+                          className={SECONDARY_BUTTON_CLASS}
+                        >
+                          {archived ? "Restore" : "Archive"}
+                        </button>
+                        {!isSelected ? (
+                          <button
+                            type="button"
+                            data-testid={`view-program-${program.id}`}
+                            aria-label={`View ${program.name}`}
+                            onClick={() => handleView(program.id)}
+                            className={SECONDARY_BUTTON_CLASS}
+                          >
+                            View
+                          </button>
+                        ) : null}
+                        {renderProgramLink(
+                          program.id,
+                          "Edit",
+                          `open-program-${program.id}`,
+                          SECONDARY_BUTTON_CLASS,
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </>
       )}
     </div>
   );
@@ -528,16 +504,30 @@ export function ProgramsView({
 export function ProgramsRouteView(): ReactElement {
   return (
     <ProgramsView
-      renderProgramLink={(programId, label, testId) => (
-        <Link
-          to="/programs/$programId"
-          params={{ programId }}
-          data-testid={testId}
-          className={PROGRAM_LINK_CLASS}
-        >
+      renderProgramLink={programLink}
+      renderCreateLink={(label, testId, className) => (
+        <Link to="/programs/new" data-testid={testId} className={className}>
           {label}
         </Link>
       )}
     />
+  );
+}
+
+export function programLink(
+  programId: string,
+  label: string,
+  testId: string,
+  className: string,
+): ReactElement {
+  return (
+    <Link
+      to="/programs/$programId"
+      params={{ programId }}
+      data-testid={testId}
+      className={className}
+    >
+      {label}
+    </Link>
   );
 }

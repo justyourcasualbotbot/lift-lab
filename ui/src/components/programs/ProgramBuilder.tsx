@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { type CatalogApiError, formatCatalogError, makeCatalogApiError } from "@/api/errorMap";
 import type {
   Mesocycle,
@@ -12,12 +13,14 @@ import type {
 } from "@/api/types";
 import {
   controlClass,
+  EYEBROW_CLASS,
+  LABEL_CLASS,
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
 } from "@/components/forms/classes";
 import { ErrorSummary, focusControl } from "@/components/forms/ErrorSummary";
 import { leaveFieldOnEnter } from "@/components/forms/enterKey";
-import { parseWholeNumber } from "@/components/forms/numbers";
+import { BOUNDS, parseWholeNumber } from "@/components/forms/numbers";
 import { TextField } from "@/components/forms/TextField";
 import { askToDiscard, confirmDiscard } from "@/components/guard/discardPrompt";
 import { MesocycleSection } from "@/components/programs/MesocycleSection";
@@ -25,6 +28,7 @@ import {
   computeLocalPlannedBalance,
   MuscleBalanceStrip,
 } from "@/components/programs/MuscleBalanceStrip";
+import { countSets, dayCardLine, plural, splitDayName } from "@/components/programs/planSummary";
 import type { ProgramFormBinding } from "@/components/programs/programBinding";
 import {
   activeText,
@@ -50,6 +54,10 @@ import {
   useCatalogSelector,
   useShellSelector,
 } from "@/components/registry/formatters";
+import { useViewportClass } from "@/components/shell/viewportClass";
+import { Badge } from "@/components/ui/Badge";
+import { Notice } from "@/components/ui/Notice";
+import { PeekCarousel, PeekItem } from "@/components/ui/PeekCarousel";
 import { setUnsavedChanges, useUnsavedSource } from "@/pwa/unsavedChanges";
 import { selectIsProgramViewOnly, selectResolvedExercises } from "@/stores/catalogStore";
 
@@ -155,8 +163,71 @@ export interface ProgramBuilderProps {
   /** Loads the program again and replaces this builder; false if that failed. */
   readonly onLoadLatest?: (() => Promise<boolean>) | undefined;
   readonly renderProgramLink?:
-    | ((programId: string, label: string, testId: string) => ReactElement)
+    | ((programId: string, label: string, testId: string, className: string) => ReactElement)
     | undefined;
+}
+
+/** What is being planned, in one glance. Below the desktop width it is a strip above the form. */
+function LiveSummary({
+  program,
+  strip,
+}: {
+  readonly program: Program;
+  readonly strip: boolean;
+}): ReactElement {
+  const weeks = program.activeMesocycle?.phaseWeekPlan ?? DEFAULT_PLAN;
+  const total = weeks.initialWeeks + weeks.intenseWeeks + weeks.deloadWeeks + weeks.benchmarkWeeks;
+  const sets = program.splitDays.reduce((sum, day) => sum + countSets(day.slots), 0);
+  const name = program.name.trim().length > 0 ? program.name : "Untitled program";
+  const status = (
+    <Badge tone={program.status === "active" ? "success" : "neutral"}>
+      {formatEnumLabel(program.status)}
+    </Badge>
+  );
+  if (strip) {
+    return (
+      <section
+        data-testid="program-live-summary"
+        aria-label="Live summary"
+        className="card flex items-center justify-between gap-3 px-4 py-3"
+      >
+        <div className="min-w-0">
+          <p className="truncate text-sm font-bold">{name}</p>
+          <p className="mt-0.5 text-[11px] text-text-muted tabular-nums-metric">
+            {plural(total, "week")} · {plural(program.splitDays.length, "day")} ·{" "}
+            {plural(sets, "set")}
+          </p>
+        </div>
+        {status}
+      </section>
+    );
+  }
+  return (
+    <section
+      data-testid="program-live-summary"
+      aria-label="Live summary"
+      className="card flex flex-col gap-3 p-5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h2 className={EYEBROW_CLASS}>Live Summary</h2>
+        {status}
+      </div>
+      <p className="break-words text-lg font-bold leading-snug">{name}</p>
+      <dl className="flex flex-col gap-2 border-t border-divider pt-3 text-xs">
+        {[
+          ["Cycle length", plural(total, "week")],
+          ["Split days", String(program.splitDays.length)],
+          ["Working sets per week", String(sets)],
+          ["History window", plural(program.historyWindowX, "session")],
+        ].map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-3">
+            <dt className="text-text-muted">{label}</dt>
+            <dd className="font-semibold tabular-nums-metric">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
 }
 
 export function ProgramBuilder({
@@ -219,6 +290,10 @@ export function ProgramBuilder({
       : null,
   );
 
+  /** The split day on screen. The others stay mounted, hidden, with what was typed. */
+  const [shownDayId, setShownDayId] = useState<string | null>(null);
+  const viewport = useViewportClass();
+
   const summaryRef = useRef<HTMLDivElement>(null);
   const conflictRef = useRef<HTMLDivElement>(null);
   const previewSeqRef = useRef<number>(0);
@@ -274,6 +349,16 @@ export function ProgramBuilder({
     ...liveServerIssues,
   ];
 
+  /** Shows the split day that holds a control, so that the control can take focus. */
+  const revealControl = useCallback((targetId: string): void => {
+    const dayId = document.getElementById(targetId)?.closest<HTMLElement>("[data-day-id]")?.dataset[
+      "dayId"
+    ];
+    if (dayId !== undefined) {
+      flushSync(() => setShownDayId(dayId));
+    }
+  }, []);
+
   // Focus moves to the first invalid control, else to whatever explains the problem.
   useEffect(() => {
     if (focusRequest === 0) {
@@ -287,11 +372,17 @@ export function ProgramBuilder({
       '[data-testid="program-builder"] [aria-invalid="true"]',
     );
     if (invalid !== null) {
-      focusControl(invalid.id);
+      // After this effect: the day has to be on screen before its field takes focus.
+      queueMicrotask(() => {
+        revealControl(invalid.id);
+        if (!focusControl(invalid.id)) {
+          summaryRef.current?.focus();
+        }
+      });
       return;
     }
     summaryRef.current?.focus();
-  }, [focusRequest]);
+  }, [focusRequest, revealControl]);
 
   const adopt = (program: Program): void => {
     const next = withWarmupKeys(program);
@@ -373,10 +464,9 @@ export function ProgramBuilder({
   };
 
   const handleAddSplitDay = (): void => {
-    editDraft((prev) => ({
-      ...prev,
-      splitDays: [...prev.splitDays, createSplitDay(prev.id, prev.splitDays.length, weightUnit)],
-    }));
+    const day = createSplitDay(draft.id, draft.splitDays.length, weightUnit);
+    editDraft((prev) => ({ ...prev, splitDays: [...prev.splitDays, day] }));
+    setShownDayId(day.id);
   };
 
   const handleUpdateSplitDay = (dayIdx: number, nextDay: WorkoutSplitDay): void => {
@@ -404,6 +494,7 @@ export function ProgramBuilder({
   };
 
   const handleRemoveSplitDay = (dayIdx: number): void => {
+    setShownDayId((draft.splitDays[dayIdx + 1] ?? draft.splitDays[dayIdx - 1])?.id ?? null);
     editDraft((prev) => ({
       ...prev,
       splitDays: prev.splitDays
@@ -563,6 +654,26 @@ export function ProgramBuilder({
     }
   };
 
+  const shownDay = draft.splitDays.find((day) => day.id === shownDayId) ?? draft.splitDays[0];
+  /** A day with a problem the user has been told about. */
+  const dayHasProblem = (day: WorkoutSplitDay): boolean => {
+    const owned = [
+      `day:${day.id}:`,
+      ...day.slots.flatMap((slot) => [`slot:${slot.id}:`, `warmup:${slot.id}:`]),
+    ];
+    return [...clientIssues, ...liveServerIssues].some(
+      ({ key }) =>
+        key !== null &&
+        owned.some((prefix) => key.startsWith(prefix)) &&
+        errorFor(key) !== undefined,
+    );
+  };
+
+  const setHistoryWindow = (sessions: number): void => {
+    form.setText(fieldKeys.historyWindow, String(sessions));
+    editDraft((prev) => ({ ...prev, historyWindowX: sessions }));
+  };
+
   const activeMeso = draft.activeMesocycle;
   const saveBlockedReason = cached
     ? "You cannot save a saved copy. Connect to the server first."
@@ -581,6 +692,14 @@ export function ProgramBuilder({
 
   const requestTitle = requestError === null ? null : formatCatalogError(requestError);
 
+  const saveNote =
+    saveBlockedReason ??
+    (dirty
+      ? "You have unsaved changes."
+      : mode === "create"
+        ? "Nothing to save yet."
+        : "Changes are saved on the server.");
+
   return (
     <form
       data-testid="program-builder"
@@ -592,10 +711,10 @@ export function ProgramBuilder({
       className="flex flex-col gap-5"
     >
       {readOnly && conflict === null ? (
-        <div
-          role="status"
-          data-testid="program-readonly-notice"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-warning bg-surface px-4 py-3 text-sm text-text"
+        <Notice
+          tone="warning"
+          testId="program-readonly-notice"
+          className="flex flex-wrap items-center justify-between gap-2"
         >
           <span>
             {cached
@@ -603,7 +722,7 @@ export function ProgramBuilder({
               : "This copy is view-only. Load the latest version to change it."}
           </span>
           {loadFailed ? (
-            <span data-testid="reload-program-failed" className="font-semibold text-danger">
+            <span data-testid="reload-program-failed" className="font-semibold text-danger-text">
               The server could not be reached.
             </span>
           ) : null}
@@ -620,7 +739,7 @@ export function ProgramBuilder({
               {loadingLatest ? "Loading…" : "Try again"}
             </button>
           ) : null}
-        </div>
+        </Notice>
       ) : null}
 
       {catalogStatus === "error" ? (
@@ -640,35 +759,36 @@ export function ProgramBuilder({
           }}
         />
       ) : catalogSource === "cache" ? (
-        <p
-          role="status"
-          data-testid="builder-catalog-cached"
-          className="rounded-lg border-2 border-warning bg-surface px-4 py-3 text-sm text-text"
-        >
+        <Notice tone="warning" testId="builder-catalog-cached">
           Cached exercise list. It is a saved copy and may be out of date.
-        </p>
+        </Notice>
       ) : null}
 
       {conflict !== null ? (
-        <div
+        <Notice
           ref={conflictRef}
           role="alert"
-          tabIndex={-1}
-          data-testid="version-conflict-panel"
-          className="flex flex-col gap-2 rounded-lg border-2 border-warning bg-surface px-4 py-3 text-sm text-text"
+          tone="warning"
+          testId="version-conflict-panel"
+          className="flex flex-col gap-2"
         >
           <p className="font-bold">
             {conflict === "exists" ? "Program already exists" : "Program changed elsewhere"}
           </p>
           <p>{CONFLICT_TEXT[conflict]}</p>
           {loadFailed ? (
-            <p data-testid="load-latest-failed" className="font-semibold text-danger">
+            <p data-testid="load-latest-failed" className="font-semibold text-danger-text">
               The latest version could not be loaded. Your changes are still here.
             </p>
           ) : null}
           <div className="flex flex-wrap justify-end gap-2 sm:justify-start">
             {conflict === "exists" ? (
-              renderProgramLink?.(draft.id, "Open the saved program", "open-existing-program-link")
+              renderProgramLink?.(
+                draft.id,
+                "Open the saved program",
+                "open-existing-program-link",
+                PRIMARY_BUTTON_CLASS,
+              )
             ) : (
               <button
                 type="button"
@@ -683,7 +803,7 @@ export function ProgramBuilder({
               </button>
             )}
           </div>
-        </div>
+        </Notice>
       ) : null}
 
       {summaryItems.length > 0 ? (
@@ -696,6 +816,7 @@ export function ProgramBuilder({
             ...(issue.key !== null ? { targetId: fieldDomId(issue.key) } : {}),
           }))}
           requestId={requestTitle?.requestId}
+          onReveal={revealControl}
         />
       ) : requestError !== null && requestError.fieldErrors.length === 0 ? (
         <div ref={summaryRef} tabIndex={-1}>
@@ -708,234 +829,245 @@ export function ProgramBuilder({
       ) : null}
 
       {notice !== null ? (
-        <output
-          data-testid="program-saved-banner"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success bg-surface px-4 py-3 text-sm font-semibold text-success"
+        <Notice
+          tone="success"
+          testId="program-saved-banner"
+          className="flex flex-wrap items-center justify-between gap-2 font-semibold"
         >
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)} className={SECONDARY_BUTTON_CLASS}>
             Dismiss
           </button>
-        </output>
+        </Notice>
       ) : null}
 
-      {/* Section 1: Program Metadata */}
-      <section
-        aria-labelledby="program-meta-heading"
-        className="rounded-lg border border-border bg-surface p-4 sm:p-5"
-      >
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 id="program-meta-heading" className="text-base font-bold text-text">
-              {mode === "create" ? "1. New Program & Goal" : "1. Program Metadata"}
+      {viewport !== "desktop" ? <LiveSummary program={draft} strip /> : null}
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(17rem,1fr)] lg:items-start lg:gap-6">
+        <div className="flex min-w-0 flex-col gap-5">
+          {/* 1: program basics */}
+          <section aria-labelledby="program-meta-heading" className="card @container p-4 lg:p-5">
+            <h2 id="program-meta-heading" className="text-sm font-bold">
+              1. Program Basics
             </h2>
-            <p className="mt-1 text-xs text-text-muted">
-              Name, goal, status, and how many past sessions to look back on.
-            </p>
+            <div className="mt-4 grid items-start gap-4 @lg:grid-cols-2">
+              <TextField
+                id={fieldDomId(fieldKeys.name)}
+                testId="program-name-input"
+                label="Program Name"
+                required
+                disabled={disabled}
+                value={draft.name}
+                placeholder="e.g. Hypertrophy Upper / Lower Block"
+                error={errorFor(fieldKeys.name)}
+                onBlur={() => form.blur(fieldKeys.name)}
+                onChange={(name) => editDraft((prev) => ({ ...prev, name }))}
+              />
+
+              {mode === "create" ? (
+                <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
+                  <legend className={`mb-1 p-0 ${LABEL_CLASS}`}>Initial Status</legend>
+                  <div className="grid grid-cols-2 gap-1 rounded-btn bg-surface-2 p-1">
+                    {(["draft", "active"] as const).map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        data-testid={`program-status-${status}`}
+                        aria-pressed={draft.status === status}
+                        disabled={disabled}
+                        onClick={() => editDraft((prev) => ({ ...prev, status }))}
+                        className={`min-h-control rounded-lg px-3 text-xs font-semibold transition-colors duration-150 ${
+                          draft.status === status
+                            ? "bg-accent text-accent-fg"
+                            : "text-text-muted hover:text-text"
+                        }`}
+                      >
+                        {status === "draft" ? "Draft" : "Active"}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+              ) : (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="program-status-select" className={LABEL_CLASS}>
+                    Status
+                  </label>
+                  <select
+                    id="program-status-select"
+                    data-testid="program-status-select"
+                    value={draft.status}
+                    disabled={disabled}
+                    onChange={(event) => {
+                      const status = event.target.value as ProgramStatus;
+                      editDraft((prev) => ({ ...prev, status }));
+                    }}
+                    className={controlClass(false)}
+                  >
+                    {PROGRAM_STATUS_OPTIONS.map((status) => (
+                      <option key={status} value={status}>
+                        {formatEnumLabel(status)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <TextField
+                id="program-goal"
+                testId="program-goal-input"
+                label="Training Goal"
+                disabled={disabled}
+                value={draft.goal}
+                placeholder="e.g. Build quad and back size"
+                onChange={(goal) => editDraft((prev) => ({ ...prev, goal }))}
+              />
+
+              <TextField
+                id={fieldDomId(fieldKeys.historyWindow)}
+                testId="program-history-window-input"
+                label="History Window (Sessions)"
+                inputMode="numeric"
+                disabled={disabled}
+                value={form.text(fieldKeys.historyWindow, String(draft.historyWindowX))}
+                error={errorFor(fieldKeys.historyWindow)}
+                hint="Past sessions to look back on."
+                onBlur={() => form.blur(fieldKeys.historyWindow)}
+                onStep={(direction) => {
+                  const [min, max] = BOUNDS.historyWindow;
+                  setHistoryWindow(Math.min(max, Math.max(min, draft.historyWindowX + direction)));
+                }}
+                onChange={(text) => {
+                  form.setText(fieldKeys.historyWindow, text);
+                  const parsed = parseWholeNumber(text);
+                  if (parsed !== null) {
+                    editDraft((prev) => ({ ...prev, historyWindowX: parsed }));
+                  }
+                }}
+              />
+            </div>
+          </section>
+
+          {/* 2: training cycle */}
+          <div className="@container">
+            <MesocycleSection
+              mesocycle={activeMeso}
+              defaultPlan={DEFAULT_PLAN}
+              cycles={mesocycles}
+              form={form}
+              disabled={disabled}
+              onWeeksChange={updatePhaseWeekPlan}
+              advance={
+                mode === "edit" && activeMeso !== undefined
+                  ? {
+                      nextPhase: getNextMesocyclePhase(activeMeso.currentPhase),
+                      busy: advancingPhase,
+                      blockedReason: advanceBlockedReason,
+                      onAdvance: () => {
+                        void handleAdvancePhase();
+                      },
+                    }
+                  : undefined
+              }
+            />
           </div>
-          {onCancel !== undefined ? (
-            <button
-              type="button"
-              data-testid="close-builder-btn"
-              onClick={() => {
-                void handleCancel();
-              }}
-              disabled={saving}
-              className={SECONDARY_BUTTON_CLASS}
-            >
-              Close
-            </button>
-          ) : null}
+
+          {/* 3: split days, one on screen at a time */}
+          <section aria-labelledby="split-days-heading" className="flex min-w-0 flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="split-days-heading" className="text-sm font-bold">
+                3. Split Days &amp; Exercise Slots ({draft.splitDays.length})
+              </h2>
+              <button
+                id={fieldDomId(fieldKeys.splitDays)}
+                type="button"
+                data-testid="add-split-day-btn"
+                aria-describedby={
+                  errorFor(fieldKeys.splitDays) !== undefined ? "split-days-error" : undefined
+                }
+                disabled={disabled}
+                onClick={handleAddSplitDay}
+                className={SECONDARY_BUTTON_CLASS}
+              >
+                + Add Split Day
+              </button>
+              {errorFor(fieldKeys.splitDays) !== undefined ? (
+                <p id="split-days-error" className="w-full text-xs font-semibold text-danger-text">
+                  {errorFor(fieldKeys.splitDays)}
+                </p>
+              ) : null}
+            </div>
+
+            {draft.splitDays.length === 0 ? (
+              <div data-testid="split-days-empty" className="card p-6 text-center">
+                <p className="text-xs font-semibold">No split days yet</p>
+                <p className="mt-1 text-xs text-text-muted">
+                  Add the first day of your training week, then its exercises.
+                </p>
+              </div>
+            ) : (
+              <>
+                <PeekCarousel label="Split days" testId="day-carousel">
+                  {draft.splitDays.map((day, dayIdx) => (
+                    <PeekItem
+                      key={day.id}
+                      testId={`day-tab-${dayIdx}`}
+                      active={day.id === shownDay?.id}
+                      onSelect={() => setShownDayId(day.id)}
+                      kicker={`Day ${dayIdx + 1}`}
+                      title={splitDayName(day.name).title}
+                      sub={dayCardLine(day.name, day.slots)}
+                      problem={dayHasProblem(day) ? "Has a problem" : undefined}
+                    />
+                  ))}
+                </PeekCarousel>
+                {draft.splitDays.map((day, dayIdx) => (
+                  <div key={day.id} data-day-id={day.id} hidden={day.id !== shownDay?.id}>
+                    <SplitDayEditor
+                      day={day}
+                      dayIndex={dayIdx}
+                      totalDays={draft.splitDays.length}
+                      muscleGroups={muscleGroups}
+                      catalogSlice={catalogSlice}
+                      form={form}
+                      disabled={disabled}
+                      onChange={(nextDay) => handleUpdateSplitDay(dayIdx, nextDay)}
+                      onMoveUp={() => handleMoveSplitDay(dayIdx, -1)}
+                      onMoveDown={() => handleMoveSplitDay(dayIdx, 1)}
+                      onRemove={() => handleRemoveSplitDay(dayIdx)}
+                    />
+                  </div>
+                ))}
+              </>
+            )}
+          </section>
         </div>
 
-        <div className="mt-4 grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <TextField
-            id={fieldDomId(fieldKeys.name)}
-            testId="program-name-input"
-            label="Program Name"
-            className="sm:col-span-2"
-            required
-            disabled={disabled}
-            value={draft.name}
-            placeholder="e.g. Hypertrophy Upper / Lower Block"
-            error={errorFor(fieldKeys.name)}
-            onBlur={() => form.blur(fieldKeys.name)}
-            onChange={(name) => editDraft((prev) => ({ ...prev, name }))}
-          />
-
-          <div className="flex flex-col gap-1">
-            <label htmlFor="program-status-select" className="text-xs font-semibold text-text">
-              Status
-            </label>
-            <select
-              id="program-status-select"
-              data-testid="program-status-select"
-              value={draft.status}
-              disabled={disabled}
-              onChange={(event) => {
-                const status = event.target.value as ProgramStatus;
-                editDraft((prev) => ({ ...prev, status }));
-              }}
-              className={controlClass(false)}
-            >
-              {PROGRAM_STATUS_OPTIONS.map((status) => (
-                <option key={status} value={status}>
-                  {formatEnumLabel(status)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <TextField
-            id={fieldDomId(fieldKeys.historyWindow)}
-            testId="program-history-window-input"
-            label="History Window (Sessions)"
-            inputMode="numeric"
-            disabled={disabled}
-            value={form.text(fieldKeys.historyWindow, String(draft.historyWindowX))}
-            error={errorFor(fieldKeys.historyWindow)}
-            onBlur={() => form.blur(fieldKeys.historyWindow)}
-            onChange={(text) => {
-              form.setText(fieldKeys.historyWindow, text);
-              const parsed = parseWholeNumber(text);
-              if (parsed !== null) {
-                editDraft((prev) => ({ ...prev, historyWindowX: parsed }));
+        <aside className="flex min-w-0 flex-col gap-5 lg:sticky lg:top-8 lg:max-h-[calc(100dvh-8rem)] lg:overflow-y-auto lg:rounded-card">
+          {viewport === "desktop" ? <LiveSummary program={draft} strip={false} /> : null}
+          <MuscleBalanceStrip
+            balance={serverPreviewCurrent ? serverBalance.entries : localBalance}
+            muscleGroups={muscleGroups}
+            source={serverPreviewCurrent ? "server" : "local"}
+            loading={previewLoading}
+            error={previewError}
+            onRefresh={() => {
+              if (previewReady) {
+                void runServerBalancePreview(signature);
+              } else {
+                showClientIssues();
               }
             }}
           />
+        </aside>
+      </div>
 
-          <TextField
-            id="program-goal"
-            testId="program-goal-input"
-            label="Training Goal"
-            className="sm:col-span-2 lg:col-span-4"
-            disabled={disabled}
-            value={draft.goal}
-            placeholder="e.g. Build quad and back size while peaking the squat"
-            onChange={(goal) => editDraft((prev) => ({ ...prev, goal }))}
-          />
-        </div>
-      </section>
-
-      <MesocycleSection
-        mesocycle={activeMeso}
-        defaultPlan={DEFAULT_PLAN}
-        cycles={mesocycles}
-        form={form}
-        disabled={disabled}
-        onWeeksChange={updatePhaseWeekPlan}
-        advance={
-          mode === "edit" && activeMeso !== undefined
-            ? {
-                nextPhase: getNextMesocyclePhase(activeMeso.currentPhase),
-                busy: advancingPhase,
-                blockedReason: advanceBlockedReason,
-                onAdvance: () => {
-                  void handleAdvancePhase();
-                },
-              }
-            : undefined
-        }
-      />
-
-      {/* Section 3: Live Muscle-Group Frequency & Volume Balance Preview */}
-      <MuscleBalanceStrip
-        balance={serverPreviewCurrent ? serverBalance.entries : localBalance}
-        muscleGroups={muscleGroups}
-        source={serverPreviewCurrent ? "server" : "local"}
-        loading={previewLoading}
-        error={previewError}
-        onRefresh={() => {
-          if (previewReady) {
-            void runServerBalancePreview(signature);
-          } else {
-            showClientIssues();
-          }
-        }}
-      />
-
-      {/* Section 4: Split Days & Ordered Daily Exercise Slots */}
-      <section aria-labelledby="split-days-heading" className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface p-4">
-          <div>
-            <h2 id="split-days-heading" className="text-base font-bold text-text">
-              3. Split Days &amp; Exercise Slots ({draft.splitDays.length})
-            </h2>
-            <p className="mt-0.5 text-xs text-text-muted">
-              Add split days, pick muscle group first to filter active lifts, and configure
-              structure, warm-ups, intensifiers, and benchmarks.
-            </p>
-          </div>
-          <button
-            id={fieldDomId(fieldKeys.splitDays)}
-            type="button"
-            data-testid="add-split-day-btn"
-            aria-describedby={
-              errorFor(fieldKeys.splitDays) !== undefined ? "split-days-error" : undefined
-            }
-            disabled={disabled}
-            onClick={handleAddSplitDay}
-            className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover disabled:opacity-60"
-          >
-            + Add Split Day
-          </button>
-          {errorFor(fieldKeys.splitDays) !== undefined ? (
-            <p id="split-days-error" className="w-full text-xs font-semibold text-danger">
-              {errorFor(fieldKeys.splitDays)}
-            </p>
-          ) : null}
-        </div>
-
-        {draft.splitDays.length === 0 ? (
-          <div
-            data-testid="split-days-empty"
-            className="rounded-lg border border-border bg-surface p-6 text-center"
-          >
-            <p className="text-sm font-semibold text-text">No split days configured yet</p>
-            <p className="mt-1 text-xs text-text-muted">
-              Start by adding your first split day to schedule ordered exercise slots.
-            </p>
-            <div className="mt-4">
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={handleAddSplitDay}
-                className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover disabled:opacity-60"
-              >
-                + Add First Split Day
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-4">
-            {draft.splitDays.map((day, dayIdx) => (
-              <SplitDayEditor
-                key={day.id}
-                day={day}
-                dayIndex={dayIdx}
-                totalDays={draft.splitDays.length}
-                muscleGroups={muscleGroups}
-                catalogSlice={catalogSlice}
-                form={form}
-                disabled={disabled}
-                onChange={(nextDay) => handleUpdateSplitDay(dayIdx, nextDay)}
-                onMoveUp={() => handleMoveSplitDay(dayIdx, -1)}
-                onMoveDown={() => handleMoveSplitDay(dayIdx, 1)}
-                onRemove={() => handleRemoveSplitDay(dayIdx)}
-              />
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Action Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
-        <p className="text-xs text-text-muted" id="save-note">
-          {saveBlockedReason ??
-            (dirty ? "You have unsaved changes." : "Changes are saved on the server.")}
+      {/* Always in reach, above the tab bar on a phone. */}
+      <div className="sticky bottom-(--bottom-nav) z-20 short:static -mx-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-divider bg-sidebar px-4 py-3 sm:-mx-5 sm:px-5 lg:-mx-8 lg:px-8">
+        <p className="min-w-0 text-[11px] text-text-muted" id="save-note">
+          {saveNote}
         </p>
 
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+        <div className="ml-auto flex items-center justify-end gap-2 max-sm:w-full">
           {onCancel !== undefined ? (
             <button
               type="button"
@@ -969,9 +1101,9 @@ export function ProgramBuilder({
             data-testid="save-program-btn"
             disabled={disabled}
             aria-describedby="save-note"
-            className={PRIMARY_BUTTON_CLASS}
+            className={`${PRIMARY_BUTTON_CLASS} max-sm:flex-1`}
           >
-            {saving ? "Saving Program…" : mode === "create" ? "Save Program" : "Save Changes"}
+            {saving ? "Saving…" : mode === "create" ? "Create Program" : "Save Changes"}
           </button>
         </div>
       </div>

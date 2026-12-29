@@ -1,12 +1,8 @@
 import { type ReactElement, useState } from "react";
+import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from "@/components/forms/classes";
 import { activateSwUpdate } from "@/pwa/registerSw";
 import { useHasUnsavedChanges } from "@/pwa/unsavedChanges";
 import { useShellStore } from "@/stores/shellStore";
-
-const PRIMARY_BUTTON =
-  "inline-flex min-h-11 items-center rounded-md bg-accent px-4 text-sm font-semibold text-text-inverse hover:bg-accent-hover disabled:opacity-60";
-const SECONDARY_BUTTON =
-  "inline-flex min-h-11 items-center rounded-md border border-border bg-surface px-4 text-sm font-semibold text-text hover:border-accent";
 
 export function UpdateBanner(): ReactElement | null {
   const update = useShellStore((state) => state.swUpdate);
@@ -28,16 +24,16 @@ export function UpdateBanner(): ReactElement | null {
     <div
       role="status"
       data-testid="update-banner"
-      className="border-t border-border bg-surface-elevated text-text"
+      className="tile mx-4 mt-4 text-text sm:mx-5 lg:mx-8"
     >
-      <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
-        <p className={`text-sm font-medium ${confirming ? "text-warning" : ""}`}>{message}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+        <p className={`text-xs font-medium ${confirming ? "text-warning-text" : ""}`}>{message}</p>
         {confirming ? (
           <div className="ml-auto flex flex-wrap justify-end gap-2">
             <button
               type="button"
               data-testid="update-cancel-btn"
-              className={SECONDARY_BUTTON}
+              className={SECONDARY_BUTTON_CLASS}
               onClick={() => setConfirmRequested(false)}
             >
               Keep editing
@@ -45,7 +41,7 @@ export function UpdateBanner(): ReactElement | null {
             <button
               type="button"
               data-testid="update-discard-btn"
-              className={PRIMARY_BUTTON}
+              className={PRIMARY_BUTTON_CLASS}
               onClick={() => {
                 setConfirmRequested(false);
                 activateSwUpdate({ discardUnsaved: true });
@@ -58,7 +54,7 @@ export function UpdateBanner(): ReactElement | null {
           <button
             type="button"
             data-testid="update-apply-btn"
-            className={`ml-auto ${PRIMARY_BUTTON}`}
+            className={`ml-auto ${PRIMARY_BUTTON_CLASS}`}
             disabled={update === "applying"}
             onClick={() => {
               if (activateSwUpdate() === "blocked_unsaved") {

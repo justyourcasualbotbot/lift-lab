@@ -7,17 +7,15 @@ import type {
   Program,
   ResolvedExercise,
 } from "@/api/types";
+import { SECONDARY_BUTTON_CLASS } from "@/components/forms/classes";
 import { CatalogErrorAlert } from "@/components/registry/formatters";
+import { Badge, type Tone } from "@/components/ui/Badge";
 
 const DEFAULT_MIN_FREQ_PER_WEEK = 2;
 const DEFAULT_MAX_FREQ_PER_WEEK = 4;
 const DEFAULT_MIN_EFFECTIVE_SETS = 6.0;
 const DEFAULT_MAX_EFFECTIVE_SETS = 20.0;
 const DEFAULT_APPROACHING_RATIO = 0.85;
-const BAR_SCALE_MAX_SETS = 20.0;
-const BAR_SVG_WIDTH = 200;
-const BAR_SVG_HEIGHT = 10;
-
 export function formatGuardrailStatusLabel(status: MuscleGuardrailStatus): string {
   switch (status) {
     case "under_trained":
@@ -25,7 +23,7 @@ export function formatGuardrailStatusLabel(status: MuscleGuardrailStatus): strin
     case "optimal":
       return "Optimal";
     case "approaching_limit":
-      return "Approaching Limit";
+      return "Approaching";
     case "over_trained":
       return "Over-trained";
     case "unspecified":
@@ -33,35 +31,21 @@ export function formatGuardrailStatusLabel(status: MuscleGuardrailStatus): strin
   }
 }
 
-function guardrailBadgeClasses(status: MuscleGuardrailStatus): string {
-  switch (status) {
-    case "optimal":
-      return "border-success text-success bg-surface-elevated";
-    case "approaching_limit":
-      return "border-warning text-warning bg-surface-elevated";
-    case "over_trained":
-      return "border-danger text-danger bg-surface-elevated";
-    case "under_trained":
-      return "border-info text-info bg-surface-elevated";
-    case "unspecified":
-      return "border-border text-text-muted bg-surface-elevated";
-  }
-}
+const STATUS_TONE: Readonly<Record<MuscleGuardrailStatus, Tone>> = {
+  under_trained: "info",
+  optimal: "success",
+  approaching_limit: "warning",
+  over_trained: "danger",
+  unspecified: "neutral",
+};
 
-function guardrailBarFillClass(status: MuscleGuardrailStatus): string {
-  switch (status) {
-    case "optimal":
-      return "fill-success";
-    case "approaching_limit":
-      return "fill-warning";
-    case "over_trained":
-      return "fill-danger";
-    case "under_trained":
-      return "fill-info";
-    case "unspecified":
-      return "fill-text-muted";
-  }
-}
+const BAR_FILL_CLASS: Readonly<Record<MuscleGuardrailStatus, string>> = {
+  under_trained: "bg-info",
+  optimal: "bg-success",
+  approaching_limit: "bg-warning",
+  over_trained: "bg-danger",
+  unspecified: "bg-text-subtle",
+};
 
 function formatOneDecimal(value: number): string {
   if (!Number.isFinite(value)) {
@@ -208,10 +192,86 @@ export function computeLocalPlannedBalance(
   });
 }
 
+/** One meter per muscle group: planned effective sets against the weekly maximum. */
+export function GuardrailMeters({
+  entries,
+  muscleGroups,
+}: {
+  readonly entries: readonly MuscleGroupBalanceState[];
+  readonly muscleGroups: readonly MuscleGroup[];
+}): ReactElement {
+  const nameById = new Map(muscleGroups.map((mg) => [mg.id, mg.name]));
+  return (
+    <div className="@container">
+      <ul data-testid="balance-list" className="grid gap-x-6 gap-y-3.5 @lg:grid-cols-2">
+        {entries.map((entry) => {
+          const label = nameById.get(entry.muscleGroupId) ?? entry.muscleGroupId;
+          const status = entry.guardrailStatus;
+          const percent = Math.min(
+            100,
+            (entry.rolling7dEffectiveSets / DEFAULT_MAX_EFFECTIVE_SETS) * 100,
+          );
+          // "Under-trained" speaks for itself, unless the sets are enough and the days are not.
+          const explain =
+            status === "over_trained" ||
+            status === "approaching_limit" ||
+            (status === "under_trained" &&
+              entry.rolling7dEffectiveSets >= DEFAULT_MIN_EFFECTIVE_SETS);
+          return (
+            <li
+              key={entry.muscleGroupId}
+              data-testid={`balance-row-${entry.muscleGroupId}`}
+              className="min-w-0"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
+                <span className="font-medium">{label}</span>
+                <span className="flex shrink-0 items-center gap-2">
+                  <span className="text-[11px] text-text-muted tabular-nums-metric">
+                    <span data-testid={`balance-hits-${entry.muscleGroupId}`}>
+                      {entry.rolling7dSessions}×/wk
+                    </span>
+                    {" · "}
+                    <span data-testid={`balance-sets-${entry.muscleGroupId}`}>
+                      {formatOneDecimal(entry.rolling7dEffectiveSets)}
+                    </span>
+                    /{DEFAULT_MAX_EFFECTIVE_SETS}
+                  </span>
+                  <Badge
+                    tone={STATUS_TONE[status]}
+                    testId={`balance-status-${entry.muscleGroupId}`}
+                    small
+                  >
+                    {formatGuardrailStatusLabel(status)}
+                  </Badge>
+                </span>
+              </div>
+              <div
+                className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-3"
+                aria-hidden="true"
+              >
+                <div
+                  className={`h-full rounded-full ${BAR_FILL_CLASS[status]}`}
+                  style={{ width: `${percent}%` }}
+                />
+              </div>
+              {explain && entry.guardrailReason.length > 0 ? (
+                <p className="mt-1.5 text-[11px] leading-snug text-text-muted">
+                  {entry.guardrailReason}
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export interface MuscleBalanceStripProps {
   readonly balance: readonly MuscleGroupBalanceState[];
   readonly muscleGroups: readonly MuscleGroup[];
-  readonly source: "server" | "local";
+  /** Absent where the figures are not edited, and always worked out on this device. */
+  readonly source?: "server" | "local" | undefined;
   readonly loading?: boolean | undefined;
   readonly error?: CatalogApiError | null | undefined;
   readonly onRefresh?: (() => void) | undefined;
@@ -229,243 +289,79 @@ export function MuscleBalanceStrip({
 }: MuscleBalanceStripProps): ReactElement {
   const [showAll, setShowAll] = useState<boolean>(initialShowAll);
 
-  const muscleNameById = new Map<string, string>();
-  for (const mg of muscleGroups) {
-    muscleNameById.set(mg.id, mg.name);
-  }
-
-  const trainedEntries = balance.filter(
+  const trained = balance.filter(
     (entry) => entry.rolling7dEffectiveSets > 0 || entry.rolling7dSessions > 0,
   );
   const compactList = balance.length <= 6;
-  const visibleEntries =
-    showAll || compactList
-      ? [...balance].sort((a, b) => b.rolling7dEffectiveSets - a.rolling7dEffectiveSets)
-      : [...trainedEntries].sort((a, b) => b.rolling7dEffectiveSets - a.rolling7dEffectiveSets);
-
-  const counts = {
-    optimal: 0,
-    approaching_limit: 0,
-    over_trained: 0,
-    under_trained: 0,
-  };
-  for (const entry of balance) {
-    if (entry.guardrailStatus === "optimal") {
-      counts.optimal += 1;
-    } else if (entry.guardrailStatus === "approaching_limit") {
-      counts.approaching_limit += 1;
-    } else if (entry.guardrailStatus === "over_trained") {
-      counts.over_trained += 1;
-    } else if (entry.guardrailStatus === "under_trained") {
-      counts.under_trained += 1;
-    }
-  }
-
-  const minTickX = Math.round((DEFAULT_MIN_EFFECTIVE_SETS / BAR_SCALE_MAX_SETS) * BAR_SVG_WIDTH);
-  const approachingTickX = Math.round(
-    ((DEFAULT_MAX_EFFECTIVE_SETS * DEFAULT_APPROACHING_RATIO) / BAR_SCALE_MAX_SETS) * BAR_SVG_WIDTH,
+  const visible = [...(showAll || compactList ? balance : trained)].sort(
+    (a, b) => b.rolling7dEffectiveSets - a.rolling7dEffectiveSets,
   );
 
   return (
     <section
       data-testid="muscle-balance-strip"
       aria-labelledby="muscle-balance-heading"
-      className="rounded-lg border border-border bg-surface p-4 sm:p-5"
+      className="card flex flex-col gap-4 p-4 lg:p-5"
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 id="muscle-balance-heading" className="text-base font-bold text-text">
-              Live Muscle-Group Balance Preview
-            </h2>
-            <span
-              data-testid="balance-source-badge"
-              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-elevated px-2.5 py-0.5 text-[11px] font-semibold text-text"
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="muscle-balance-heading" className="text-sm font-bold">
+            Weekly Volume Guardrails
+          </h2>
+          {source !== undefined ? (
+            <Badge
+              testId="balance-source-badge"
+              dot={loading ? "neutral" : source === "server" ? "success" : "warning"}
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  loading ? "bg-info" : source === "server" ? "bg-success" : "bg-warning"
-                }`}
-                aria-hidden="true"
-              />
-              <span>
-                {loading
-                  ? "Previewing…"
-                  : source === "server"
-                    ? "Server Preview"
-                    : "Local Estimate"}
-              </span>
-            </span>
-          </div>
-          <p className="mt-1 text-xs text-text-muted">
-            Weekly planned frequency and effective sets (1.0× primary, 0.5× secondary, 0× warm-ups;
-            target band 6–20 eff. sets/wk).
-          </p>
+              {loading ? "Checking…" : source === "server" ? "Server Preview" : "Local Estimate"}
+            </Badge>
+          ) : null}
         </div>
+        <p className="mt-1 text-[11px] text-text-muted">
+          Planned effective sets per week. A main muscle counts 1, a secondary one by its share,
+          warm-ups 0. Aim for 6 to 20, on 2 to 4 days.
+        </p>
+      </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+      {error !== null ? <CatalogErrorAlert error={error} testId="balance-preview-error" /> : null}
+
+      {visible.length === 0 ? (
+        <p
+          data-testid="balance-empty-state"
+          className="tile p-4 text-center text-xs text-text-muted"
+        >
+          Add a split day and pick exercises to see the weekly sets per muscle group.
+        </p>
+      ) : (
+        <GuardrailMeters entries={visible} muscleGroups={muscleGroups} />
+      )}
+
+      {(!compactList && balance.length > 0) || onRefresh !== undefined ? (
+        <div className="flex flex-wrap items-center gap-2">
           {!compactList && balance.length > 0 ? (
             <button
               type="button"
               data-testid="balance-toggle-all"
               aria-pressed={showAll}
               onClick={() => setShowAll((prev) => !prev)}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent"
+              className={SECONDARY_BUTTON_CLASS}
             >
-              {showAll
-                ? `Trained Only (${trainedEntries.length})`
-                : `Show All Groups (${balance.length})`}
+              {showAll ? `Planned only (${trained.length})` : `All groups (${balance.length})`}
             </button>
           ) : null}
-
           {onRefresh !== undefined ? (
             <button
               type="button"
               data-testid="preview-balance-btn"
               disabled={loading}
               onClick={onRefresh}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3.5 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
+              className={SECONDARY_BUTTON_CLASS}
             >
-              {loading ? "Refreshing…" : "Preview Balance"}
+              {loading ? "Checking…" : "Check again"}
             </button>
           ) : null}
         </div>
-      </div>
-
-      {/* Summary Status Counts */}
-      {balance.length > 0 ? (
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded-md border border-border bg-surface-elevated px-2.5 py-1 text-text tabular-nums-metric">
-            Trained: {trainedEntries.length}/{balance.length}
-          </span>
-          <span className="rounded-md border border-success bg-surface-elevated px-2.5 py-1 font-medium text-success tabular-nums-metric">
-            Optimal: {counts.optimal}
-          </span>
-          <span className="rounded-md border border-warning bg-surface-elevated px-2.5 py-1 font-medium text-warning tabular-nums-metric">
-            Approaching: {counts.approaching_limit}
-          </span>
-          <span className="rounded-md border border-danger bg-surface-elevated px-2.5 py-1 font-medium text-danger tabular-nums-metric">
-            Over: {counts.over_trained}
-          </span>
-          <span className="rounded-md border border-info bg-surface-elevated px-2.5 py-1 font-medium text-info tabular-nums-metric">
-            Under: {counts.under_trained}
-          </span>
-        </div>
       ) : null}
-
-      {error !== null ? (
-        <div className="mt-3">
-          <CatalogErrorAlert error={error} testId="balance-preview-error" />
-        </div>
-      ) : null}
-
-      {visibleEntries.length === 0 ? (
-        <div
-          data-testid="balance-empty-state"
-          className="mt-4 rounded-md border border-border bg-bg p-4 text-center text-xs text-text-muted"
-        >
-          Add a split day and pick exercises to see live weekly muscle-group hits and effective
-          sets.
-        </div>
-      ) : (
-        <ul className="mt-4 grid gap-3 sm:grid-cols-2" data-testid="balance-list">
-          {visibleEntries.map((entry) => {
-            const label = muscleNameById.get(entry.muscleGroupId) ?? entry.muscleGroupId;
-            const statusText = formatGuardrailStatusLabel(entry.guardrailStatus);
-            const rawWidth = Math.round(
-              (entry.rolling7dEffectiveSets / BAR_SCALE_MAX_SETS) * BAR_SVG_WIDTH,
-            );
-            const barWidth = Math.min(
-              BAR_SVG_WIDTH,
-              Math.max(entry.rolling7dEffectiveSets > 0 ? 6 : 0, rawWidth),
-            );
-
-            return (
-              <li
-                key={entry.muscleGroupId}
-                data-testid={`balance-row-${entry.muscleGroupId}`}
-                className="flex flex-col gap-2 rounded-md border border-border bg-bg p-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-sm font-semibold text-text">{label}</span>
-                    <span
-                      data-testid={`balance-hits-${entry.muscleGroupId}`}
-                      className="rounded border border-border bg-surface-elevated px-1.5 py-0.5 text-[11px] font-semibold text-text tabular-nums-metric"
-                    >
-                      {entry.rolling7dSessions}x/wk
-                    </span>
-                  </div>
-
-                  <span
-                    data-testid={`balance-status-${entry.muscleGroupId}`}
-                    className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${guardrailBadgeClasses(entry.guardrailStatus)}`}
-                  >
-                    {statusText}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <svg
-                    viewBox={`0 0 ${BAR_SVG_WIDTH} ${BAR_SVG_HEIGHT}`}
-                    className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full"
-                    role="img"
-                    aria-label={`${label}: ${formatOneDecimal(entry.rolling7dEffectiveSets)} effective sets per week, ${entry.rolling7dSessions} weekly hits, status ${statusText}`}
-                  >
-                    <rect
-                      x="0"
-                      y="0"
-                      width={BAR_SVG_WIDTH}
-                      height={BAR_SVG_HEIGHT}
-                      rx="5"
-                      className="fill-surface-elevated"
-                    />
-                    {barWidth > 0 ? (
-                      <rect
-                        x="0"
-                        y="0"
-                        width={barWidth}
-                        height={BAR_SVG_HEIGHT}
-                        rx="5"
-                        className={guardrailBarFillClass(entry.guardrailStatus)}
-                      />
-                    ) : null}
-                    <line
-                      x1={minTickX}
-                      y1="0"
-                      x2={minTickX}
-                      y2={BAR_SVG_HEIGHT}
-                      strokeWidth="1.5"
-                      className="stroke-border"
-                    />
-                    <line
-                      x1={approachingTickX}
-                      y1="0"
-                      x2={approachingTickX}
-                      y2={BAR_SVG_HEIGHT}
-                      strokeWidth="1.5"
-                      className="stroke-border"
-                    />
-                  </svg>
-
-                  <span
-                    data-testid={`balance-sets-${entry.muscleGroupId}`}
-                    className="shrink-0 text-xs font-semibold text-text tabular-nums-metric"
-                  >
-                    {formatOneDecimal(entry.rolling7dEffectiveSets)} eff. sets
-                  </span>
-                </div>
-
-                {entry.guardrailReason.length > 0 ? (
-                  <p className="text-[11px] leading-snug text-text-muted">
-                    {entry.guardrailReason}
-                  </p>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
     </section>
   );
 }

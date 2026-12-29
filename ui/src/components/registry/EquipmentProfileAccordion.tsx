@@ -1,4 +1,5 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { type CatalogApiError, makeCatalogApiError } from "@/api/errorMap";
 import type {
   EquipmentSetupAttributes,
@@ -8,7 +9,14 @@ import type {
   ResolvedExercise,
   WeightUnit,
 } from "@/api/types";
-import { controlClass } from "@/components/forms/classes";
+import {
+  CHECKBOX_CLASS,
+  controlClass,
+  EYEBROW_CLASS,
+  LABEL_CLASS,
+  PRIMARY_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+} from "@/components/forms/classes";
 import { ErrorSummary } from "@/components/forms/ErrorSummary";
 import { leaveFieldOnEnter } from "@/components/forms/enterKey";
 import {
@@ -28,12 +36,21 @@ import {
   useCatalogSelector,
 } from "@/components/registry/formatters";
 import { issueFor, summaryItems, withoutField } from "@/components/registry/registryForm";
+import { Badge } from "@/components/ui/Badge";
+import { Notice } from "@/components/ui/Notice";
 import { useUnsavedSource } from "@/pwa/unsavedChanges";
 
 export interface EquipmentProfileAccordionProps {
   readonly exercise: ResolvedExercise;
   readonly weightUnit: WeightUnit;
-  readonly initialExpanded?: boolean | undefined;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+  /** The user is working in the panel, so it has to stay open. */
+  readonly onUse?: (() => void) | undefined;
+  /** The exercise's name and what kind it is, inside the row button. */
+  readonly heading: ReactNode;
+  /** Shown first in the panel. */
+  readonly details: ReactNode;
   readonly initialProfileError?: CatalogApiError | null | undefined;
   readonly initialNoteError?: CatalogApiError | null | undefined;
 }
@@ -202,7 +219,11 @@ function profileContent(draft: ProfileFormDraft, unit: WeightUnit): string {
 export function EquipmentProfileAccordion({
   exercise,
   weightUnit,
-  initialExpanded = false,
+  open,
+  onToggle,
+  onUse,
+  heading,
+  details,
   initialProfileError = null,
   initialNoteError = null,
 }: EquipmentProfileAccordionProps): ReactElement {
@@ -213,7 +234,6 @@ export function EquipmentProfileAccordion({
   const clearMutationError = useCatalogSelector((state) => state.clearMutationError);
   const storeMutating = useCatalogSelector((state) => state.mutating);
 
-  const [expanded, setExpanded] = useState<boolean>(initialExpanded);
   const [draft, setDraft] = useState<ProfileFormDraft>(() =>
     createBlankProfileDraft(exercise.defaultEquipmentProfile !== undefined),
   );
@@ -284,9 +304,7 @@ export function EquipmentProfileAccordion({
   const summaryText =
     defaultProfile !== undefined
       ? `Default: ${defaultProfile.profileName} · ${formatLoadIncrement(defaultProfile.loadIncrementKg, weightUnit)}`
-      : exercise.equipmentProfiles.length > 0
-        ? `${exercise.equipmentProfiles.length} setup ${exercise.equipmentProfiles.length === 1 ? "profile" : "profiles"} (no default)`
-        : "No setup profile";
+      : `${exercise.equipmentProfiles.length} setup ${exercise.equipmentProfiles.length === 1 ? "profile" : "profiles"} (no default)`;
 
   const openDraft = (next: ProfileFormDraft): void => {
     setDraft(next);
@@ -509,53 +527,61 @@ export function EquipmentProfileAccordion({
   const noteDisabled = savingNote || dismissingNoteId !== null || storeMutating;
 
   return (
-    <div className="mt-3 border-t border-border pt-3">
+    <>
       <button
         type="button"
-        aria-expanded={expanded}
+        aria-expanded={open}
         aria-controls={panelId}
         data-testid={`equipment-toggle-${exercise.exerciseRefId}`}
-        onClick={() => setExpanded((prev) => !prev)}
-        className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-elevated px-3 py-2 text-left text-xs font-medium text-text transition-colors hover:border-accent"
+        onClick={(event) => {
+          flushSync(onToggle);
+          // Another panel above may have closed and moved this row off the screen.
+          event.currentTarget.scrollIntoView?.({ block: "nearest" });
+        }}
+        className={`master-row flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left -outline-offset-2 transition-colors duration-150 lg:px-5 ${open ? "is-open" : ""}`}
       >
-        <span className="flex min-w-0 flex-wrap items-center gap-2">
-          <span
-            data-testid={`default-profile-chip-${exercise.exerciseRefId}`}
-            className="inline-flex items-center rounded border border-border bg-surface px-2 py-0.5 text-xs font-semibold text-text tabular-nums-metric"
-          >
-            {summaryText}
-          </span>
-          {profileDirty || noteDirty ? (
-            <span className="inline-flex items-center rounded border border-warning bg-surface px-2 py-0.5 text-xs font-semibold text-warning">
-              Unsaved changes
-            </span>
-          ) : null}
-          {activeNotes.length > 0 ? (
-            <span
-              data-testid={`pinned-notes-count-${exercise.exerciseRefId}`}
-              className="inline-flex items-center rounded border border-accent bg-surface px-2 py-0.5 text-xs font-semibold text-accent tabular-nums-metric"
-            >
-              {activeNotes.length} pinned {activeNotes.length === 1 ? "note" : "notes"}
+        <span className="min-w-0 flex-1">
+          {heading}
+          {exercise.equipmentProfiles.length > 0 ||
+          activeNotes.length > 0 ||
+          profileDirty ||
+          noteDirty ? (
+            <span className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
+              {exercise.equipmentProfiles.length > 0 ? (
+                <Badge
+                  testId={`default-profile-chip-${exercise.exerciseRefId}`}
+                  className="max-w-full"
+                >
+                  <span className="truncate">{summaryText}</span>
+                </Badge>
+              ) : null}
+              {activeNotes.length > 0 ? (
+                <Badge testId={`pinned-notes-count-${exercise.exerciseRefId}`}>
+                  {activeNotes.length} pinned {activeNotes.length === 1 ? "note" : "notes"}
+                </Badge>
+              ) : null}
+              {profileDirty || noteDirty ? <Badge tone="warning">Unsaved changes</Badge> : null}
             </span>
           ) : null}
         </span>
-
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-accent">
-          <span>{expanded ? "Hide Setup & Notes" : "Setup & Notes"}</span>
-          <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
+        <span aria-hidden="true" className="shrink-0 text-xs text-text-subtle lg:hidden">
+          {open ? "▴" : "▾"}
         </span>
       </button>
 
-      {expanded ? (
+      {open ? (
         <div
           id={panelId}
           data-testid={`equipment-panel-${exercise.exerciseRefId}`}
-          className="mt-3 flex flex-col gap-5 rounded-md border border-border bg-bg p-3.5 sm:p-4"
+          onFocusCapture={onUse}
+          className="detail-panel @container flex flex-col gap-5"
         >
+          {details}
+
           {/* Equipment Setup Profiles */}
           <section aria-label={`Equipment setup profiles for ${exercise.displayName}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+              <h3 className={EYEBROW_CLASS}>
                 Equipment Setup Profiles ({exercise.equipmentProfiles.length})
               </h3>
               {draft.editingProfileId !== null ? (
@@ -567,7 +593,7 @@ export function EquipmentProfileAccordion({
                     );
                   }}
                   disabled={profileDisabled}
-                  className="inline-flex min-h-11 items-center rounded-md border border-border bg-surface px-3 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
+                  className={SECONDARY_BUTTON_CLASS}
                 >
                   Cancel Edit
                 </button>
@@ -579,7 +605,7 @@ export function EquipmentProfileAccordion({
                 No setup profiles saved yet. Add a rack, bench, or cable preset below.
               </p>
             ) : (
-              <ul className="mt-2.5 flex flex-col gap-2">
+              <ul className="mt-1 divide-y divide-divider">
                 {exercise.equipmentProfiles.map((profile) => {
                   const attrs = listConfiguredAttributes(profile.attributes);
                   const isEditingThis = draft.editingProfileId === profile.id;
@@ -588,7 +614,7 @@ export function EquipmentProfileAccordion({
                     <li
                       key={profile.id}
                       data-testid={`equipment-profile-item-${profile.id}`}
-                      className="rounded-md border border-border bg-surface p-3"
+                      className="py-3"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
@@ -596,14 +622,10 @@ export function EquipmentProfileAccordion({
                             <span className="text-sm font-semibold text-text">
                               {profile.profileName}
                             </span>
-                            {profile.isDefault ? (
-                              <span className="rounded bg-accent px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-text-inverse">
-                                Default
-                              </span>
-                            ) : null}
-                            <span className="rounded border border-border bg-surface-elevated px-2 py-0.5 text-xs font-medium text-text tabular-nums-metric">
+                            {profile.isDefault ? <Badge>Default</Badge> : null}
+                            <Badge>
                               {formatLoadIncrement(profile.loadIncrementKg, weightUnit)}
-                            </span>
+                            </Badge>
                           </div>
 
                           {attrs.length > 0 ? (
@@ -629,7 +651,7 @@ export function EquipmentProfileAccordion({
                             void switchDraft(createDraftFromProfile(profile));
                           }}
                           disabled={profileDisabled}
-                          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
+                          className={SECONDARY_BUTTON_CLASS}
                         >
                           {isEditingThis ? "Editing" : "Edit"}
                         </button>
@@ -647,22 +669,22 @@ export function EquipmentProfileAccordion({
               }}
               onKeyDown={leaveFieldOnEnter}
               data-testid={`equipment-profile-form-${exercise.exerciseRefId}`}
-              className="mt-3 rounded-md border border-border bg-surface p-3.5"
+              className="mt-3 border-t border-divider pt-4"
               noValidate
             >
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-text">
+              <h4 className="text-xs font-semibold">
                 {draft.editingProfileId !== null ? "Edit Setup Profile" : "Add Setup Profile"}
               </h4>
 
               {keptNewer === "profile" ? (
-                <p
-                  role="status"
-                  data-testid={`profile-kept-newer-${exercise.exerciseRefId}`}
-                  className="mt-2.5 rounded-md border-2 border-warning bg-bg px-3 py-2 text-sm text-text"
+                <Notice
+                  tone="warning"
+                  testId={`profile-kept-newer-${exercise.exerciseRefId}`}
+                  className="mt-2.5"
                 >
                   A newer version was kept. Your change was not saved. The form now shows the newer
                   version.
-                </p>
+                </Notice>
               ) : null}
 
               {profileError !== null ? (
@@ -686,7 +708,7 @@ export function EquipmentProfileAccordion({
                 </div>
               ) : null}
 
-              <div className="mt-3 grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="mt-3 grid items-start gap-3 @sm:grid-cols-2 @2xl:grid-cols-3">
                 <TextField
                   id={nameId}
                   testId={`profile-name-input-${exercise.exerciseRefId}`}
@@ -738,10 +760,7 @@ export function EquipmentProfileAccordion({
                 />
 
                 <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor={`profile-jhook-${safeId}`}
-                    className="text-xs font-semibold text-text"
-                  >
+                  <label htmlFor={`profile-jhook-${safeId}`} className={LABEL_CLASS}>
                     J-Hook Height
                   </label>
                   <input
@@ -755,15 +774,12 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, jHookHeight: event.target.value }))
                     }
                     placeholder="e.g. Hole 14"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
+                    className={controlClass(false)}
                   />
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor={`profile-safety-${safeId}`}
-                    className="text-xs font-semibold text-text"
-                  >
+                  <label htmlFor={`profile-safety-${safeId}`} className={LABEL_CLASS}>
                     Safety Pin Slot
                   </label>
                   <input
@@ -777,15 +793,12 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, safetyPinSlot: event.target.value }))
                     }
                     placeholder="e.g. Hole 7"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
+                    className={controlClass(false)}
                   />
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor={`profile-pulley-${safeId}`}
-                    className="text-xs font-semibold text-text"
-                  >
+                  <label htmlFor={`profile-pulley-${safeId}`} className={LABEL_CLASS}>
                     Cable Pulley Height
                   </label>
                   <input
@@ -799,15 +812,12 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, cablePulleyHeight: event.target.value }))
                     }
                     placeholder="e.g. Notch 12"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
+                    className={controlClass(false)}
                   />
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor={`profile-seat-${safeId}`}
-                    className="text-xs font-semibold text-text"
-                  >
+                  <label htmlFor={`profile-seat-${safeId}`} className={LABEL_CLASS}>
                     Seat Slot
                   </label>
                   <input
@@ -821,15 +831,12 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, seatSlot: event.target.value }))
                     }
                     placeholder="e.g. Slot 3"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
+                    className={controlClass(false)}
                   />
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor={`profile-attachment-${safeId}`}
-                    className="text-xs font-semibold text-text"
-                  >
+                  <label htmlFor={`profile-attachment-${safeId}`} className={LABEL_CLASS}>
                     Attachment
                   </label>
                   <input
@@ -843,15 +850,12 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, attachment: event.target.value }))
                     }
                     placeholder="e.g. MAG Medium"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
+                    className={controlClass(false)}
                   />
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor={`profile-grip-${safeId}`}
-                    className="text-xs font-semibold text-text"
-                  >
+                  <label htmlFor={`profile-grip-${safeId}`} className={LABEL_CLASS}>
                     Grip Width
                   </label>
                   <input
@@ -865,7 +869,7 @@ export function EquipmentProfileAccordion({
                       setDraft((prev) => ({ ...prev, gripWidth: event.target.value }))
                     }
                     placeholder="e.g. Pinky on rings"
-                    className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted disabled:opacity-60"
+                    className={controlClass(false)}
                   />
                 </div>
               </div>
@@ -873,7 +877,7 @@ export function EquipmentProfileAccordion({
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                 <label
                   htmlFor={`profile-default-${safeId}`}
-                  className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-xs font-medium text-text"
+                  className="inline-flex min-h-control cursor-pointer items-center gap-2 text-xs font-medium"
                 >
                   <input
                     id={`profile-default-${safeId}`}
@@ -884,7 +888,7 @@ export function EquipmentProfileAccordion({
                     onChange={(event) =>
                       setDraft((prev) => ({ ...prev, isDefault: event.target.checked }))
                     }
-                    className="h-4 w-4 accent-accent"
+                    className={CHECKBOX_CLASS}
                   />
                   <span>Set as default setup profile</span>
                 </label>
@@ -893,7 +897,7 @@ export function EquipmentProfileAccordion({
                   type="submit"
                   data-testid={`save-profile-btn-${exercise.exerciseRefId}`}
                   disabled={profileDisabled}
-                  className="ml-auto inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover disabled:opacity-60"
+                  className={`ml-auto ${PRIMARY_BUTTON_CLASS}`}
                 >
                   {savingProfile
                     ? "Saving…"
@@ -908,11 +912,9 @@ export function EquipmentProfileAccordion({
           {/* Pinned Exercise Notes */}
           <section
             aria-label={`Pinned exercise notes for ${exercise.displayName}`}
-            className="border-t border-border pt-4"
+            className="border-t border-divider pt-4"
           >
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-text-muted">
-              Pinned Exercise Notes ({activeNotes.length})
-            </h3>
+            <h3 className={EYEBROW_CLASS}>Pinned Exercise Notes ({activeNotes.length})</h3>
 
             {noteError !== null && noteFieldError === undefined ? (
               <div className="mt-2.5">
@@ -925,13 +927,13 @@ export function EquipmentProfileAccordion({
             ) : null}
 
             {keptNewer === "note" ? (
-              <p
-                role="status"
-                data-testid={`note-kept-newer-${exercise.exerciseRefId}`}
-                className="mt-2.5 rounded-md border-2 border-warning bg-bg px-3 py-2 text-sm text-text"
+              <Notice
+                tone="warning"
+                testId={`note-kept-newer-${exercise.exerciseRefId}`}
+                className="mt-2.5"
               >
                 A newer version was kept. Your change was not saved. The list shows the newer note.
-              </p>
+              </Notice>
             ) : null}
 
             {activeNotes.length === 0 ? (
@@ -939,16 +941,16 @@ export function EquipmentProfileAccordion({
                 No active pinned notes. Pin setup cues or form reminders below.
               </p>
             ) : (
-              <ul className="mt-2.5 flex flex-col gap-2">
+              <ul className="mt-1 divide-y divide-divider">
                 {activeNotes.map((note) => {
                   const isDismissing = dismissingNoteId === note.id;
                   return (
                     <li
                       key={note.id}
                       data-testid={`pinned-note-item-${note.id}`}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2 text-sm text-text"
+                      className="flex flex-wrap items-center justify-between gap-2 py-2.5"
                     >
-                      <p className="min-w-0 flex-1 break-words text-sm text-text">{note.content}</p>
+                      <p className="min-w-0 flex-1 break-words text-xs">{note.content}</p>
                       <button
                         type="button"
                         data-testid={`dismiss-note-btn-${note.id}`}
@@ -956,7 +958,7 @@ export function EquipmentProfileAccordion({
                         onClick={() => {
                           void handleDismissNote(note.id);
                         }}
-                        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text transition-colors hover:border-danger hover:text-danger disabled:opacity-60"
+                        className={`shrink-0 ${SECONDARY_BUTTON_CLASS}`}
                       >
                         {isDismissing ? "Dismissing…" : "Dismiss"}
                       </button>
@@ -977,10 +979,7 @@ export function EquipmentProfileAccordion({
               noValidate
             >
               <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <label
-                  htmlFor={`pinned-note-input-${safeId}`}
-                  className="text-xs font-semibold text-text"
-                >
+                <label htmlFor={`pinned-note-input-${safeId}`} className={LABEL_CLASS}>
                   Add Pinned Note
                 </label>
                 <input
@@ -998,7 +997,7 @@ export function EquipmentProfileAccordion({
                     setNoteError((prev) => withoutField(prev, "pinned_note.content"));
                   }}
                   placeholder="e.g. Pause 1s on chest, feet flat"
-                  className={controlClass(noteFieldError !== undefined, "bg-surface")}
+                  className={controlClass(noteFieldError !== undefined)}
                 />
                 <FieldError id={`pinned-note-input-${safeId}-error`} message={noteFieldError} />
               </div>
@@ -1006,7 +1005,7 @@ export function EquipmentProfileAccordion({
                 type="submit"
                 data-testid={`submit-note-btn-${exercise.exerciseRefId}`}
                 disabled={noteDisabled}
-                className="inline-flex min-h-11 shrink-0 items-center justify-center self-end rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover disabled:opacity-60"
+                className={`shrink-0 self-end ${PRIMARY_BUTTON_CLASS}`}
               >
                 {savingNote ? "Saving…" : "Add Pinned Note"}
               </button>
@@ -1014,6 +1013,6 @@ export function EquipmentProfileAccordion({
           </section>
         </div>
       ) : null}
-    </div>
+    </>
   );
 }

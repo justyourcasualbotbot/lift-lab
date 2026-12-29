@@ -67,8 +67,8 @@ export interface ShellActions {
 export type ShellStore = ShellState & ShellActions;
 
 const THEME_COLOR_BY_MODE: Record<ResolvedTheme, string> = {
-  dark: "#090b0f",
-  light: "#f6f7f9",
+  dark: "#121316",
+  light: "#eaecf0",
 };
 
 export function resolveTheme(preference: ThemePreference): ResolvedTheme {
@@ -118,13 +118,6 @@ export const OFFLINE_TEXT = {
   no_network: "Offline • No network",
   no_server: "Offline • Not connected to server",
 } as const;
-
-export const CONNECTION_DOT_CLASS: Readonly<Record<ConnectionState, string>> = {
-  connecting: "bg-info",
-  online: "bg-success",
-  no_network: "bg-danger",
-  no_server: "bg-danger",
-};
 
 function createInitialState(): ShellState {
   const defaultTheme = DEFAULT_UI_CONFIG.default_theme;

@@ -52,11 +52,11 @@ function Dialog({ prompt }: { readonly prompt: DiscardPrompt }): ReactElement {
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
     >
-      <div className="w-full max-w-sm rounded-lg border border-border bg-surface p-5 text-text shadow-lg">
-        <h2 id="discard-dialog-title" className="text-base font-bold">
+      <div className="w-full max-w-sm rounded-card bg-surface-1 p-5 text-text shadow-lg">
+        <h2 id="discard-dialog-title" className="text-sm font-bold">
           {prompt.title}
         </h2>
-        <p id="discard-dialog-body" className="mt-2 text-sm text-text-muted">
+        <p id="discard-dialog-body" className="mt-2 text-xs leading-relaxed text-text-muted">
           {prompt.body}
         </p>
         <div className="mt-4 flex flex-wrap justify-end gap-2">

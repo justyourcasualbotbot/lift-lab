@@ -11,10 +11,21 @@ import type {
   WeightUnit,
   WorkoutSplitDay,
 } from "@/api/types";
-import { controlClass } from "@/components/forms/classes";
+import {
+  CHECKBOX_CLASS,
+  controlClass,
+  LABEL_CLASS,
+  SECONDARY_BUTTON_CLASS,
+} from "@/components/forms/classes";
 import { formatWeight, parseDecimal, parseWholeNumber, toKg } from "@/components/forms/numbers";
 import { describedBy, FieldError, TextField } from "@/components/forms/TextField";
 import { askToDiscard } from "@/components/guard/discardPrompt";
+import {
+  countSets,
+  formatSetTarget,
+  formatStartingWeight,
+  plural,
+} from "@/components/programs/planSummary";
 import type { ProgramFormBinding } from "@/components/programs/programBinding";
 import {
   createWarmup,
@@ -36,6 +47,7 @@ import {
   formatEnumLabel,
   formatLoadIncrement,
 } from "@/components/registry/formatters";
+import { Badge } from "@/components/ui/Badge";
 import {
   type CatalogState,
   selectDefaultEquipmentProfile,
@@ -321,18 +333,15 @@ export function SplitDayEditor({
   return (
     <article
       data-testid={`split-day-card-${dayIndex}`}
-      className="flex flex-col gap-4 rounded-lg border border-border bg-surface p-4 sm:p-5"
+      className="card @container flex flex-col gap-5 p-4 lg:p-5"
     >
       {/* Split Day Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <span className="self-start rounded bg-surface-elevated px-2 py-0.5 font-mono text-xs font-semibold text-accent tabular-nums-metric">
-            Day {dayIndex + 1}
-          </span>
+        <div className="min-w-0 flex-1">
           <TextField
             id={fieldDomId(dayNameKey)}
             testId={`split-day-name-${dayIndex}`}
-            label="Split Day Name"
+            label={`Day ${dayIndex + 1} Name`}
             disabled={disabled}
             value={day.name}
             error={form.error(dayNameKey)}
@@ -350,7 +359,7 @@ export function SplitDayEditor({
               disabled={disabled || dayIndex === 0}
               onClick={onMoveUp}
               aria-label={`Move Day ${dayIndex + 1} up`}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-2.5 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+              className={SECONDARY_BUTTON_CLASS}
             >
               ↑
             </button>
@@ -363,7 +372,7 @@ export function SplitDayEditor({
               disabled={disabled || dayIndex >= totalDays - 1}
               onClick={onMoveDown}
               aria-label={`Move Day ${dayIndex + 1} down`}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-2.5 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+              className={SECONDARY_BUTTON_CLASS}
             >
               ↓
             </button>
@@ -375,7 +384,7 @@ export function SplitDayEditor({
               data-testid={`remove-day-btn-${dayIndex}`}
               disabled={disabled}
               onClick={onRemove}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-danger bg-surface-elevated px-3 text-xs font-semibold text-danger transition-colors hover:bg-danger hover:text-text-inverse disabled:opacity-50"
+              className={SECONDARY_BUTTON_CLASS}
             >
               Remove Day
             </button>
@@ -385,10 +394,8 @@ export function SplitDayEditor({
 
       {/* Target Muscle Focus Pills (Optional Day Metadata) */}
       {muscleGroups.length > 0 ? (
-        <fieldset className="rounded-md border border-border bg-bg p-3">
-          <legend className="px-1 text-xs font-semibold text-text-muted">
-            Day Focus Muscle Groups (optional)
-          </legend>
+        <fieldset className="m-0 min-w-0 border-0 p-0">
+          <legend className={`p-0 ${LABEL_CLASS}`}>Day Focus Muscle Groups (optional)</legend>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {muscleGroups.map((mg) => {
               const checked = day.targetMuscleGroupIds.includes(mg.id);
@@ -397,10 +404,10 @@ export function SplitDayEditor({
                 <label
                   key={mg.id}
                   htmlFor={inputId}
-                  className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-control cursor-pointer items-center gap-1.5 rounded-btn px-2.5 text-xs font-medium transition-colors duration-150 ${
                     checked
-                      ? "border-accent bg-surface text-accent"
-                      : "border-border bg-surface text-text-muted hover:border-accent hover:text-text"
+                      ? "bg-accent-soft text-text"
+                      : "bg-surface-2 text-text-muted hover:text-text"
                   }`}
                 >
                   <input
@@ -409,7 +416,7 @@ export function SplitDayEditor({
                     checked={checked}
                     disabled={disabled}
                     onChange={(event) => handleToggleTargetMuscle(mg.id, event.target.checked)}
-                    className="h-3.5 w-3.5 accent-accent"
+                    className={CHECKBOX_CLASS}
                   />
                   <span>{mg.name}</span>
                 </label>
@@ -422,7 +429,13 @@ export function SplitDayEditor({
       {/* Ordered Daily Exercise Slots */}
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-text">Exercise Slots ({day.slots.length})</h3>
+          <h3 className="text-xs font-semibold">
+            {plural(day.slots.length, "exercise slot")}
+            <span className="font-normal text-text-muted tabular-nums">
+              {" · "}
+              {plural(countSets(day.slots), "working set")}
+            </span>
+          </h3>
           <button
             id={fieldDomId(addSlotKey)}
             type="button"
@@ -430,7 +443,7 @@ export function SplitDayEditor({
             aria-describedby={describedBy(fieldDomId(addSlotKey), form.error(addSlotKey))}
             disabled={disabled}
             onClick={handleAddSlot}
-            className="inline-flex min-h-11 items-center justify-center rounded-md border border-accent bg-surface-elevated px-3.5 text-xs font-semibold text-accent transition-colors hover:bg-accent hover:text-text-inverse disabled:opacity-60"
+            className={SECONDARY_BUTTON_CLASS}
           >
             + Add Exercise Slot
           </button>
@@ -440,7 +453,7 @@ export function SplitDayEditor({
         </div>
 
         {day.slots.length === 0 ? (
-          <div className="rounded-md border border-border bg-bg p-4 text-center text-xs text-text-muted">
+          <div className="tile p-4 text-center text-xs text-text-muted">
             No exercise slots on this day yet. Click &ldquo;+ Add Exercise Slot&rdquo; to begin.
           </div>
         ) : (
@@ -555,37 +568,34 @@ export function SplitDayEditor({
                 <li
                   key={slot.id}
                   data-testid={`slot-card-${dayIndex}-${slotIdx}`}
-                  className="flex flex-col gap-3 rounded-md border border-border bg-bg p-3.5"
+                  className="tile flex flex-col gap-3.5 p-3.5"
                 >
                   {/* Slot Top Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        data-testid={`slot-number-${dayIndex}-${slotIdx}`}
-                        className="rounded bg-surface-elevated px-2 py-0.5 font-mono text-xs font-semibold text-text tabular-nums-metric"
-                      >
+                    <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-2">
+                      <Badge testId={`slot-number-${dayIndex}-${slotIdx}`}>
                         #{numbers[slotIdx]}
-                      </span>
-                      <span className="text-sm font-bold text-text">
+                      </Badge>
+                      <span className="min-w-0 break-words text-sm font-bold">
                         {resolvedExercise?.displayName ?? "Unassigned Exercise Slot"}
                       </span>
+                      <span className="text-[11px] text-text-muted tabular-nums-metric">
+                        {[formatSetTarget(slot), formatStartingWeight(slot, weightUnit)]
+                          .filter((text) => text.length > 0)
+                          .join(" · ")}
+                      </span>
                       {group.length > 0 ? (
-                        <span
-                          data-testid={`slot-superset-badge-${dayIndex}-${slotIdx}`}
-                          className="rounded-full border border-accent bg-surface-elevated px-2.5 py-0.5 text-[11px] font-semibold text-accent"
-                        >
+                        <Badge testId={`slot-superset-badge-${dayIndex}-${slotIdx}`}>
                           Superset {group}
                           {supersetProblem === undefined ? ` · Paired (${supersetPairCount})` : ""}
-                        </span>
+                        </Badge>
                       ) : null}
                       {benchmarkEligibility.allowed && slot.isBenchmark ? (
-                        <span className="rounded-full border border-success bg-surface-elevated px-2 py-0.5 text-[11px] font-semibold text-success">
-                          Benchmark
-                        </span>
+                        <Badge>Benchmark</Badge>
                       ) : null}
                     </div>
 
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
                       {slotIdx === blockFirst ? (
                         <button
                           type="button"
@@ -593,7 +603,7 @@ export function SplitDayEditor({
                           disabled={disabled || moveSlot(day.slots, slotIdx, -1) === null}
                           onClick={() => handleMoveSlot(slotIdx, -1)}
                           aria-label={`Move ${moveLabel} up`}
-                          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-2 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                          className={SECONDARY_BUTTON_CLASS}
                         >
                           ↑
                         </button>
@@ -605,7 +615,7 @@ export function SplitDayEditor({
                           disabled={disabled || moveSlot(day.slots, slotIdx, 1) === null}
                           onClick={() => handleMoveSlot(slotIdx, 1)}
                           aria-label={`Move ${moveLabel} down`}
-                          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-2 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                          className={SECONDARY_BUTTON_CLASS}
                         >
                           ↓
                         </button>
@@ -615,7 +625,7 @@ export function SplitDayEditor({
                         data-testid={`remove-slot-btn-${dayIndex}-${slotIdx}`}
                         disabled={disabled}
                         onClick={() => handleRemoveSlot(slotIdx)}
-                        className="inline-flex min-h-11 items-center justify-center rounded-md border border-danger bg-surface-elevated px-2.5 text-xs font-semibold text-danger transition-colors hover:bg-danger hover:text-text-inverse disabled:opacity-50"
+                        className={SECONDARY_BUTTON_CLASS}
                       >
                         Remove
                       </button>
@@ -623,9 +633,9 @@ export function SplitDayEditor({
                   </div>
 
                   {/* Step 1: Muscle-Group-First Exercise Picker */}
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid gap-3 @md:grid-cols-2">
                     <div className="flex flex-col gap-1">
-                      <label htmlFor={muscleSelectId} className="text-xs font-semibold text-text">
+                      <label htmlFor={muscleSelectId} className={LABEL_CLASS}>
                         1. Muscle Group
                       </label>
                       <select
@@ -649,7 +659,7 @@ export function SplitDayEditor({
                             }));
                           }
                         }}
-                        className={controlClass(false, "bg-surface")}
+                        className={controlClass(false)}
                       >
                         <option value="">Select muscle group first…</option>
                         {muscleGroups.map((mg) => (
@@ -661,7 +671,7 @@ export function SplitDayEditor({
                     </div>
 
                     <div className="flex flex-col gap-1">
-                      <label htmlFor={exerciseSelectId} className="text-xs font-semibold text-text">
+                      <label htmlFor={exerciseSelectId} className={LABEL_CLASS}>
                         2. Exercise
                       </label>
                       <select
@@ -714,7 +724,7 @@ export function SplitDayEditor({
                             slots: nextSlots,
                           });
                         }}
-                        className={controlClass(exerciseError !== undefined, "bg-surface")}
+                        className={controlClass(exerciseError !== undefined)}
                       >
                         <option value="">
                           {selectedMuscleId.length === 0
@@ -738,24 +748,22 @@ export function SplitDayEditor({
                   </div>
 
                   {/* Step 2: Auto-Populated Collapsed Equipment Setup Profile */}
-                  <div className="rounded-md border border-border bg-surface p-2.5">
+                  <div className="border-t border-divider pt-2">
                     <button
                       type="button"
                       data-testid={`slot-setup-toggle-${dayIndex}-${slotIdx}`}
                       aria-expanded={isSetupExpanded}
                       disabled={resolvedExercise === undefined}
                       onClick={() => toggleSetupExpanded(slot.id)}
-                      className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 rounded-md px-2 text-left text-xs font-semibold text-text transition-colors hover:bg-surface-elevated disabled:opacity-60"
+                      className="flex min-h-control w-full flex-wrap items-center justify-between gap-2 rounded-btn text-left text-xs font-semibold text-text"
                     >
                       <span
                         data-testid={`slot-setup-chip-${dayIndex}-${slotIdx}`}
                         className="inline-flex flex-wrap items-center gap-1.5"
                       >
-                        <span className="rounded border border-border bg-surface-elevated px-2 py-0.5 text-xs font-medium text-text">
-                          {setupChipText}
-                        </span>
+                        <span className="break-words">{setupChipText}</span>
                         {selectedProfile?.isDefault ? (
-                          <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-text-inverse">
+                          <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-text-muted">
                             Default
                           </span>
                         ) : null}
@@ -768,13 +776,10 @@ export function SplitDayEditor({
                     {isSetupExpanded && resolvedExercise !== undefined ? (
                       <div
                         data-testid={`slot-setup-panel-${dayIndex}-${slotIdx}`}
-                        className="mt-2.5 flex flex-col gap-2.5 border-t border-border pt-2.5"
+                        className="mt-2 flex flex-col gap-2.5"
                       >
                         <div className="flex flex-col gap-1">
-                          <label
-                            htmlFor={profileSelectId}
-                            className="text-xs font-semibold text-text"
-                          >
+                          <label htmlFor={profileSelectId} className={LABEL_CLASS}>
                             Saved Equipment Setup Profile
                           </label>
                           <select
@@ -814,10 +819,7 @@ export function SplitDayEditor({
                           setupAttributes.length > 0 ? (
                             <div className="flex flex-wrap gap-1.5 text-[11px] text-text-muted">
                               {setupAttributes.map((attr) => (
-                                <span
-                                  key={attr}
-                                  className="rounded border border-border bg-surface-elevated px-2 py-0.5 text-text"
-                                >
+                                <span key={attr} className="rounded-full bg-surface-3 px-2 py-0.5">
                                   {attr}
                                 </span>
                               ))}
@@ -840,12 +842,9 @@ export function SplitDayEditor({
                   </div>
 
                   {/* Step 3: Structure, Superset Grouping, Intensifier, Sets, Reps & Optional Starting Weight */}
-                  <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="grid grid-cols-2 items-start gap-3 @2xl:grid-cols-4">
                     <div className="flex min-w-0 flex-col gap-1">
-                      <label
-                        htmlFor={structuralSelectId}
-                        className="text-xs font-semibold text-text"
-                      >
+                      <label htmlFor={structuralSelectId} className={LABEL_CLASS}>
                         Structure
                       </label>
                       <select
@@ -893,7 +892,7 @@ export function SplitDayEditor({
                             }
                           });
                         }}
-                        className={controlClass(structuralError !== undefined, "bg-surface")}
+                        className={controlClass(structuralError !== undefined)}
                       >
                         {STRUCTURAL_TYPES.map((st) => (
                           <option key={st} value={st}>
@@ -906,10 +905,7 @@ export function SplitDayEditor({
 
                     {inSuperset ? (
                       <div className="flex min-w-0 flex-col gap-1">
-                        <label
-                          htmlFor={supersetOrderId}
-                          className="text-xs font-semibold text-text"
-                        >
+                        <label htmlFor={supersetOrderId} className={LABEL_CLASS}>
                           Order in Superset
                         </label>
                         <select
@@ -927,7 +923,7 @@ export function SplitDayEditor({
                               ),
                             })
                           }
-                          className={controlClass(false, "bg-surface")}
+                          className={controlClass(false)}
                         >
                           {numbers.slice(blockFirst, blockLast + 1).map((number, place) => (
                             <option key={number} value={place}>
@@ -943,7 +939,6 @@ export function SplitDayEditor({
                         id={fieldDomId(supersetKey)}
                         testId={`slot-superset-group-${dayIndex}-${slotIdx}`}
                         label="Superset Group ID"
-                        background="bg-surface"
                         disabled={disabled}
                         value={slot.supersetGroupId ?? ""}
                         error={supersetError}
@@ -964,10 +959,7 @@ export function SplitDayEditor({
                     ) : null}
 
                     <div className="flex min-w-0 flex-col gap-1">
-                      <label
-                        htmlFor={intensifierSelectId}
-                        className="text-xs font-semibold text-text"
-                      >
+                      <label htmlFor={intensifierSelectId} className={LABEL_CLASS}>
                         Default Intensifier
                       </label>
                       <select
@@ -993,7 +985,7 @@ export function SplitDayEditor({
                             ),
                           );
                         }}
-                        className={controlClass(intensifierError !== undefined, "bg-surface")}
+                        className={controlClass(intensifierError !== undefined)}
                       >
                         {INTENSIFIER_TYPES.map((intensifier) => (
                           <option key={intensifier} value={intensifier}>
@@ -1008,7 +1000,6 @@ export function SplitDayEditor({
                       id={fieldDomId(setsKey)}
                       testId={`slot-target-sets-${dayIndex}-${slotIdx}`}
                       label="Working Sets"
-                      background="bg-surface"
                       inputMode="numeric"
                       disabled={disabled}
                       value={form.text(setsKey, String(slot.targetSets))}
@@ -1022,12 +1013,9 @@ export function SplitDayEditor({
                         }
                       }}
                     />
-                  </div>
 
-                  {/* Rep Spec & Optional Starting Weight */}
-                  <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <div className="flex min-w-0 flex-col gap-1">
-                      <label htmlFor={repModeId} className="text-xs font-semibold text-text">
+                      <label htmlFor={repModeId} className={LABEL_CLASS}>
                         Rep Target Mode
                       </label>
                       <select
@@ -1046,7 +1034,7 @@ export function SplitDayEditor({
                             targetRepSpec: nextSpec,
                           }));
                         }}
-                        className={controlClass(repModeError !== undefined, "bg-surface")}
+                        className={controlClass(repModeError !== undefined)}
                       >
                         <option value="rep_range">Rep Range</option>
                         <option value="total_rep_pool">Total Rep Pool</option>
@@ -1060,7 +1048,6 @@ export function SplitDayEditor({
                           id={fieldDomId(minKey)}
                           testId={`slot-min-reps-${dayIndex}-${slotIdx}`}
                           label="Min Reps"
-                          background="bg-surface"
                           inputMode="numeric"
                           disabled={disabled}
                           value={form.text(minKey, String(slot.targetRepSpec.minReps))}
@@ -1088,7 +1075,6 @@ export function SplitDayEditor({
                           id={fieldDomId(maxKey)}
                           testId={`slot-max-reps-${dayIndex}-${slotIdx}`}
                           label="Max Reps"
-                          background="bg-surface"
                           inputMode="numeric"
                           disabled={disabled}
                           value={form.text(maxKey, String(slot.targetRepSpec.maxReps))}
@@ -1116,8 +1102,7 @@ export function SplitDayEditor({
                         id={fieldDomId(poolKey)}
                         testId={`slot-rep-pool-${dayIndex}-${slotIdx}`}
                         label="Total Rep Pool"
-                        className="lg:col-span-2"
-                        background="bg-surface"
+                        className="@2xl:col-span-2"
                         inputMode="numeric"
                         disabled={disabled}
                         value={form.text(poolKey, String(slot.targetRepSpec.totalRepPool))}
@@ -1140,7 +1125,6 @@ export function SplitDayEditor({
                       id={fieldDomId(weightKey)}
                       testId={`slot-starting-weight-${dayIndex}-${slotIdx}`}
                       label={`Starting Weight (${weightUnit})`}
-                      background="bg-surface"
                       inputMode="decimal"
                       disabled={disabled}
                       value={form.text(weightKey, formatWeight(slot.startingWeightKg, weightUnit))}
@@ -1169,9 +1153,9 @@ export function SplitDayEditor({
                   </div>
 
                   {/* Planned Warm-up Sets */}
-                  <div className="rounded-md border border-border bg-surface p-3">
+                  <div className="border-t border-divider pt-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-text">
+                      <span className={LABEL_CLASS}>
                         Planned Warm-up Sets ({slot.plannedWarmups.length})
                       </span>
                       <button
@@ -1185,7 +1169,7 @@ export function SplitDayEditor({
                             plannedWarmups: [...current.plannedWarmups, nextWarmup],
                           }));
                         }}
-                        className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
+                        className={SECONDARY_BUTTON_CLASS}
                       >
                         + Add Warm-up
                       </button>
@@ -1215,7 +1199,7 @@ export function SplitDayEditor({
                             <div
                               key={rowKey}
                               data-testid={`slot-warmup-row-${dayIndex}-${slotIdx}-${warmupIdx}`}
-                              className="grid items-start gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]"
+                              className="grid grid-cols-2 items-start gap-2 @md:grid-cols-[1fr_1fr_1fr_auto]"
                             >
                               <TextField
                                 id={fieldDomId(wSetsKey)}
@@ -1294,7 +1278,7 @@ export function SplitDayEditor({
                                     ),
                                   }));
                                 }}
-                                className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text-muted transition-colors hover:border-danger hover:text-danger disabled:opacity-60 sm:mt-5"
+                                className={`${SECONDARY_BUTTON_CLASS} @md:mt-5`}
                               >
                                 Remove
                               </button>
@@ -1306,11 +1290,11 @@ export function SplitDayEditor({
                   </div>
 
                   {/* Step 4: Benchmark Toggle Guardrail & Program Comments */}
-                  <div className="grid items-start gap-3 sm:grid-cols-2">
-                    <div className="flex flex-col justify-center gap-1 rounded-md border border-border bg-surface p-3">
+                  <div className="grid items-start gap-3 border-t border-divider pt-3 @lg:grid-cols-2">
+                    <div className="flex flex-col justify-center gap-1">
                       <label
                         htmlFor={benchmarkCheckboxId}
-                        className={`inline-flex min-h-11 items-center gap-2.5 text-xs font-semibold ${
+                        className={`inline-flex min-h-control items-center gap-2.5 text-xs font-semibold ${
                           benchmarkEligibility.allowed && !disabled
                             ? "cursor-pointer text-text"
                             : "cursor-not-allowed text-text-muted"
@@ -1334,7 +1318,7 @@ export function SplitDayEditor({
                               isBenchmark: benchmarkEligibility.allowed ? checked : false,
                             }));
                           }}
-                          className="h-4 w-4 accent-accent"
+                          className={CHECKBOX_CLASS}
                         />
                         <span>Mark as Benchmark Slot</span>
                       </label>
@@ -1358,7 +1342,6 @@ export function SplitDayEditor({
                       id={fieldDomId(commentsKey)}
                       testId={`slot-comments-${dayIndex}-${slotIdx}`}
                       label="Program Comments / Cues"
-                      background="bg-surface"
                       disabled={disabled}
                       value={slot.programComments}
                       error={form.error(commentsKey)}

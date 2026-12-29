@@ -1,6 +1,15 @@
 import { expect, type Page, test } from "@playwright/test";
 
-const MIN_TOUCH_TARGET_PX = 44;
+/** Smallest control height of the UI guidelines: for a finger, and for a mouse. */
+const MIN_TARGET_PX = { touch: 44, mouse: 34 } as const;
+
+function minTargetPx(page: Page): Promise<number> {
+  return page.evaluate(
+    ({ touch, mouse }) =>
+      window.innerWidth < 640 || window.matchMedia("(pointer: coarse)").matches ? touch : mouse,
+    MIN_TARGET_PX,
+  );
+}
 
 function makeRunTag(projectName: string): string {
   const randomSuffix = Math.random().toString(36).slice(2, 7);
@@ -37,10 +46,10 @@ test.describe
 
       // Exactly 32 seeded master exercises, counting any that a parallel test has archived.
       await page.getByTestId("registry-show-archived").check();
-      const masterBadges = page
-        .locator('[data-testid^="exercise-tier-badge-"]')
-        .filter({ hasText: /^Master$/ });
-      await expect(masterBadges).toHaveCount(32);
+      const masterRows = page
+        .locator('[data-testid^="exercise-row-"]')
+        .filter({ hasNotText: "Custom" });
+      await expect(masterRows).toHaveCount(32);
 
       // Filter by Quads muscle group and search for Barbell Back Squat.
       await page.getByTestId("muscle-filter-quads").click();
@@ -51,17 +60,20 @@ test.describe
       await expect(squatCard).toContainText("Barbell Back Squat");
       await expect(page.getByTestId("exercise-row-ex-barbell-bench-press")).toHaveCount(0);
 
+      // The first exercise is open beside the list on the desktop, and closed on a phone.
+      const setupToggle = page.getByTestId("equipment-toggle-ex-barbell-back-squat");
+      const phone = (page.viewportSize()?.width ?? 1440) < 640;
+      await expect(setupToggle).toHaveAttribute("aria-expanded", String(!phone));
+      if (phone) {
+        await expect(page.getByTestId("equipment-panel-ex-barbell-back-squat")).toHaveCount(0);
+        await setupToggle.click();
+      }
+
       // Append-only Master Registry invariant: Archive toggle present, ZERO Delete button.
       await expect(page.getByTestId("archive-toggle-ex-barbell-back-squat")).toHaveText("Archive");
       await expect(squatCard.getByRole("button", { name: /^delete$/i })).toHaveCount(0);
 
-      // Equipment Setup Profile starts collapsed behind the exercise name.
-      const setupToggle = page.getByTestId("equipment-toggle-ex-barbell-back-squat");
-      await expect(setupToggle).toHaveAttribute("aria-expanded", "false");
-      await expect(page.getByTestId("equipment-panel-ex-barbell-back-squat")).toHaveCount(0);
-
-      // Expand and save a default Equipment Setup Profile pessimistically.
-      await setupToggle.click();
+      // Save a default Equipment Setup Profile pessimistically.
       await expect(setupToggle).toHaveAttribute("aria-expanded", "true");
       await expect(page.getByTestId("equipment-panel-ex-barbell-back-squat")).toBeVisible();
 
@@ -170,9 +182,9 @@ test.describe
       const balanceStrip = page.getByTestId("muscle-balance-strip");
       await expect(balanceStrip).toBeVisible();
       await expect(page.getByTestId("balance-row-quads")).toBeVisible();
-      await expect(page.getByTestId("balance-sets-quads")).toHaveText("3.0 eff. sets");
+      await expect(page.getByTestId("balance-sets-quads")).toHaveText("3.0");
       await expect(page.getByTestId("balance-row-glutes")).toBeVisible();
-      await expect(page.getByTestId("balance-sets-glutes")).toHaveText("1.5 eff. sets");
+      await expect(page.getByTestId("balance-sets-glutes")).toHaveText("1.5");
       await expect(page.getByTestId("balance-source-badge")).toContainText("Server Preview");
 
       // Save pessimistically to live C++23 server.
@@ -211,7 +223,7 @@ test.describe
       expect(pageErrors).toEqual([]);
     });
 
-    test("maintains zero console/page errors, zero horizontal overflow, and >= 44px targets across Light & Dark themes on /registry and /programs", async ({
+    test("maintains zero console/page errors, zero horizontal overflow, and >= 44px touch targets across Light & Dark themes on /registry and /programs", async ({
       page,
     }) => {
       const consoleErrors: string[] = [];
@@ -263,7 +275,7 @@ test.describe
           const primaryBtnBox = await page.getByTestId(route.primaryBtnTestId).boundingBox();
           expect(primaryBtnBox).not.toBeNull();
           if (primaryBtnBox !== null) {
-            expect(primaryBtnBox.height).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
+            expect(primaryBtnBox.height).toBeGreaterThanOrEqual(await minTargetPx(page));
           }
         }
       }
@@ -310,35 +322,38 @@ async function save(page: Page): Promise<void> {
 
 /** Controls that are too small, too small to read, or a page that scrolls sideways. */
 async function layoutProblems(page: Page): Promise<readonly string[]> {
-  return page.evaluate((minTarget) => {
-    const problems: string[] = [];
-    // The 16px rule is for phones and touch screens, where small text makes iOS zoom.
-    const phone = window.innerWidth < 640 || window.matchMedia("(pointer: coarse)").matches;
-    if (document.documentElement.scrollWidth > window.innerWidth) {
-      problems.push(`overflow ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
-    }
-    const controls = document.querySelectorAll<HTMLElement>(
-      'main button, main input, main select, [role="alertdialog"] button, [data-testid="program-builder-error"] a',
-    );
-    for (const control of controls) {
-      const box = control.getBoundingClientRect();
-      if (box.width === 0 || control.getAttribute("type") === "checkbox") {
-        continue;
+  return page.evaluate(
+    (minTarget) => {
+      const problems: string[] = [];
+      // The 16px rule is for phones and touch screens, where small text makes iOS zoom.
+      const phone = window.innerWidth < 640 || window.matchMedia("(pointer: coarse)").matches;
+      if (document.documentElement.scrollWidth > window.innerWidth) {
+        problems.push(`overflow ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
       }
-      const label = control.dataset["testid"] ?? control.textContent?.trim().slice(0, 40) ?? "";
-      if (Math.round(box.height) < minTarget) {
-        problems.push(`${control.tagName} ${label} is ${box.height}px high`);
+      const controls = document.querySelectorAll<HTMLElement>(
+        'main button, main input, main select, [role="alertdialog"] button, [data-testid="program-builder-error"] a',
+      );
+      for (const control of controls) {
+        const box = control.getBoundingClientRect();
+        if (box.width === 0 || control.getAttribute("type") === "checkbox") {
+          continue;
+        }
+        const label = control.dataset["testid"] ?? control.textContent?.trim().slice(0, 40) ?? "";
+        if (Math.round(box.height) < minTarget) {
+          problems.push(`${control.tagName} ${label} is ${box.height}px high`);
+        }
+        if (
+          phone &&
+          control.matches("input, select") &&
+          Number.parseFloat(getComputedStyle(control).fontSize) < 16
+        ) {
+          problems.push(`${control.tagName} ${label} has text under 16px`);
+        }
       }
-      if (
-        phone &&
-        control.matches("input, select") &&
-        Number.parseFloat(getComputedStyle(control).fontSize) < 16
-      ) {
-        problems.push(`${control.tagName} ${label} has text under 16px`);
-      }
-    }
-    return problems;
-  }, MIN_TOUCH_TARGET_PX);
+      return problems;
+    },
+    await minTargetPx(page),
+  );
 }
 
 test.describe("Stage 1.4 authoring fixes", () => {
@@ -358,32 +373,45 @@ test.describe("Stage 1.4 authoring fixes", () => {
 
     await page.getByTestId("registry-show-archived").check();
     const master = page.getByTestId(`archive-toggle-${masterId}`);
+    const masterRow = page.getByTestId(`equipment-toggle-${masterId}`);
+    await masterRow.click();
     await expect(master).toBeVisible();
     // Left archived by an interrupted run.
     if ((await master.textContent()) === "Restore") {
       await master.click();
     }
     await expect(master).toHaveText("Archive");
-    const custom = page
+    const customItem = page
       .locator('[data-testid^="exercise-row-"]')
-      .filter({ hasText: customName })
-      .locator('[data-testid^="archive-toggle-"]');
+      .filter({ hasText: customName });
+    const custom = customItem.locator('[data-testid^="archive-toggle-"]');
+    const customRow = customItem.locator('[data-testid^="equipment-toggle-"]');
+    const both = [
+      { row: masterRow, toggle: master },
+      { row: customRow, toggle: custom },
+    ];
 
-    for (const toggle of [master, custom]) {
+    for (const { row, toggle } of both) {
+      // One exercise is open at a time.
+      if ((await toggle.count()) === 0) {
+        await row.click();
+      }
       await toggle.click();
       await expect(toggle).toHaveText("Restore");
     }
     await page.reload({ waitUntil: "domcontentloaded" });
     // Archived rows are hidden until asked for.
     await expect(page.getByTestId("registry-list")).toBeVisible();
-    await expect(master).toHaveCount(0);
+    await expect(masterRow).toHaveCount(0);
     await page.getByTestId("registry-show-archived").check();
-    for (const toggle of [master, custom]) {
+    for (const { row, toggle } of both) {
+      await row.click();
       await expect(toggle).toHaveText("Restore");
       await toggle.click();
       await expect(toggle).toHaveText("Archive");
     }
     await page.reload({ waitUntil: "domcontentloaded" });
+    await masterRow.click();
     await expect(master).toHaveText("Archive");
   });
 
@@ -570,7 +598,7 @@ test.describe("Stage 1.4 authoring fixes", () => {
 
     await page.evaluate(() => window.history.back());
     await page.getByTestId("discard-cancel-btn").click();
-    await expect(page).toHaveURL(/\/programs$/);
+    await expect(page).toHaveURL(/\/programs\/new$/);
     await expect(name).toHaveValue("Not saved yet");
 
     const warning = page.waitForEvent("dialog");
@@ -657,13 +685,13 @@ test.describe("Stage 1.4 authoring fixes", () => {
     await sets.press("Enter");
     await expect(sets).not.toBeFocused();
     await expect(page).toHaveURL(/\/programs\/prog-/);
-    await expect(sets).toHaveCSS("border-top-color", await color("--ll-danger"));
+    await expect(sets).toHaveCSS("border-top-color", await color("--danger"));
     await sets.click();
-    await expect(sets).toHaveCSS("border-top-color", await color("--ll-focus-ring"));
+    await expect(sets).toHaveCSS("border-top-color", await color("--focus-ring"));
     await expect(sets).toHaveCSS("outline-color", "rgba(0, 0, 0, 0)");
     await expect(sets).toHaveAccessibleDescription(/whole number from 1 to 20/);
     await sets.press("Tab");
-    await expect(sets).toHaveCSS("border-top-color", await color("--ll-danger"));
+    await expect(sets).toHaveCSS("border-top-color", await color("--danger"));
 
     await expect(page.getByTestId("slot-setup-toggle-0-0")).toHaveCSS("cursor", "pointer");
     const advance = page.getByTestId("advance-mesocycle-phase-btn");
@@ -673,7 +701,7 @@ test.describe("Stage 1.4 authoring fixes", () => {
     await expect(page.getByTestId("slot-structural-select-0-0")).toHaveCSS("cursor", "pointer");
     const shades = new Set<string>();
     for (let theme = 0; theme < 2; theme += 1) {
-      const shade = await color("--ll-disabled-bg");
+      const shade = await color("--disabled-bg");
       await expect(advance).toHaveCSS("background-color", shade);
       shades.add(shade);
       await page.getByTestId("theme-toggle").click();

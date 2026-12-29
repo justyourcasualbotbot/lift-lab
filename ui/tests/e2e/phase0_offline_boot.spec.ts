@@ -12,7 +12,10 @@ test.describe("Phase 0 offline PWA shell", () => {
     const pageErrors: string[] = [];
 
     page.on("console", (msg) => {
-      if (msg.type() === "error") {
+      // Offline, the overview asks for the programs, fails, and shows the saved copy.
+      // The browser logs that failed request by itself.
+      const offlineRequest = msg.text().includes("net::ERR_INTERNET_DISCONNECTED");
+      if (msg.type() === "error" && !offlineRequest) {
         consoleErrors.push(msg.text());
       }
     });
@@ -64,13 +67,14 @@ test.describe("Phase 0 offline PWA shell", () => {
     await expect(page.getByTestId("unit-toggle")).toHaveText("lb");
     await expect(page.getByTestId("persisted-preferences-value")).toHaveText("light / lb");
 
-    // Ensure Dexie v1 wrote both appMeta (preferences) and cachedConfigs before offline reload.
+    // Ensure Dexie v1 wrote appMeta (preferences, exercises, programs) and cachedConfigs
+    // before the offline reload.
     await expect
       .poll(async () => {
         const text = await page.getByTestId("dexie-storage-card").textContent();
         return text ?? "";
       })
-      .toMatch(/1 \/ 1 \/ 0/);
+      .toMatch(/3 \/ 1 \/ 0/);
 
     // Switch browser context to Airplane Mode (offline) and verify cold reload.
     try {
@@ -93,7 +97,7 @@ test.describe("Phase 0 offline PWA shell", () => {
       await expect(page.getByTestId("persisted-preferences-value")).toHaveText("light / lb");
 
       // Verify client-side navigation works cleanly offline.
-      const isMobile = (page.viewportSize()?.width ?? 1440) < 768;
+      const isMobile = (page.viewportSize()?.width ?? 1440) < 640;
       if (isMobile) {
         await page.getByTestId("mobile-bottom-nav").getByRole("link", { name: "Today" }).click();
       } else {
@@ -135,13 +139,13 @@ test.describe("Phase 0 offline PWA shell", () => {
       }));
       expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
 
-      if (viewportWidth < 768) {
+      if (viewportWidth < 640) {
         const mobileNav = page.getByTestId("mobile-bottom-nav");
         await expect(mobileNav).toBeVisible();
 
         const navLinks = mobileNav.locator("a");
         const linkCount = await navLinks.count();
-        expect(linkCount).toBe(6);
+        expect(linkCount).toBe(5);
 
         for (let idx = 0; idx < linkCount; idx += 1) {
           const box = await navLinks.nth(idx).boundingBox();
@@ -152,7 +156,7 @@ test.describe("Phase 0 offline PWA shell", () => {
           }
         }
 
-        for (const testId of ["theme-toggle", "unit-toggle"] as const) {
+        for (const testId of ["theme-toggle", "unit-toggle", "sync-link"] as const) {
           const box = await page.getByTestId(testId).boundingBox();
           expect(box).not.toBeNull();
           if (box !== null) {

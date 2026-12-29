@@ -336,7 +336,7 @@ describe("ProgramsView 4 UX states (loading, empty, populated, error)", () => {
     expect(html).toContain('data-testid="empty-new-program-btn"');
   });
 
-  it("renders populated program cards with phase badge, split counts, and Open Builder link", () => {
+  it("renders populated program cards with phase badge, split counts, and the selected program", () => {
     useCatalogStore.setState({
       programsStatus: "ready",
       programsError: null,
@@ -352,7 +352,7 @@ describe("ProgramsView 4 UX states (loading, empty, populated, error)", () => {
     expect(html).toContain("1 split day");
     expect(html).toContain("3 exercise slots");
     expect(html).toContain('data-testid="open-program-prog-strength-1"');
-    expect(html).toContain("Open Builder");
+    expect(html).toContain("4 × 5–8");
   });
 
   it("renders error state with Retry button and catalogErrorDisplayMap fallback for unknown backend codes", () => {
@@ -379,7 +379,7 @@ describe("ProgramsView 4 UX states (loading, empty, populated, error)", () => {
 });
 
 describe("MuscleBalanceStrip & computeLocalPlannedBalance", () => {
-  it("renders all 4 guardrail statuses with weekly hits, effective sets, SVG bars, and reasons", () => {
+  it("renders all 4 guardrail statuses with weekly hits, effective sets, and reasons", () => {
     const html = renderToStaticMarkup(
       <MuscleBalanceStrip
         balance={SAMPLE_BALANCE_ALL_STATUSES}
@@ -395,22 +395,21 @@ describe("MuscleBalanceStrip & computeLocalPlannedBalance", () => {
     // All 4 statuses rendered with metrics and guardrail reasons
     expect(html).toContain('data-testid="balance-status-quads"');
     expect(html).toContain(">Optimal<");
-    expect(html).toContain("2x/wk");
-    expect(html).toContain("12.0 eff. sets");
+    expect(html).toContain("2×/wk");
+    expect(html).toContain(">12.0<");
 
     expect(html).toContain('data-testid="balance-status-glutes"');
     expect(html).toContain(">Under-trained<");
-    expect(html).toContain("2.0 eff. sets");
+    expect(html).toContain(">2.0<");
 
     expect(html).toContain('data-testid="balance-status-chest"');
-    expect(html).toContain(">Approaching Limit<");
-    expect(html).toContain("18.0 eff. sets");
+    expect(html).toContain(">Approaching<");
+    expect(html).toContain(">18.0<");
 
     expect(html).toContain('data-testid="balance-status-lats"');
     expect(html).toContain(">Over-trained<");
-    expect(html).toContain("24.5 eff. sets");
+    expect(html).toContain(">24.5<");
     expect(html).toContain("exceed weekly maximum (20.0)");
-    expect(html).toContain("<svg");
   });
 
   it("computes local planned balance with 1.0x primary and 0.5x secondary effective sets (0x warmups)", () => {
@@ -649,7 +648,7 @@ describe("unsaved changes", () => {
     expect(hasUnsavedChanges()).toBe(false);
   });
 
-  it("asks before Close and Cancel; Escape keeps the draft and focus stays inside", async () => {
+  it("asks before Cancel; Escape keeps the draft and focus stays inside", async () => {
     const onCancel = vi.fn();
     const user = userEvent.setup();
     render(
@@ -674,7 +673,7 @@ describe("unsaved changes", () => {
     expect(onCancel).not.toHaveBeenCalled();
     expect(input("program-name-input").value).toBe("Draft");
 
-    await user.click(button("close-builder-btn"));
+    await user.click(button("cancel-program-btn"));
     await user.click(await screen.findByTestId("discard-confirm-btn"));
     await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
   });

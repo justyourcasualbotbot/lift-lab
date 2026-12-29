@@ -1,144 +1,226 @@
 @import "tailwindcss";
 
-@theme {
+/* Bundled, so that the fonts are there offline and nothing is loaded from elsewhere. */
+@font-face {
+  font-family: "Inter";
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2")
+    format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+/*
+ * Design tokens of docs/ui-blueprints/lift_lab_ui_guidelines.md, "Mono + Accents".
+ * Colour is only for status and metrics; everything else is monochrome.
+ */
+
+/* A rotated phone: secondary bars give up their place. */
+@custom-variant short (@media (max-height: 500px));
+
+/* Inline, so that a token redefined further down the page (--tonal) takes effect there. */
+@theme inline {
   --font-sans:
     "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --color-bg: var(--ll-bg);
-  --color-surface: var(--ll-surface);
-  --color-surface-elevated: var(--ll-surface-elevated);
-  --color-border: var(--ll-border);
-  --color-text: var(--ll-text);
-  --color-text-muted: var(--ll-text-muted);
-  --color-text-inverse: var(--ll-text-inverse);
+  --color-app: var(--app-bg);
+  --color-sidebar: var(--sidebar-bg);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-tonal: var(--tonal);
+  --color-tonal-text: var(--tonal-text);
+  --color-divider: var(--row-divider);
+  --color-input: var(--input-bg);
+  --color-input-border: var(--input-border);
 
-  --color-accent: var(--ll-accent);
-  --color-accent-hover: var(--ll-accent-hover);
-  --color-success: var(--ll-success);
-  --color-warning: var(--ll-warning);
-  --color-danger: var(--ll-danger);
-  --color-info: var(--ll-info);
-  --color-focus-ring: var(--ll-focus-ring);
+  --color-text: var(--text-main);
+  --color-text-muted: var(--text-muted);
+  --color-text-subtle: var(--text-subtle);
 
-  --color-chart-1: var(--ll-chart-1);
-  --color-chart-2: var(--ll-chart-2);
-  --color-chart-3: var(--ll-chart-3);
-  --color-chart-4: var(--ll-chart-4);
-  --color-chart-5: var(--ll-chart-5);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-focus-ring: var(--focus-ring);
 
-  --radius-sm: 0.375rem;
-  --radius-md: 0.625rem;
-  --radius-lg: 0.875rem;
+  --color-metric: var(--metric-bar);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-info-text: var(--info-text);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-text: var(--success-text);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-text: var(--warning-text);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-text: var(--danger-text);
+
+  --radius-btn: 0.625rem;
+  --radius-tile: 0.75rem;
+  --radius-card: 1rem;
+
+  --spacing-control: var(--control-height);
+
+  /* Pixels, as in viewportClass.ts: with rem a larger browser font would split the two. */
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+  --breakpoint-2xl: 1536px;
 }
 
-/* Light theme (desktop analysis default) */
-:root,
+/* Dark mode (default) */
+:root {
+  color-scheme: dark;
+
+  --app-bg: #121316;
+  --sidebar-bg: #16181c;
+  --surface-1: #1b1d22;
+  --surface-2: #252830;
+  --surface-3: #30343e;
+  --card-border: transparent;
+  --row-divider: rgba(255, 255, 255, 0.06);
+  --input-bg: #17191e;
+  --input-border: rgba(255, 255, 255, 0.11);
+
+  --text-main: #d5d9e2;
+  --text-muted: #8f95a3;
+  --text-subtle: #666c78;
+
+  --accent: #b8beca;
+  --accent-fg: #14161a;
+  --accent-soft: rgba(184, 190, 202, 0.14);
+  --focus-ring: #b8beca;
+
+  --metric-bar: #38bdf8;
+  --info: #38bdf8;
+  --info-soft: rgba(56, 189, 248, 0.14);
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.14);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+
+  /* Status colours as small text. Bright enough as they are on dark surfaces. */
+  --info-text: #38bdf8;
+  --success-text: #34d399;
+  --warning-text: #fbbf24;
+  --danger-text: #f87171;
+
+  --disabled-bg: #16181c;
+  --disabled-text: #666c78;
+
+  --card-shadow: none;
+
+  /* Fill of secondary buttons and badges: one step above the surface they are on. */
+  --tonal: var(--surface-2);
+  /* Quiet text on that fill. Muted text is too faint on surface-3. */
+  --tonal-text: var(--text-muted);
+  --control-height: 2.75rem;
+  /* How far a horizontal selector runs past the page column, to the screen edge. */
+  --bleed: 1rem;
+  /* Height of the fixed bottom tab bar, for what sticks above it. */
+  --bottom-nav: calc(3.5rem + env(safe-area-inset-bottom));
+}
+
 [data-theme="light"] {
   color-scheme: light;
 
-  --ll-bg: #f6f7f9;
-  --ll-surface: #ffffff;
-  --ll-surface-elevated: #eef1f5;
-  --ll-border: #d0d7e2;
-  --ll-text: #0f172a;
-  --ll-text-muted: #475569;
-  --ll-text-inverse: #ffffff;
+  --app-bg: #eaecf0;
+  --sidebar-bg: #f1f3f6;
+  --surface-1: #f6f7f9;
+  --surface-2: #e2e5eb;
+  --surface-3: #d3d7e0;
+  --row-divider: rgba(40, 44, 52, 0.07);
+  --input-bg: #eef0f4;
+  --input-border: rgba(40, 44, 52, 0.12);
 
-  --ll-accent: #1d4ed8;
-  --ll-accent-hover: #1e40af;
-  --ll-success: #166534;
-  --ll-warning: #92400e;
-  --ll-danger: #b91c1c;
-  --ll-info: #0369a1;
-  --ll-focus-ring: #2563eb;
-  --ll-disabled-bg: #c5cdd9;
-  --ll-disabled-border: #a9b4c4;
-  --ll-disabled-text: #475569;
+  --text-main: #323640;
+  /* The guidelines have #616775, which reaches only 4.49:1 on surface-2. */
+  --text-muted: #5e6472;
+  --text-subtle: #828998;
 
-  --ll-chart-1: #1d4ed8;
-  --ll-chart-2: #0f766e;
-  --ll-chart-3: #c2410c;
-  --ll-chart-4: #7e22ce;
-  --ll-chart-5: #be123c;
+  --accent: #454b58;
+  --accent-fg: #f4f5f7;
+  --accent-soft: rgba(69, 75, 88, 0.11);
+  --focus-ring: #454b58;
 
-  --ll-touch-min: 2.75rem;
+  --metric-bar: #0284c7;
+  --info: #0284c7;
+  --info-soft: rgba(2, 132, 199, 0.12);
+  --success: #059669;
+  --success-soft: rgba(5, 150, 105, 0.12);
+  --warning: #d97706;
+  --warning-soft: rgba(217, 119, 6, 0.13);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.11);
+
+  /* The status colours reach only about 3:1 as text here; these reach 4.5:1. */
+  --info-text: #075985;
+  --success-text: #03694c;
+  --warning-text: #92400e;
+  --danger-text: #a61b1b;
+
+  --disabled-bg: #cfd3dc;
+  --disabled-text: #6b7180;
+
+  --card-shadow: 0 2px 8px rgba(30, 34, 42, 0.04);
 }
 
-/* High-contrast gym dark theme */
-[data-theme="dark"] {
-  color-scheme: dark;
-
-  --ll-bg: #090b0f;
-  --ll-surface: #12161f;
-  --ll-surface-elevated: #1b2230;
-  --ll-border: #334155;
-  --ll-text: #f8fafc;
-  --ll-text-muted: #cbd5e1;
-  --ll-text-inverse: #090b0f;
-
-  --ll-accent: #60a5fa;
-  --ll-accent-hover: #93c5fd;
-  --ll-success: #4ade80;
-  --ll-warning: #fbbf24;
-  --ll-danger: #f87171;
-  --ll-info: #38bdf8;
-  --ll-focus-ring: #93c5fd;
-  --ll-disabled-bg: #05070a;
-  --ll-disabled-border: #1b2230;
-  --ll-disabled-text: #7c8798;
-
-  --ll-chart-1: #60a5fa;
-  --ll-chart-2: #34d399;
-  --ll-chart-3: #fb923c;
-  --ll-chart-4: #c084fc;
-  --ll-chart-5: #fb7185;
+@media (min-width: 640px) {
+  :root {
+    --bleed: 1.25rem;
+    --bottom-nav: 0px;
+  }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
+@media (min-width: 1024px) {
+  :root {
+    --bleed: 0px;
+  }
+}
 
-    --ll-bg: #090b0f;
-    --ll-surface: #12161f;
-    --ll-surface-elevated: #1b2230;
-    --ll-border: #334155;
-    --ll-text: #f8fafc;
-    --ll-text-muted: #cbd5e1;
-    --ll-text-inverse: #090b0f;
-
-    --ll-accent: #60a5fa;
-    --ll-accent-hover: #93c5fd;
-    --ll-success: #4ade80;
-    --ll-warning: #fbbf24;
-    --ll-danger: #f87171;
-    --ll-info: #38bdf8;
-    --ll-focus-ring: #93c5fd;
-    --ll-disabled-bg: #05070a;
-    --ll-disabled-border: #1b2230;
-    --ll-disabled-text: #7c8798;
-
-    --ll-chart-1: #60a5fa;
-    --ll-chart-2: #34d399;
-    --ll-chart-3: #fb923c;
-    --ll-chart-4: #c084fc;
-    --ll-chart-5: #fb7185;
+/* A mouse needs less height than a finger. */
+@media (min-width: 640px) and (pointer: fine) {
+  :root {
+    --control-height: 2.375rem;
   }
 }
 
 @layer base {
+  html {
+    /* Focused fields stay clear of the sticky bars. */
+    scroll-padding-block: 7rem;
+  }
+
+  @media (max-width: 639.98px) {
+    html {
+      scroll-padding-bottom: 11rem;
+    }
+  }
+
   html,
   body {
     margin: 0;
     min-height: 100%;
-    background-color: var(--color-bg);
-    color: var(--color-text);
+    background-color: var(--app-bg);
+    color: var(--text-main);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-focus-ring);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
 
@@ -148,20 +230,175 @@
   }
 }
 
+@layer components {
+  .card {
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card);
+    background-color: var(--surface-1);
+    box-shadow: var(--card-shadow);
+    color: var(--text-main);
+  }
+
+  .tile {
+    --tonal: var(--surface-3);
+    --tonal-text: var(--text-main);
+    border-radius: var(--radius-tile);
+    background-color: var(--surface-2);
+  }
+
+  /* Horizontal selector: the next item peeks in from the right, no arrows, no scrollbar. */
+  .peek-scroll {
+    display: flex;
+    gap: 0.625rem;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: var(--bleed);
+    padding-inline: var(--bleed);
+    scrollbar-width: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .peek-scroll {
+      scroll-behavior: smooth;
+    }
+  }
+
+  .peek-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .peek-item {
+    flex: 0 0 auto;
+    scroll-snap-align: start;
+    border-radius: 0.875rem;
+    background-color: var(--surface-1);
+    color: var(--text-main);
+    text-align: left;
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+
+  .peek-item:hover {
+    background-color: var(--surface-2);
+  }
+
+  .peek-item[aria-pressed="true"] {
+    background-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .peek-sub {
+    color: var(--text-muted);
+  }
+
+  .peek-problem {
+    color: var(--danger-text);
+  }
+
+  .peek-item[aria-pressed="true"] :is(.peek-sub, .peek-problem) {
+    color: inherit;
+  }
+
+  /*
+   * List with a detail panel. Narrow: the panel opens under its row. Desktop: the
+   * panel is the right column. One element either way, so a resize keeps what was
+   * typed. The last, flexible grid row takes the panel's extra height; without it
+   * a tall panel would stretch the rows.
+   */
+  .master-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .master-row:hover {
+    background-color: var(--surface-2);
+  }
+
+  .detail-panel {
+    --tonal: var(--surface-3);
+    --tonal-text: var(--text-main);
+    margin: 0 0.75rem 0.75rem;
+    border-radius: var(--radius-tile);
+    background-color: var(--surface-2);
+    padding: 1rem;
+  }
+
+  @media (min-width: 1024px) {
+    .master-detail {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
+      grid-template-rows: repeat(var(--rows), auto) 1fr;
+      column-gap: 1.5rem;
+      background-color: transparent;
+      box-shadow: none;
+    }
+
+    .master-detail > li {
+      display: contents;
+    }
+
+    .master-detail .master-row {
+      grid-column: 1;
+      background-color: var(--surface-1);
+    }
+
+    .master-detail > li + li > .master-row {
+      border-top: 1px solid var(--row-divider);
+    }
+
+    .master-detail .master-row:hover {
+      background-color: var(--surface-2);
+    }
+
+    .master-detail .master-row.is-open {
+      --text-muted: var(--text-main);
+      background-color: var(--surface-3);
+    }
+
+    .master-detail > li:first-child > .master-row {
+      border-top-left-radius: var(--radius-card);
+      border-top-right-radius: var(--radius-card);
+    }
+
+    .master-detail > li:last-child > .master-row {
+      border-bottom-right-radius: var(--radius-card);
+      border-bottom-left-radius: var(--radius-card);
+    }
+
+    .master-detail .detail-panel {
+      --tonal: var(--surface-2);
+      --tonal-text: var(--text-muted);
+      position: sticky;
+      top: 1.5rem;
+      grid-column: 2;
+      grid-row: 1 / -1;
+      align-self: start;
+      max-height: calc(100dvh - 3rem);
+      overflow-y: auto;
+      margin: 0;
+      border-radius: var(--radius-card);
+      background-color: var(--surface-1);
+      padding: 1.25rem;
+      box-shadow: var(--card-shadow);
+    }
+  }
+}
+
 /* Outside the layers, so that these win over utility classes. */
 
 /* Darker than any button that works, instead of faded. */
 button:disabled {
-  border-color: var(--ll-disabled-border);
-  background-color: var(--ll-disabled-bg);
-  color: var(--ll-disabled-text);
+  background-color: var(--disabled-bg);
+  color: var(--disabled-text);
   cursor: not-allowed;
   opacity: 1;
 }
 
-/* One border at a time: blue while the field is being edited, red again after. */
-:is(input:not([type="checkbox"]), select)[aria-invalid="true"]:focus {
-  border-color: var(--color-focus-ring);
+/* One border at a time: the accent while the field is being edited, red again after. */
+:is(input:not([type="checkbox"]), select):focus {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px var(--accent-soft);
   /* Transparent, not none: forced-colors mode still draws it. */
   outline-color: transparent;
 }

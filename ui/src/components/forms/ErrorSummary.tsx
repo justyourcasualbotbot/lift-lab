@@ -1,5 +1,6 @@
 import type { ReactElement, Ref } from "react";
 import { SECONDARY_BUTTON_CLASS } from "@/components/forms/classes";
+import { Notice } from "@/components/ui/Notice";
 
 export interface ErrorSummaryItem {
   readonly message: string;
@@ -15,10 +16,19 @@ export interface ErrorSummaryProps {
   readonly requestId?: string | undefined;
   readonly testId?: string | undefined;
   readonly onDismiss?: (() => void) | undefined;
+  /** Called before a control gets focus, to show the panel it is in. */
+  readonly onReveal?: ((targetId: string) => void) | undefined;
 }
 
 export function focusControl(targetId: string): boolean {
-  const target = document.getElementById(targetId);
+  let target = document.getElementById(targetId);
+  // An exercise cannot be picked before its muscle group: go to the field that opens it.
+  if (target?.matches(":disabled")) {
+    target =
+      target
+        .closest("li, form")
+        ?.querySelector<HTMLElement>("select:not(:disabled), input:not(:disabled)") ?? null;
+  }
   if (target === null) {
     return false;
   }
@@ -36,16 +46,11 @@ export function ErrorSummary({
   requestId,
   testId,
   onDismiss,
+  onReveal,
 }: ErrorSummaryProps): ReactElement {
   return (
-    <div
-      ref={ref}
-      role="alert"
-      tabIndex={-1}
-      data-testid={testId}
-      className="rounded-lg border-2 border-danger bg-surface p-3.5 text-sm text-text"
-    >
-      <p className="font-bold text-danger">{title}</p>
+    <Notice ref={ref} role="alert" tone="danger" testId={testId}>
+      <p className="font-bold text-danger-text">{title}</p>
       {detail !== undefined ? <p className="mt-1 break-words">{detail}</p> : null}
       {items.length > 0 ? (
         <ul className="mt-1.5 flex flex-col">
@@ -57,15 +62,16 @@ export function ErrorSummary({
                   onClick={(event) => {
                     event.preventDefault();
                     if (item.targetId !== undefined) {
+                      onReveal?.(item.targetId);
                       focusControl(item.targetId);
                     }
                   }}
-                  className="inline-flex min-h-11 items-center break-words text-danger underline"
+                  className="inline-flex min-h-control items-center break-words text-danger-text underline"
                 >
                   {item.message}
                 </a>
               ) : (
-                <span className="inline-flex min-h-11 items-center break-words">
+                <span className="inline-flex min-h-control items-center break-words">
                   {item.message}
                 </span>
               )}
@@ -81,6 +87,6 @@ export function ErrorSummary({
           Dismiss
         </button>
       ) : null}
-    </div>
+    </Notice>
   );
 }

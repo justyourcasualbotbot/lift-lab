@@ -146,13 +146,13 @@ describe("watchServerConnection", () => {
   });
 });
 
-describe("checks that are cut off", () => {
-  /** A request that ends only when it is aborted. */
-  const hang = (_input: unknown, init?: RequestInit) =>
-    new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(new DOMException("", "AbortError")));
-    });
+/** A request that ends only when it is aborted. */
+const hang = (_input: unknown, init?: RequestInit) =>
+  new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(new DOMException("", "AbortError")));
+  });
 
+describe("checks that are cut off", () => {
   it("starts afresh after sleep, without calling the server offline", async () => {
     stop = watchServerConnection(() => {});
     await vi.advanceTimersByTimeAsync(0);
@@ -208,6 +208,8 @@ describe("checks that are cut off", () => {
 describe("what the user sees", () => {
   it("shows offline with a red dot until the server answers", async () => {
     vi.useRealTimers();
+    // The overview loads the programs; any answer would count as "online".
+    fetchMock.mockImplementation(hang);
     window.scrollTo = () => {};
     const rootRoute = createRootRoute({ component: RootShellLayout });
     const router = createRouter({

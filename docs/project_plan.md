@@ -598,12 +598,25 @@
 
 ---
 
+## Stage 2.U — UI Overhaul & Design System *(blocking gate, inserted `2026-12-30`)*
+
+- **Stage ID:** `2.U` *(lead priority: goes before every other open task, also before Gate 4A of Stage `2.1`)*
+- **Goal:** Bring the existing pages in line with the new design system on all three layouts.
+- **Source of truth, for this stage and for every later page and component:** `docs/ui-blueprints/lift_lab_ui_guidelines.md` (rules, tokens, layout matrix, checklist) and the three mockups beside it (`lift_lab_mobile_mockups.html`, `lift_lab_split_vertical_mockups.html`, `lift_lab_desktop_mockups.html`). The debugger toolbar in the mockups is never built into the app.
+- **Layouts:** mobile below `640px`, split `640–1023px`, desktop from `1024px`. The guidelines leave `821–1023px` open; it uses the split layout. These replace the layout column of the D22 classes; the D22 sizes stay the sizes to test.
+- **Delivers:** `Mono + Accents` tokens (`ui/src/styles/tokens.css`), shared pieces (`ui/src/components/ui/*`, `ui/src/components/shell/*`), new shell, Overview, Programs, Registry, Create Program (own route `/programs/new`), and layout tests.
+- **Rules that hold beside the guidelines:** WCAG AA text contrast (status colours have a darker `*-text` variant in the light theme), 44px targets for touch, 16px inputs on phones, unsaved input survives a layout change.
+- **Filled later:** the Overview shows weekly sets and recent sessions as empty until workouts exist. Task `2.2.2` fills both, and the next training day, from the downloaded data (`LOGGED_SETS`, `RecentSessionsCard`, and `firstDay` in `ui/src/routes/index.tsx`).
+- **Gate:** Gates 1–3 for `ui/` and an independent review, then **the lead's explicit sign-off**. Nothing after this stage starts before that.
+
+---
+
 ## Stage 2.2 — Offline Phone State Machines & Dexie Sync Engine
 
 - **Stage ID:** `2.2`
 - **Goal:** Implement the pure TypeScript execution state machines (focus-lock accordion, unified superset pointer, single-button Rest/Rep timer, read-only history lookback) and the Dexie offline storage/sync engine.
 - **Delivers:** Pure unit-tested FSM modules, Dexie schema v2 (hydration cache + append-only UUIDv7 queue + metadata delta queue), and `/sync` route.
-- **Depends on:** `2.1.1`.
+- **Depends on:** `2.1.1`, `2.U` *(lead sign-off)*.
 - **Stage context:**
   - **Focus-Lock Invariant:** `count(ActiveExpanded) <= 1` always. Final keystroke on the last set **never** auto-collapses a card; collapse requires explicit `"Complete Exercise"` or opening another card. `CompletedCollapsed` cards are always re-openable.
   - **Superset Invariant:** Linked slots sharing `superset_group_id` occupy one unified card with an alternating active slot pointer (`A1 → B1 → A2 → B2`).
@@ -635,11 +648,12 @@
 - **Context:** Runs in parallel with `2.2.1`. Uses optimistic-local persistence and exposes hydration readiness status (`hydration_epoch`, pending queue count, last synced timestamp).
 - **Inputs:** `2.1.1`, `1.3.1`.
 - **Outputs:** `ui/src/storage/db.ts`, `ui/src/sync/syncEngine.ts`, `ui/src/stores/workoutStore.ts`, `ui/src/routes/sync.tsx`, `ui/tests/sync_engine.test.ts`.
-- **Files touched:** `ui/src/storage/db.ts`, `ui/src/sync/syncEngine.ts`, `ui/src/stores/workoutStore.ts`, `ui/src/routes/sync.tsx`, `ui/tests/sync_engine.test.ts`.
+- **Files touched:** `ui/src/storage/db.ts`, `ui/src/sync/syncEngine.ts`, `ui/src/stores/workoutStore.ts`, `ui/src/routes/sync.tsx`, `ui/src/routes/index.tsx`, `ui/tests/sync_engine.test.ts`.
 - **Steps:**
   1. Extend `ui/src/storage/db.ts` (v2) with hydration tables (`cachedWorkouts`, `cachedRegistry`, `cachedProfiles`, `cachedPinnedNotes`, `cachedHistory`, `cachedBalance`) and append-only `pendingSessions`, `pendingAdjustments`, `pendingMetadataDeltas`.
   2. Implement `syncEngine.ts` (upload pending bundles → mark items by result → pull fresh hydration snapshot → delete stored items only after that succeeds; keep `rejected` items visible with their reason; handle `4xx`, `413`, and `5xx` as the Stage `2.1` contract says) with the next day computed from `next_split_day_id` plus newer local records, and `workoutStore.ts`.
-  3. Build `/sync` route (4 UX states, manual `"Sync Now"` + auto-sync on online event) and Vitest L1 durability/failure tests.
+  3. Fill the Overview from the downloaded data: next training day, sets per day of the last 7 days, and recent sessions (Stage `2.U`).
+  4. Build `/sync` route (4 UX states, manual `"Sync Now"` + auto-sync on online event) and Vitest L1 durability/failure tests.
 - **Tests:** `scripts/lint_ui.sh && scripts/test_ui.sh unit`.
 - **Depends on:** `2.1.1`, `1.3.1`.
 - **Handoff note:** Write `tmp/handoff/2.2.2.md` with Dexie table names and `workoutStore` action signatures.
@@ -653,7 +667,7 @@
 - **Delivers:** Complete `/workout/today` UI, Playwright Airplane-Mode mobile E2E + visual/storage/network budget suite, and `tests/stage_2_3_user_test.md` (**Gym-Ready Milestone**).
 - **Depends on:** `2.2`, `2.1.3`.
 - **Stage context:**
-  - Active D22 display classes (`testing_spec.md` §3.4.1): **Class 4** `Primary`; **Classes 1** (cap `2560px`), **2, 3a, 3b, 5** `Supported`. Visual reference: `docs/ui-blueprints/workout-today/` (and `/sync`) locked via `/ui-design-blueprint` ahead of `2.3.1`.
+  - Active D22 display classes (`testing_spec.md` §3.4.1): **Class 4** `Primary`; **Classes 1** (cap `2560px`), **2, 3a, 3b, 5** `Supported`. Design system: `docs/ui-blueprints/lift_lab_ui_guidelines.md`. Visual reference: `docs/ui-blueprints/workout-today/` (and `/sync`) locked via `/ui-design-blueprint` ahead of `2.3.1`.
   - All primary coarse-pointer controls enforce `≥ 44×44 px` touch targets (`≥ 8 px` spacing), `≥ 16 px` inputs, zero hover-only actions/tooltips, `100dvh`, `env(safe-area-inset-*)`, `overscroll-behavior: contain` on drawers/sheets, `scrollbar-gutter: stable`, `scroll-padding`, Class 5 (`<=500px`) secondary-bar unsticking, and WCAG 2.2 AA contrast in both Light and Dark themes (high-contrast dark gym mode primary). `shell/` owns viewport-class macro layout & transitions; workout views adapt via `@container` + design tokens with viewport-safe Tier-2 clamping.
   - Horizontal swipe between Today and `History[-1..-X]` uses **native CSS Scroll-Snap** (`scroll-snap-type: x mandatory`) with single-pointer Prev/Next buttons + keyboard alternatives (`WCAG 2.5.7`); read-only history cards carry distinct tinted visual framing, `Cycle Phase` badge, date-bound `SessionLogNote`, and a sticky one-tap `"Back to Today"` pill.
   - Inline single-row set entry supports standard sets, giant-set pool counter, myorep-match target tracker, and sequential inline intensifier clusters (`dropset`, `myorep`, `long_length_partial`) with failure-rep marker and follow-up drop/rep target.

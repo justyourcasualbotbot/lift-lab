@@ -1,0 +1,1364 @@
+<!DOCTYPE html>
+<html lang="en" data-direction="mono-accent" data-mode="dark" data-btn-style="soft" data-carousel-style="wise">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lift Lab — Split Screen (V3 Vertical) UI Concepts</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap');
+
+    :root {
+      --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    }
+
+    /* =====================================================================
+       THEME 1: MONOCHROME + KEY ACCENTS (Color ONLY on status & metrics)
+       ===================================================================== */
+    [data-direction="mono-accent"][data-mode="dark"] {
+      --app-bg: #121316;
+      --bar-bg: #16181c;
+      --surface-1: #1b1d22;
+      --surface-2: #252830;
+      --surface-3: #30343e;
+      --card-border: transparent;
+      --row-divider: rgba(255, 255, 255, 0.06);
+      --input-bg: #17191e;
+      --input-border: rgba(255, 255, 255, 0.11);
+      --text-main: #d5d9e2;
+      --text-muted: #8f95a3;
+      --text-subtle: #666c78;
+      --accent: #b8beca;
+      --accent-soft: rgba(184, 190, 202, 0.14);
+      --accent-text: #d5d9e2;
+      --accent-fg: #14161a;
+      --metric-bar: #38bdf8;
+      --success: #34d399;
+      --success-soft: rgba(52, 211, 153, 0.15);
+      --warning: #fbbf24;
+      --warning-soft: rgba(251, 191, 36, 0.15);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.15);
+      --info: #38bdf8;
+      --info-soft: rgba(56, 189, 248, 0.15);
+      --card-radius: 16px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: none;
+      --btn-sec-bg: #272b33;
+      --btn-sec-border: transparent;
+    }
+
+    [data-direction="mono-accent"][data-mode="light"] {
+      --app-bg: #eaecf0;
+      --bar-bg: #f1f3f6;
+      --surface-1: #f6f7f9;
+      --surface-2: #e2e5eb;
+      --surface-3: #d3d7e0;
+      --card-border: transparent;
+      --row-divider: rgba(40, 44, 52, 0.07);
+      --input-bg: #eef0f4;
+      --input-border: rgba(40, 44, 52, 0.12);
+      --text-main: #323640;
+      --text-muted: #616775;
+      --text-subtle: #828998;
+      --accent: #454b58;
+      --accent-soft: rgba(69, 75, 88, 0.11);
+      --accent-text: #323640;
+      --accent-fg: #f4f5f7;
+      --metric-bar: #0284c7;
+      --success: #059669;
+      --success-soft: rgba(5, 150, 105, 0.12);
+      --warning: #d97706;
+      --warning-soft: rgba(217, 119, 6, 0.13);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.11);
+      --info: #0284c7;
+      --info-soft: rgba(2, 132, 199, 0.12);
+      --card-radius: 16px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: 0 2px 8px rgba(30, 34, 42, 0.04);
+      --btn-sec-bg: #dfe3ea;
+      --btn-sec-border: transparent;
+    }
+
+    /* =====================================================================
+       THEME 2: MONOCHROME (Pure Softened Matte)
+       ===================================================================== */
+    [data-direction="monochrome"][data-mode="dark"] {
+      --app-bg: #121316;
+      --bar-bg: #16181c;
+      --surface-1: #1b1d22;
+      --surface-2: #252830;
+      --surface-3: #30343e;
+      --card-border: transparent;
+      --row-divider: rgba(255, 255, 255, 0.06);
+      --input-bg: #17191e;
+      --input-border: rgba(255, 255, 255, 0.11);
+      --text-main: #d5d9e2;
+      --text-muted: #8f95a3;
+      --text-subtle: #666c78;
+      --accent: #b8beca;
+      --accent-soft: rgba(184, 190, 202, 0.14);
+      --accent-text: #d5d9e2;
+      --accent-fg: #14161a;
+      --metric-bar: #b8beca;
+      --success: #b4bcc8;
+      --success-soft: rgba(180, 188, 200, 0.13);
+      --warning: #9fa7b5;
+      --warning-soft: rgba(159, 167, 181, 0.11);
+      --danger: #e07a7a;
+      --danger-soft: rgba(224, 122, 122, 0.14);
+      --info: #8f95a3;
+      --info-soft: rgba(143, 149, 163, 0.11);
+      --card-radius: 16px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: none;
+      --btn-sec-bg: #272b33;
+      --btn-sec-border: transparent;
+    }
+
+    [data-direction="monochrome"][data-mode="light"] {
+      --app-bg: #eaecf0;
+      --bar-bg: #f1f3f6;
+      --surface-1: #f6f7f9;
+      --surface-2: #e2e5eb;
+      --surface-3: #d3d7e0;
+      --card-border: transparent;
+      --row-divider: rgba(40, 44, 52, 0.07);
+      --input-bg: #eef0f4;
+      --input-border: rgba(40, 44, 52, 0.12);
+      --text-main: #323640;
+      --text-muted: #616775;
+      --text-subtle: #828998;
+      --accent: #454b58;
+      --accent-soft: rgba(69, 75, 88, 0.11);
+      --accent-text: #323640;
+      --accent-fg: #f4f5f7;
+      --metric-bar: #454b58;
+      --success: #4a505e;
+      --success-soft: rgba(74, 80, 94, 0.11);
+      --warning: #646b7a;
+      --warning-soft: rgba(100, 107, 122, 0.10);
+      --danger: #c84b4b;
+      --danger-soft: rgba(200, 75, 75, 0.11);
+      --info: #687080;
+      --info-soft: rgba(104, 112, 128, 0.10);
+      --card-radius: 16px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: 0 2px 8px rgba(30, 34, 42, 0.04);
+      --btn-sec-bg: #dfe3ea;
+      --btn-sec-border: transparent;
+    }
+
+    /* =====================================================================
+       THEME 3: TONAL OBSIDIAN
+       ===================================================================== */
+    [data-direction="obsidian"][data-mode="dark"] {
+      --app-bg: #080a0f;
+      --bar-bg: #0e121b;
+      --surface-1: #121620;
+      --surface-2: #1b2232;
+      --surface-3: #252f44;
+      --card-border: transparent;
+      --row-divider: rgba(255, 255, 255, 0.05);
+      --input-bg: #151a26;
+      --input-border: rgba(148, 163, 184, 0.18);
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-subtle: #64748b;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --accent-text: #93c5fd;
+      --accent-fg: #ffffff;
+      --metric-bar: #3b82f6;
+      --success: #34d399;
+      --success-soft: rgba(52, 211, 153, 0.15);
+      --warning: #fbbf24;
+      --warning-soft: rgba(251, 191, 36, 0.15);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.14);
+      --info: #38bdf8;
+      --info-soft: rgba(56, 189, 248, 0.15);
+      --card-radius: 16px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+      --btn-sec-bg: #1f2738;
+      --btn-sec-border: transparent;
+    }
+
+    [data-direction="obsidian"][data-mode="light"] {
+      --app-bg: #f1f4f9;
+      --bar-bg: #f8fafc;
+      --surface-1: #ffffff;
+      --surface-2: #eef2f7;
+      --surface-3: #e2e8f0;
+      --card-border: transparent;
+      --row-divider: rgba(15, 23, 42, 0.06);
+      --input-bg: #eef2f7;
+      --input-border: transparent;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.12);
+      --accent-text: #1d4ed8;
+      --accent-fg: #ffffff;
+      --metric-bar: #2563eb;
+      --success: #059669;
+      --success-soft: rgba(5, 150, 105, 0.12);
+      --warning: #d97706;
+      --warning-soft: rgba(217, 119, 6, 0.13);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.11);
+      --info: #0284c7;
+      --info-soft: rgba(2, 132, 199, 0.12);
+      --card-radius: 16px;
+      --btn-radius: 12px;
+      --pill-radius: 999px;
+      --card-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+      --btn-sec-bg: #e8eef6;
+      --btn-sec-border: transparent;
+    }
+
+    /* =====================================================================
+       THEME 4: TACTILE GYM
+       ===================================================================== */
+    [data-direction="tactile"][data-mode="dark"] {
+      --app-bg: #0c0d10;
+      --bar-bg: #111318;
+      --surface-1: #16181d;
+      --surface-2: #21242c;
+      --surface-3: #2b2f3a;
+      --card-border: rgba(255, 255, 255, 0.05);
+      --row-divider: rgba(255, 255, 255, 0.07);
+      --input-bg: #121419;
+      --input-border: rgba(255, 255, 255, 0.12);
+      --text-main: #fafafa;
+      --text-muted: #a1a1aa;
+      --text-subtle: #71717a;
+      --accent: #f59e0b;
+      --accent-soft: rgba(245, 158, 11, 0.16);
+      --accent-text: #fcd34d;
+      --accent-fg: #0c0d10;
+      --metric-bar: #f59e0b;
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.15);
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.16);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.15);
+      --info: #38bdf8;
+      --info-soft: rgba(56, 189, 248, 0.15);
+      --card-radius: 14px;
+      --btn-radius: 10px;
+      --pill-radius: 8px;
+      --card-shadow: none;
+      --btn-sec-bg: #262a33;
+      --btn-sec-border: transparent;
+    }
+
+    [data-direction="tactile"][data-mode="light"] {
+      --app-bg: #f4f4f5;
+      --bar-bg: #fafafa;
+      --surface-1: #ffffff;
+      --surface-2: #f0f0f2;
+      --surface-3: #e4e4e7;
+      --card-border: rgba(24, 24, 27, 0.07);
+      --row-divider: rgba(24, 24, 27, 0.08);
+      --input-bg: #ffffff;
+      --input-border: rgba(24, 24, 27, 0.16);
+      --text-main: #18181b;
+      --text-muted: #52525b;
+      --text-subtle: #71717a;
+      --accent: #d97706;
+      --accent-soft: rgba(217, 119, 6, 0.13);
+      --accent-text: #b45309;
+      --accent-fg: #ffffff;
+      --metric-bar: #d97706;
+      --success: #16a34a;
+      --success-soft: rgba(22, 163, 74, 0.12);
+      --warning: #d97706;
+      --warning-soft: rgba(217, 119, 6, 0.13);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.12);
+      --info: #0284c7;
+      --info-soft: rgba(2, 132, 199, 0.12);
+      --card-radius: 14px;
+      --btn-radius: 10px;
+      --pill-radius: 8px;
+      --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+      --btn-sec-bg: #e4e4e7;
+      --btn-sec-border: transparent;
+    }
+
+    /* =====================================================================
+       THEME 5: CRISP MODULAR
+       ===================================================================== */
+    [data-direction="modular"][data-mode="dark"] {
+      --app-bg: #0b1017;
+      --bar-bg: #0e141e;
+      --surface-1: #0f1621;
+      --surface-2: #182232;
+      --surface-3: #223047;
+      --card-border: rgba(148, 163, 184, 0.12);
+      --row-divider: rgba(148, 163, 184, 0.10);
+      --input-bg: #0f1621;
+      --input-border: rgba(148, 163, 184, 0.24);
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-subtle: #64748b;
+      --accent: #14b8a6;
+      --accent-soft: rgba(20, 184, 166, 0.15);
+      --accent-text: #5eead4;
+      --accent-fg: #042f2e;
+      --metric-bar: #14b8a6;
+      --success: #34d399;
+      --success-soft: rgba(52, 211, 153, 0.14);
+      --warning: #fbbf24;
+      --warning-soft: rgba(251, 191, 36, 0.14);
+      --danger: #fb7185;
+      --danger-soft: rgba(251, 113, 133, 0.14);
+      --info: #38bdf8;
+      --info-soft: rgba(56, 189, 248, 0.14);
+      --card-radius: 12px;
+      --btn-radius: 999px;
+      --pill-radius: 999px;
+      --card-shadow: none;
+      --btn-sec-bg: transparent;
+      --btn-sec-border: rgba(148, 163, 184, 0.25);
+    }
+
+    [data-direction="modular"][data-mode="light"] {
+      --app-bg: #ffffff;
+      --bar-bg: #f8fafc;
+      --surface-1: #f8fafc;
+      --surface-2: #f1f5f9;
+      --surface-3: #e2e8f0;
+      --card-border: rgba(15, 23, 42, 0.08);
+      --row-divider: rgba(15, 23, 42, 0.08);
+      --input-bg: #f8fafc;
+      --input-border: rgba(15, 23, 42, 0.18);
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --accent: #0d9488;
+      --accent-soft: rgba(13, 148, 136, 0.11);
+      --accent-text: #0f766e;
+      --accent-fg: #ffffff;
+      --metric-bar: #0d9488;
+      --success: #059669;
+      --success-soft: rgba(5, 150, 105, 0.12);
+      --warning: #d97706;
+      --warning-soft: rgba(217, 119, 6, 0.12);
+      --danger: #e11d48;
+      --danger-soft: rgba(225, 29, 72, 0.11);
+      --info: #0284c7;
+      --info-soft: rgba(2, 132, 199, 0.12);
+      --card-radius: 12px;
+      --btn-radius: 999px;
+      --pill-radius: 999px;
+      --card-shadow: none;
+      --btn-sec-bg: transparent;
+      --btn-sec-border: rgba(15, 23, 42, 0.18);
+    }
+
+    /* =====================================================================
+       BUTTON STYLE OVERRIDES
+       ===================================================================== */
+    [data-btn-style="soft"] .ll-btn-primary,
+    [data-btn-style="soft"] .ll-btn-tonal,
+    [data-btn-style="soft"] .ll-btn-accent-soft {
+      border-radius: 12px; box-shadow: none; text-transform: none; letter-spacing: 0;
+    }
+    [data-btn-style="pill"] .ll-btn-primary,
+    [data-btn-style="pill"] .ll-btn-tonal,
+    [data-btn-style="pill"] .ll-btn-accent-soft,
+    [data-btn-style="pill"] .ll-segment-track,
+    [data-btn-style="pill"] .ll-segment-btn {
+      border-radius: 999px; box-shadow: none; text-transform: none; letter-spacing: 0;
+    }
+    [data-btn-style="sharp"] .ll-btn-primary,
+    [data-btn-style="sharp"] .ll-btn-tonal,
+    [data-btn-style="sharp"] .ll-btn-accent-soft,
+    [data-btn-style="sharp"] .ll-segment-track,
+    [data-btn-style="sharp"] .ll-segment-btn {
+      border-radius: 4px; text-transform: uppercase; letter-spacing: 0.05em; font-size: 11px;
+    }
+    [data-btn-style="tactile"] .ll-btn-primary {
+      border-radius: 12px; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    [data-btn-style="tactile"] .ll-btn-tonal {
+      border-radius: 12px; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    }
+    [data-btn-style="outlined"] .ll-btn-primary {
+      border-radius: 10px; background-color: var(--accent-soft); color: var(--accent-text); border: 1.5px solid var(--accent);
+    }
+    [data-btn-style="outlined"] .ll-btn-tonal {
+      border-radius: 10px; background-color: transparent; border: 1px solid var(--input-border);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      font-family: var(--font-sans);
+      background-color: #06080d;
+      color: #f1f5f9;
+      margin: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    /* V3 Split-Screen Vertical Window Frame */
+    .split-frame {
+      width: 100%;
+      max-width: 720px;
+      min-height: 820px;
+      background-color: var(--app-bg);
+      color: var(--text-main);
+      border-radius: 22px;
+      border: 4px solid #1e2433;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: max-width 0.25s ease, background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .ll-topbar {
+      background-color: var(--bar-bg);
+      border-bottom: 1px solid var(--row-divider);
+    }
+
+    .ll-top-tab {
+      color: var(--text-muted);
+      background-color: transparent;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .ll-top-tab:hover:not(.active) {
+      background-color: var(--surface-2);
+      color: var(--text-main);
+    }
+    .ll-top-tab.active {
+      background-color: var(--accent);
+      color: var(--accent-fg);
+      font-weight: 600;
+    }
+
+    .ll-card {
+      background-color: var(--surface-1);
+      border: 1px solid var(--card-border);
+      border-radius: var(--card-radius);
+      box-shadow: var(--card-shadow);
+    }
+    .ll-surface-2 {
+      background-color: var(--surface-2);
+      border-radius: calc(var(--card-radius) - 4px);
+    }
+
+    .ll-btn-primary {
+      background-color: var(--accent);
+      color: var(--accent-fg);
+      border: 1px solid transparent;
+      border-radius: var(--btn-radius);
+      font-weight: 600;
+      transition: opacity 0.15s ease, transform 0.12s ease;
+    }
+    .ll-btn-primary:hover { opacity: 0.92; }
+
+    .ll-btn-tonal {
+      background-color: var(--btn-sec-bg);
+      color: var(--text-main);
+      border: 1px solid var(--btn-sec-border);
+      border-radius: var(--btn-radius);
+      font-weight: 600;
+      transition: opacity 0.15s ease;
+    }
+    .ll-btn-tonal:hover { opacity: 0.9; }
+
+    .ll-input {
+      background-color: var(--input-bg);
+      color: var(--text-main);
+      border: 1px solid var(--input-border);
+      border-radius: 10px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .ll-input::placeholder { color: var(--text-subtle); }
+    .ll-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    .ll-input-error {
+      border-color: var(--danger) !important;
+      box-shadow: 0 0 0 3px var(--danger-soft);
+    }
+
+    .ll-divider { border-top: 1px solid var(--row-divider); }
+
+    .ll-segment-track {
+      background-color: var(--surface-2);
+      border-radius: 10px;
+      padding: 3px;
+    }
+    .ll-segment-btn {
+      border-radius: 7px;
+      color: var(--text-muted);
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    .ll-segment-btn.active {
+      background-color: var(--accent);
+      color: var(--accent-fg);
+    }
+
+    .ll-switch {
+      width: 40px; height: 22px; border-radius: 999px;
+      background-color: var(--surface-3); position: relative;
+      transition: background-color 0.18s ease; flex-shrink: 0;
+    }
+    .ll-switch.on { background-color: var(--accent); }
+    .ll-switch::after {
+      content: ""; position: absolute; top: 3px; left: 3px;
+      width: 16px; height: 16px; border-radius: 999px; background-color: #ffffff;
+      transition: transform 0.18s ease;
+    }
+    .ll-switch.on::after { transform: translateX(18px); }
+
+    /* Edge-Peek Carousel (Full-bleed inside 720px Split Window) */
+    .peek-wrap {
+      position: relative;
+      margin-left: -20px;
+      margin-right: -20px;
+    }
+    .peek-scroll {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scroll-behavior: smooth;
+      padding: 2px 28px 4px 20px;
+      cursor: grab;
+      user-select: none;
+    }
+    .peek-scroll::-webkit-scrollbar { display: none; }
+    .peek-scroll { -ms-overflow-style: none; scrollbar-width: none; }
+
+    .peek-item {
+      scroll-snap-align: start;
+      flex: 0 0 auto;
+      background-color: var(--surface-1);
+      color: var(--text-main);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      text-align: left;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .peek-item:hover:not(.active) { background-color: var(--surface-2); }
+    .peek-item.active { background-color: var(--accent); color: var(--accent-fg); border-color: transparent; }
+    .peek-item .peek-sub { color: var(--text-muted); }
+    .peek-item.active .peek-sub { color: var(--accent-fg); opacity: 0.78; }
+
+    .peek-fade {
+      pointer-events: none;
+      position: absolute;
+      top: 0; right: 0; bottom: 0;
+      width: 32px;
+      background: linear-gradient(to left, var(--app-bg) 10%, transparent 100%);
+    }
+
+    [data-carousel-style="wise"] .peek-item { width: 176px; padding: 11px 14px; }
+    [data-carousel-style="pills"] .peek-item {
+      border-radius: 999px; padding: 8px 16px; display: inline-flex; align-items: center; gap: 8px; width: auto;
+    }
+    [data-carousel-style="pills"] .peek-kicker { display: none; }
+    [data-carousel-style="pills"] .peek-sub { margin-top: 0 !important; }
+    [data-carousel-style="tabs"] .peek-scroll { gap: 4px; border-bottom: 1px solid var(--row-divider); padding-bottom: 0; }
+    [data-carousel-style="tabs"] .peek-item {
+      background-color: transparent !important; border: none; border-bottom: 2px solid transparent;
+      border-radius: 0; padding: 8px 16px 10px; min-width: 128px; color: var(--text-muted);
+    }
+    [data-carousel-style="tabs"] .peek-item.active { color: var(--text-main); border-bottom-color: var(--accent); }
+    [data-carousel-style="tabs"] .peek-item.active .peek-sub { color: var(--text-muted); opacity: 1; }
+    [data-carousel-style="tabs"] .peek-kicker { display: none; }
+    [data-carousel-style="tiles"] .peek-item {
+      width: 172px; min-height: 82px; padding: 13px 14px; border-radius: 16px;
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+  </style>
+</head>
+<body class="min-h-screen pb-14">
+  <!-- Top Workbench Debugger -->
+  <header class="sticky top-0 z-40 border-b border-slate-800/80 bg-[#080b12]/95 backdrop-blur-md">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-slate-800 text-slate-200 flex items-center justify-center font-bold text-sm">LL</div>
+        <div>
+          <h1 class="text-sm sm:text-base font-semibold text-white leading-tight">Lift Lab · Split Screen (V3 Vertical)</h1>
+          <p class="text-xs text-slate-400">Half-screen / portrait desktop window · compact top bar + 2-column vertical rhythm</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="inline-flex rounded-lg bg-slate-900 p-1">
+          <button data-width="640" class="width-btn px-2.5 py-1 text-xs font-semibold rounded-md text-slate-300 hover:text-white transition" type="button">640px</button>
+          <button data-width="720" class="width-btn px-2.5 py-1 text-xs font-semibold rounded-md bg-blue-600 text-white transition" type="button">720px</button>
+          <button data-width="820" class="width-btn px-2.5 py-1 text-xs font-semibold rounded-md text-slate-300 hover:text-white transition" type="button">820px</button>
+        </div>
+        <button id="toggle-mode" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 transition" type="button">
+          ☀ Light Preview
+        </button>
+      </div>
+    </div>
+
+    <!-- Theme / Buttons / Carousel Strip -->
+    <div class="border-t border-slate-800/60 bg-[#0b0f18]">
+      <div class="max-w-6xl mx-auto px-4 py-2.5 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400 mr-1">Theme:</span>
+            <button data-dir="mono-accent" class="dir-btn px-3 py-1 rounded-full text-xs font-semibold bg-white text-black transition" type="button">Mono + Accents</button>
+            <button data-dir="monochrome" class="dir-btn px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Monochrome</button>
+            <button data-dir="obsidian" class="dir-btn px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Tonal Obsidian</button>
+            <button data-dir="tactile" class="dir-btn px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Tactile Gym</button>
+            <button data-dir="modular" class="dir-btn px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Crisp Modular</button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">Buttons:</span>
+            <button data-bstyle="soft" class="bstyle-btn px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white transition" type="button">Soft</button>
+            <button data-bstyle="pill" class="bstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Pill</button>
+            <button data-bstyle="sharp" class="bstyle-btn px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Sharp</button>
+            <button data-bstyle="tactile" class="bstyle-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Tactile 3D</button>
+            <button data-bstyle="outlined" class="bstyle-btn px-2.5 py-1 rounded-md text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Soft Outline</button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/50">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400 mr-1">Carousel:</span>
+            <button data-cstyle="wise" class="cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-600 text-white transition" type="button">Wise Cards</button>
+            <button data-cstyle="pills" class="cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Peek Pills</button>
+            <button data-cstyle="tabs" class="cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Underline Tabs</button>
+            <button data-cstyle="tiles" class="cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition" type="button">Metric Tiles</button>
+          </div>
+          <span class="text-xs text-slate-400">Tap <strong>Synced</strong> inside the window to test green/red status dot</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Centered Split-Screen V3 Vertical Frame -->
+  <main class="px-4 pt-6 flex justify-center">
+    <div id="split-frame" class="split-frame">
+      <!-- Compact Split-Screen Header -->
+      <div class="ll-topbar">
+        <div class="px-5 py-3 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs" style="background: var(--accent-soft); color: var(--accent-text);">LL</div>
+            <div>
+              <div class="text-sm font-bold leading-none">Lift Lab</div>
+              <div class="flex items-center gap-1.5 mt-1">
+                <span id="v3-online-dot" class="w-2 h-2 rounded-full" style="background: var(--success);"></span>
+                <span id="v3-online-text" class="text-[11px]" style="color: var(--text-muted);">Online · Local-first</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button id="v3-unit-btn" class="ll-btn-tonal px-2.5 py-1.5 text-xs mono" type="button">KG</button>
+            <button id="v3-sync-btn" class="ll-btn-tonal px-3 py-1.5 text-xs" type="button">Synced</button>
+          </div>
+        </div>
+
+        <!-- Full-Background-Fill Top Tab Strip (replaces wide sidebar on V3 vertical split) -->
+        <nav class="grid grid-cols-4 text-center ll-divider">
+          <button data-vpage="overview" class="ll-top-tab active py-2.5 text-xs flex items-center justify-center gap-2" type="button">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z" /></svg>
+            <span>Overview</span>
+          </button>
+          <button data-vpage="programs" class="ll-top-tab py-2.5 text-xs flex items-center justify-center gap-2" type="button">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2" /><path stroke-linecap="round" d="M8 9h8M8 13h8M8 17h5" /></svg>
+            <span>Programs</span>
+          </button>
+          <button data-vpage="registry" class="ll-top-tab py-2.5 text-xs flex items-center justify-center gap-2" type="button">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10" /></svg>
+            <span>Registry</span>
+          </button>
+          <button data-vpage="create" class="ll-top-tab py-2.5 text-xs flex items-center justify-center gap-2" type="button">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" /></svg>
+            <span>Create</span>
+          </button>
+        </nav>
+      </div>
+
+      <!-- ==================== PAGE 1: OVERVIEW ==================== -->
+      <section id="v3-page-overview" class="p-5 space-y-5 flex-1">
+        <!-- Hero Session Card -->
+        <div class="ll-card p-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <span class="text-[11px] uppercase tracking-wider font-semibold" style="color: var(--accent-text);">Up Next · Week 3 of 6</span>
+              <h2 class="text-xl font-bold mt-0.5">Upper A — Push Focus</h2>
+              <p class="text-xs mt-1" style="color: var(--text-muted);">Hypertrophy Block 1 · 4 slots · 14 effective sets</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button data-vpage="programs" class="ll-btn-tonal px-3.5 py-2 text-xs" type="button">Edit Split</button>
+              <button id="v3-start-btn" class="ll-btn-primary px-4 py-2 text-xs" type="button">Start Upper A</button>
+            </div>
+          </div>
+          <div id="v3-start-toast" class="hidden mt-3 px-3 py-2 rounded-xl text-xs font-medium" style="background: var(--success-soft); color: var(--success);"></div>
+
+          <!-- 2x2 Slot Preview Grid (ideal for 640–820px width) -->
+          <div class="grid grid-cols-2 gap-2.5 mt-4">
+            <div class="ll-surface-2 px-3.5 py-2.5 flex items-center justify-between text-xs">
+              <span class="font-semibold truncate">Incline DB Press</span>
+              <span class="mono text-[11px]" style="color: var(--text-muted);">4×8–10 · <span class="v3-w" data-kg="34">34 kg</span></span>
+            </div>
+            <div class="ll-surface-2 px-3.5 py-2.5 flex items-center justify-between text-xs">
+              <span class="font-semibold truncate">Weighted Pull-Up</span>
+              <span class="mono text-[11px]" style="color: var(--text-muted);">4×6–8 · <span class="v3-w" data-kg="15">15 kg</span></span>
+            </div>
+            <div class="ll-surface-2 px-3.5 py-2.5 flex items-center justify-between text-xs">
+              <span class="font-semibold truncate">Cable Lat Raise</span>
+              <span class="mono text-[11px]" style="color: var(--text-muted);">3×12–15 · <span class="v3-w" data-kg="10">10 kg</span></span>
+            </div>
+            <div class="ll-surface-2 px-3.5 py-2.5 flex items-center justify-between text-xs">
+              <span class="font-semibold truncate">OH Triceps Ext.</span>
+              <span class="mono text-[11px]" style="color: var(--text-muted);">3×10–12 · <span class="v3-w" data-kg="27.5">27.5 kg</span></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2-Column Metrics Row (Colored Metrics + Status Badges!) -->
+        <div class="grid grid-cols-2 gap-4">
+          <div class="ll-card p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium" style="color: var(--text-muted);">Weekly Sets</span>
+              <span class="px-2 py-0.5 text-[10px] font-semibold" style="background: var(--info-soft); color: var(--info); border-radius: var(--pill-radius);">66%</span>
+            </div>
+            <div class="flex items-baseline gap-1.5">
+              <span class="text-2xl font-bold mono">42</span>
+              <span class="text-xs mono" style="color: var(--text-subtle);">/ 64 target</span>
+            </div>
+            <div class="h-1.5 w-full rounded-full overflow-hidden" style="background: var(--surface-2);">
+              <div class="h-full rounded-full" style="width: 66%; background: var(--metric-bar);"></div>
+            </div>
+            <!-- Mini 7-Day Volume Bar Sparkline (uses --metric-bar!) -->
+            <div class="pt-1 flex items-end gap-1.5 h-10">
+              <div class="flex-1 rounded-t" style="height: 75%; background: var(--metric-bar); opacity: 0.85;" title="Mon: 14 sets"></div>
+              <div class="flex-1 rounded-t" style="height: 20%; background: var(--surface-3);" title="Tue: Rest"></div>
+              <div class="flex-1 rounded-t" style="height: 92%; background: var(--metric-bar);" title="Wed: 16 sets"></div>
+              <div class="flex-1 rounded-t" style="height: 20%; background: var(--surface-3);" title="Thu: Rest"></div>
+              <div class="flex-1 rounded-t" style="height: 68%; background: var(--metric-bar); opacity: 0.8;" title="Fri: 12 sets"></div>
+              <div class="flex-1 rounded-t" style="height: 15%; background: var(--surface-3);" title="Sat: Rest"></div>
+              <div class="flex-1 rounded-t" style="height: 15%; background: var(--surface-3);" title="Sun: Planned"></div>
+            </div>
+          </div>
+
+          <div class="ll-card p-4 flex flex-col justify-between space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold">Local-First Engine</span>
+              <span class="px-2 py-0.5 text-[10px] font-semibold" style="background: var(--success-soft); color: var(--success); border-radius: var(--pill-radius);">Hydrated</span>
+            </div>
+            <div class="space-y-2 text-xs">
+              <div class="flex justify-between"><span style="color: var(--text-muted);">Dexie v1 Store</span><span class="mono">lift-lab-db</span></div>
+              <div class="flex justify-between"><span style="color: var(--text-muted);">Service Worker</span><span class="mono">5 cached</span></div>
+              <div class="flex justify-between"><span style="color: var(--text-muted);">Offline Queue</span><span id="v3-queue" class="mono font-semibold" style="color: var(--success);">0 pending</span></div>
+              <div class="flex justify-between"><span style="color: var(--text-muted);">WASM Policy</span><span class="mono">Ready</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recent Sessions -->
+        <div class="ll-card overflow-hidden">
+          <div class="px-4 py-3 flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider" style="color: var(--text-subtle);">Recent Sessions</span>
+            <span class="text-[11px] mono" style="color: var(--text-subtle);">Last 7 days</span>
+          </div>
+          <div class="ll-divider"></div>
+          <div class="px-4 py-3 flex items-center justify-between text-xs">
+            <div>
+              <div class="font-semibold">Lower B — Hinge Focus</div>
+              <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">2 days ago · 51 min · RDL <span class="mono v3-w" data-kg="130">130 kg</span></div>
+            </div>
+            <span class="px-2.5 py-0.5 text-[11px] font-semibold mono" style="background: var(--surface-2); color: var(--text-muted); border-radius: var(--pill-radius);">10 sets</span>
+          </div>
+          <div class="ll-divider"></div>
+          <div class="px-4 py-3 flex items-center justify-between text-xs">
+            <div>
+              <div class="font-semibold">Upper B — Pull Focus</div>
+              <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">4 days ago · 48 min · Cable Row <span class="mono v3-w" data-kg="72.5">72.5 kg</span></div>
+            </div>
+            <span class="px-2.5 py-0.5 text-[11px] font-semibold mono" style="background: var(--surface-2); color: var(--text-muted); border-radius: var(--pill-radius);">11 sets</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 2: PROGRAMS & GUARDRAILS ==================== -->
+      <section id="v3-page-programs" class="hidden p-5 space-y-5 flex-1">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <div>
+              <h2 class="text-lg font-bold tracking-tight">Hypertrophy Block 1</h2>
+              <p class="text-xs" style="color: var(--text-muted);">4-day Upper/Lower · Week 3 of 6</p>
+            </div>
+            <span class="px-2.5 py-0.5 text-[11px] font-semibold" style="background: var(--success-soft); color: var(--success); border-radius: var(--pill-radius);">Active</span>
+          </div>
+          <button id="v3-add-slot" class="ll-btn-primary px-3.5 py-2 text-xs" type="button">+ Add Slot</button>
+        </div>
+
+        <!-- 2-Column Compact Weekly Volume Guardrails (Colored metric bars + semantic badges!) -->
+        <div class="ll-card p-4">
+          <div class="flex items-center justify-between mb-3">
+            <span class="text-xs font-semibold">Weekly Volume Guardrails</span>
+            <span class="text-[11px] mono" style="color: var(--text-subtle);">effective sets / week</span>
+          </div>
+          <div id="v3-guardrails" class="grid grid-cols-2 gap-x-5 gap-y-3"></div>
+        </div>
+
+        <!-- Edge-Peek Split Day Carousel -->
+        <div class="peek-wrap">
+          <div id="v3-day-carousel" class="peek-scroll">
+            <button data-vday="upper_a" class="vday-chip peek-item active" type="button">
+              <div class="peek-kicker peek-sub text-[10px] uppercase tracking-wider font-semibold">Day 1</div>
+              <div class="text-sm font-bold mt-0.5">Upper A</div>
+              <div class="peek-sub text-[11px] mt-1 mono">Push · 14 sets</div>
+            </button>
+            <button data-vday="lower_a" class="vday-chip peek-item" type="button">
+              <div class="peek-kicker peek-sub text-[10px] uppercase tracking-wider font-semibold">Day 2</div>
+              <div class="text-sm font-bold mt-0.5">Lower A</div>
+              <div class="peek-sub text-[11px] mt-1 mono">Quads · 13 sets</div>
+            </button>
+            <button data-vday="upper_b" class="vday-chip peek-item" type="button">
+              <div class="peek-kicker peek-sub text-[10px] uppercase tracking-wider font-semibold">Day 3</div>
+              <div class="text-sm font-bold mt-0.5">Upper B</div>
+              <div class="peek-sub text-[11px] mt-1 mono">Pull · 11 sets</div>
+            </button>
+            <button data-vday="lower_b" class="vday-chip peek-item" type="button">
+              <div class="peek-kicker peek-sub text-[10px] uppercase tracking-wider font-semibold">Day 4</div>
+              <div class="text-sm font-bold mt-0.5">Lower B</div>
+              <div class="peek-sub text-[11px] mt-1 mono">Hinge · 10 sets</div>
+            </button>
+          </div>
+          <div class="peek-fade"></div>
+        </div>
+
+        <!-- Split Day Slots Table -->
+        <div class="ll-card overflow-hidden">
+          <div class="px-4 py-3 flex items-center justify-between" style="background: var(--surface-2);">
+            <div>
+              <div id="v3-day-title" class="text-sm font-bold">Upper A — Push Focus</div>
+              <div id="v3-day-meta" class="text-[11px]" style="color: var(--text-muted);">4 slots · 14 effective sets</div>
+            </div>
+            <span class="text-[11px] mono" style="color: var(--text-subtle);">Sets × Reps · Load</span>
+          </div>
+          <div id="v3-day-slots"></div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 3: EXERCISE REGISTRY ==================== -->
+      <section id="v3-page-registry" class="hidden p-5 space-y-4 flex-1">
+        <div class="flex items-center justify-between gap-3">
+          <input id="v3-reg-search" type="text" placeholder="Search lifts, muscles, equipment…" class="ll-input flex-1 px-3.5 py-2 text-xs" />
+          <button id="v3-add-ex" class="ll-btn-primary px-4 py-2 text-xs shrink-0" type="button">+ Custom Lift</button>
+        </div>
+
+        <!-- Edge-Peek Category Carousel -->
+        <div class="peek-wrap">
+          <div id="v3-reg-carousel" class="peek-scroll">
+            <button data-vfilter="all" class="vreg-chip peek-item active" type="button">
+              <div class="text-xs font-bold">All Lifts</div>
+              <div class="peek-sub text-[10px] mono mt-1">5 active</div>
+            </button>
+            <button data-vfilter="upper_push" class="vreg-chip peek-item" type="button">
+              <div class="text-xs font-bold">Upper Push</div>
+              <div class="peek-sub text-[10px] mono mt-1">1 lift</div>
+            </button>
+            <button data-vfilter="upper_pull" class="vreg-chip peek-item" type="button">
+              <div class="text-xs font-bold">Upper Pull</div>
+              <div class="peek-sub text-[10px] mono mt-1">2 lifts</div>
+            </button>
+            <button data-vfilter="lower_quad" class="vreg-chip peek-item" type="button">
+              <div class="text-xs font-bold">Quads</div>
+              <div class="peek-sub text-[10px] mono mt-1">1 lift</div>
+            </button>
+            <button data-vfilter="lower_hinge" class="vreg-chip peek-item" type="button">
+              <div class="text-xs font-bold">Hinge</div>
+              <div class="peek-sub text-[10px] mono mt-1">1 lift</div>
+            </button>
+          </div>
+          <div class="peek-fade"></div>
+        </div>
+
+        <!-- Exercise List with Inline Expanded Inspector -->
+        <div id="v3-reg-list" class="ll-card overflow-hidden"></div>
+      </section>
+
+      <!-- ==================== PAGE 4: CREATE PROGRAM ==================== -->
+      <section id="v3-page-create" class="hidden p-5 space-y-4 flex-1">
+        <!-- Compact Live Summary Strip pinned at top of V3 vertical form -->
+        <div class="ll-card px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div id="v3-cp-prev-name" class="text-sm font-bold">Upper / Lower Hypertrophy</div>
+            <div id="v3-cp-prev-meta" class="text-[11px] mono" style="color: var(--text-muted);">6 weeks total · 6-session history</div>
+          </div>
+          <span id="v3-cp-prev-badge" class="px-2.5 py-0.5 text-[11px] font-semibold" style="background: var(--surface-2); color: var(--text-muted); border-radius: var(--pill-radius);">Draft</span>
+        </div>
+
+        <div id="v3-cp-err" class="hidden p-3 rounded-xl text-xs" style="background: var(--danger-soft); border-left: 3px solid var(--danger);">
+          <span class="font-semibold" style="color: var(--danger);">Check fields: </span>
+          <span id="v3-cp-err-text" style="color: var(--text-muted);"></span>
+        </div>
+        <div id="v3-cp-ok" class="hidden p-3 rounded-xl text-xs font-medium" style="background: var(--success-soft); color: var(--success);"></div>
+
+        <div class="ll-card p-4 space-y-4">
+          <div class="grid grid-cols-2 gap-3.5">
+            <div>
+              <label for="v3-cp-name" class="block text-xs font-semibold mb-1.5">Program Name</label>
+              <input id="v3-cp-name" type="text" value="Upper / Lower Hypertrophy" class="ll-input w-full px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <span class="block text-xs font-semibold mb-1.5">Initial Status</span>
+              <div class="ll-segment-track grid grid-cols-2 gap-1">
+                <button type="button" data-vstatus="Draft" class="vstatus-btn ll-segment-btn active py-1.5 text-xs">Draft</button>
+                <button type="button" data-vstatus="Active" class="vstatus-btn ll-segment-btn py-1.5 text-xs">Active</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-3">
+            <div>
+              <label for="v3-cp-accum" class="block text-[11px] font-medium mb-1" style="color: var(--text-muted);">Accumulation</label>
+              <div class="relative">
+                <input id="v3-cp-accum" type="number" min="1" max="12" value="5" class="ll-input w-full pl-3 pr-9 py-2 text-xs mono font-semibold" />
+                <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px]" style="color: var(--text-subtle);">wks</span>
+              </div>
+            </div>
+            <div>
+              <label for="v3-cp-deload" class="block text-[11px] font-medium mb-1" style="color: var(--text-muted);">Deload</label>
+              <div class="relative">
+                <input id="v3-cp-deload" type="number" min="0" max="2" value="1" class="ll-input w-full pl-3 pr-9 py-2 text-xs mono font-semibold" />
+                <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px]" style="color: var(--text-subtle);">wks</span>
+              </div>
+            </div>
+            <div>
+              <span class="block text-[11px] font-medium mb-1" style="color: var(--text-muted);">History Window</span>
+              <div class="flex items-center gap-1.5">
+                <button id="v3-hdec" class="ll-btn-tonal w-8 h-8 flex items-center justify-center text-sm font-bold" type="button">−</button>
+                <span id="v3-hval" class="w-7 text-center text-sm font-bold mono">6</span>
+                <button id="v3-hinc" class="ll-btn-tonal w-8 h-8 flex items-center justify-center text-sm font-bold" type="button">+</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ll-divider pt-3 flex items-center justify-between">
+            <div>
+              <div class="text-xs font-semibold">Auto-schedule Deload</div>
+              <div class="text-[11px]" style="color: var(--text-muted);">Reduce planned volume 40% final week</div>
+            </div>
+            <button id="v3-deload-sw" class="ll-switch on" type="button" role="switch" aria-checked="true" aria-label="Auto-schedule deload"></button>
+          </div>
+        </div>
+
+        <div class="ll-card p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold">Opening Split Day &amp; Slot</span>
+            <button id="v3-test-err" class="text-[11px] font-semibold" style="color: var(--info);" type="button">Test error state</button>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <input id="v3-cp-day" type="text" value="Upper A — Push Focus" class="ll-input px-3 py-2 text-xs" />
+            <select id="v3-cp-ex" class="ll-input px-3 py-2 text-xs">
+              <option>Incline Dumbbell Press</option>
+              <option>Weighted Pull-Up</option>
+              <option>Hack Squat (Pendulum)</option>
+              <option>Romanian Deadlift</option>
+            </select>
+          </div>
+          <div class="grid grid-cols-3 gap-3">
+            <div>
+              <label for="v3-cp-sets" class="block text-[11px] mb-1" style="color: var(--text-muted);">Sets</label>
+              <input id="v3-cp-sets" type="number" min="1" max="10" value="4" class="ll-input w-full px-3 py-2 text-xs mono font-semibold" />
+            </div>
+            <div>
+              <label for="v3-cp-reps" class="block text-[11px] mb-1" style="color: var(--text-muted);">Reps</label>
+              <input id="v3-cp-reps" type="text" value="8–10" class="ll-input w-full px-3 py-2 text-xs mono font-semibold" />
+            </div>
+            <div>
+              <label for="v3-cp-rir" class="block text-[11px] mb-1" style="color: var(--text-muted);">Target RIR</label>
+              <input id="v3-cp-rir" type="text" value="1–2" class="ll-input w-full px-3 py-2 text-xs mono font-semibold" />
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-1">
+          <button id="v3-cp-reset" class="ll-btn-tonal px-4 py-2.5 text-xs" type="button">Reset</button>
+          <button id="v3-cp-save" class="ll-btn-primary px-6 py-2.5 text-xs" type="button">Create Program</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const state = {
+      unit: 'KG',
+      offline: false,
+      activeDay: 'upper_a',
+      regFilter: 'all',
+      regQuery: '',
+      expandedExId: 'ex-1',
+      cpStatus: 'Draft',
+      cpHist: 6,
+      cpDeload: true,
+      exercises: [
+        { id: 'ex-1', name: 'Incline Dumbbell Press', region: 'upper_push', regionLabel: 'Upper Push', equipment: 'Dumbbell', custom: false, setup: 'Bench 30° · Seat notch 2 · Neutral-angled grip', note: 'Pause 1s at bottom stretch; keep elbows ~45°.' },
+        { id: 'ex-2', name: 'Weighted Pull-Up', region: 'upper_pull', regionLabel: 'Upper Pull', equipment: 'Bodyweight', custom: false, setup: 'Dip belt · Shoulder-width pronated grip', note: 'Full dead hang each rep; drive chest toward bar.' },
+        { id: 'ex-3', name: 'Hack Squat (Pendulum)', region: 'lower_quad', regionLabel: 'Quads', equipment: 'Machine', custom: true, setup: 'Footplate low · Safety stopper pin 3', note: 'Control 3s eccentric; knees track over toes.' },
+        { id: 'ex-4', name: 'Romanian Deadlift', region: 'lower_hinge', regionLabel: 'Hinge', equipment: 'Barbell', custom: false, setup: 'Straps · Rack height pin 5', note: 'Hinge until hips stop moving back; soft knees.' },
+        { id: 'ex-5', name: 'Seated Cable Row (Wide)', region: 'upper_pull', regionLabel: 'Upper Pull', equipment: 'Cable', custom: true, setup: 'MAG wide grip · Foot brace notch 4', note: 'Let scapulae protract cleanly on the stretch.' }
+      ],
+      guardrails: [
+        { muscle: 'Chest', sets: 14, max: 20, status: 'optimal', label: 'Optimal' },
+        { muscle: 'Back / Lats', sets: 18, max: 20, status: 'warning', label: 'Approaching' },
+        { muscle: 'Quads', sets: 5, max: 20, status: 'info', label: 'Under-trained' },
+        { muscle: 'Hamstrings', sets: 10, max: 20, status: 'optimal', label: 'Optimal' }
+      ],
+      splitDays: {
+        upper_a: { title: 'Upper A — Push Focus', slots: [
+          { name: 'Incline Dumbbell Press', muscle: 'Chest', sets: 4, reps: '8–10', rir: '1–2 RIR', loadKg: 34 },
+          { name: 'Weighted Pull-Up', muscle: 'Lats', sets: 4, reps: '6–8', rir: '1 RIR', loadKg: 15 },
+          { name: 'Cable Lateral Raise', muscle: 'Side Delt', sets: 3, reps: '12–15', rir: '0–1 RIR', loadKg: 10 },
+          { name: 'Overhead Triceps Ext.', muscle: 'Triceps', sets: 3, reps: '10–12', rir: '1 RIR', loadKg: 27.5 }
+        ]},
+        lower_a: { title: 'Lower A — Quad Focus', slots: [
+          { name: 'Hack Squat (Pendulum)', muscle: 'Quads', sets: 4, reps: '8–10', rir: '1–2 RIR', loadKg: 110 },
+          { name: 'Romanian Deadlift', muscle: 'Hamstrings', sets: 3, reps: '6–8', rir: '2 RIR', loadKg: 125 },
+          { name: 'Seated Leg Curl', muscle: 'Hamstrings', sets: 3, reps: '10–12', rir: '1 RIR', loadKg: 55 },
+          { name: 'Standing Calf Raise', muscle: 'Calves', sets: 3, reps: '12–15', rir: '0 RIR', loadKg: 80 }
+        ]},
+        upper_b: { title: 'Upper B — Pull Focus', slots: [
+          { name: 'Seated Cable Row (Wide)', muscle: 'Upper Back', sets: 4, reps: '8–12', rir: '1 RIR', loadKg: 72.5 },
+          { name: 'Flat Machine Press', muscle: 'Chest', sets: 4, reps: '8–10', rir: '1–2 RIR', loadKg: 85 },
+          { name: 'Incline DB Curl', muscle: 'Biceps', sets: 3, reps: '10–12', rir: '0–1 RIR', loadKg: 14 }
+        ]},
+        lower_b: { title: 'Lower B — Hinge Focus', slots: [
+          { name: 'Romanian Deadlift', muscle: 'Posterior', sets: 4, reps: '6–8', rir: '1–2 RIR', loadKg: 130 },
+          { name: 'Bulgarian Split Squat', muscle: 'Quads', sets: 3, reps: '8–10', rir: '1 RIR', loadKg: 24 },
+          { name: 'Hanging Leg Raise', muscle: 'Core', sets: 3, reps: '10–15', rir: '1 RIR', loadKg: 0 }
+        ]}
+      }
+    };
+
+    function fmtW(kg) {
+      if (!kg) return 'BW';
+      return state.unit === 'KG' ? `${kg} kg` : `${Math.round(kg * 2.20462)} lb`;
+    }
+
+    function switchVPage(p) {
+      ['overview', 'programs', 'registry', 'create'].forEach((k) => {
+        document.getElementById(`v3-page-${k}`).classList.toggle('hidden', k !== p);
+      });
+      document.querySelectorAll('.ll-top-tab').forEach((b) => {
+        b.classList.toggle('active', b.dataset.vpage === p);
+      });
+    }
+
+    function renderGuardrails() {
+      const cmap = {
+        optimal: { fg: 'var(--success)', bg: 'var(--success-soft)' },
+        warning: { fg: 'var(--warning)', bg: 'var(--warning-soft)' },
+        info: { fg: 'var(--info)', bg: 'var(--info-soft)' }
+      };
+      document.getElementById('v3-guardrails').innerHTML = state.guardrails.map((g) => {
+        const pct = Math.min(100, Math.round((g.sets / g.max) * 100));
+        const c = cmap[g.status];
+        return `
+          <div>
+            <div class="flex items-center justify-between text-xs mb-1">
+              <span class="font-medium">${g.muscle}</span>
+              <div class="flex items-center gap-1.5">
+                <span class="mono text-[11px]" style="color: var(--text-muted);">${g.sets}/${g.max}</span>
+                <span class="px-2 py-0.5 text-[10px] font-semibold" style="background: ${c.bg}; color: ${c.fg}; border-radius: var(--pill-radius);">${g.label}</span>
+              </div>
+            </div>
+            <div class="h-1.5 w-full rounded-full overflow-hidden" style="background: var(--surface-2);">
+              <div class="h-full rounded-full" style="width: ${pct}%; background: ${c.fg};"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderPrograms() {
+      const day = state.splitDays[state.activeDay];
+      const sets = day.slots.reduce((a, b) => a + b.sets, 0);
+      document.getElementById('v3-day-title').textContent = day.title;
+      document.getElementById('v3-day-meta').textContent = `${day.slots.length} slots · ${sets} effective sets`;
+      document.getElementById('v3-day-slots').innerHTML = day.slots.map((s, i) => `
+        ${i > 0 ? '<div class="ll-divider"></div>' : ''}
+        <div class="px-4 py-3 grid grid-cols-12 items-center text-xs gap-2">
+          <div class="col-span-6">
+            <div class="text-sm font-semibold">${s.name}</div>
+            <div class="text-[11px]" style="color: var(--text-muted);">${s.muscle} · ${s.rir}</div>
+          </div>
+          <div class="col-span-3 mono font-semibold">${s.sets} × ${s.reps}</div>
+          <div class="col-span-3 text-right mono font-semibold" style="color: var(--accent-text);">${fmtW(s.loadKg)}</div>
+        </div>
+      `).join('');
+    }
+
+    function renderRegistry() {
+      const q = state.regQuery.trim().toLowerCase();
+      const list = state.exercises.filter((e) => {
+        if (state.regFilter !== 'all' && e.region !== state.regFilter) return false;
+        if (q && !(`${e.name} ${e.regionLabel} ${e.equipment}`.toLowerCase().includes(q))) return false;
+        return true;
+      });
+      const el = document.getElementById('v3-reg-list');
+      if (!list.length) {
+        el.innerHTML = `<div class="p-6 text-center text-xs" style="color: var(--text-muted);">No matching exercises.</div>`;
+        return;
+      }
+      el.innerHTML = list.map((ex, i) => {
+        const open = state.expandedExId === ex.id;
+        return `
+          ${i > 0 ? '<div class="ll-divider"></div>' : ''}
+          <div class="p-4">
+            <button type="button" data-vex="${ex.id}" class="w-full flex items-center justify-between text-left">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-semibold">${ex.name}</span>
+                  ${ex.custom ? `<span class="px-1.5 py-0.5 text-[10px] font-semibold" style="background: var(--accent-soft); color: var(--accent-text); border-radius: 6px;">Custom</span>` : ''}
+                </div>
+                <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">${ex.regionLabel} · ${ex.equipment}</div>
+              </div>
+              <span class="text-xs" style="color: var(--text-subtle);">${open ? '▲' : '▼'}</span>
+            </button>
+            ${open ? `
+              <div class="mt-3 p-3.5 ll-surface-2 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <div class="text-[10px] uppercase tracking-wider font-semibold" style="color: var(--text-subtle);">Equipment Setup</div>
+                  <div class="mt-1 font-medium">${ex.setup}</div>
+                </div>
+                <div>
+                  <div class="text-[10px] uppercase tracking-wider font-semibold" style="color: var(--text-subtle);">Pinned Form Note</div>
+                  <div class="mt-1" style="color: var(--text-muted);">${ex.note}</div>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function updateCreateSummary() {
+      const n = document.getElementById('v3-cp-name').value.trim() || 'Untitled Program';
+      const a = Math.max(0, parseInt(document.getElementById('v3-cp-accum').value || '0', 10));
+      const d = state.cpDeload ? Math.max(0, parseInt(document.getElementById('v3-cp-deload').value || '0', 10)) : 0;
+      document.getElementById('v3-cp-prev-name').textContent = n;
+      document.getElementById('v3-cp-prev-meta').textContent = `${a + d} weeks total · ${state.cpHist}-session history`;
+    }
+
+    // Event Delegation
+    document.addEventListener('click', (e) => {
+      const vp = e.target.closest('[data-vpage]');
+      if (vp) switchVPage(vp.dataset.vpage);
+      const vex = e.target.closest('[data-vex]');
+      if (vex) {
+        state.expandedExId = state.expandedExId === vex.dataset.vex ? null : vex.dataset.vex;
+        renderRegistry();
+      }
+    });
+
+    // Width Switcher (640 / 720 / 820)
+    document.querySelectorAll('.width-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.getElementById('split-frame').style.maxWidth = `${btn.dataset.width}px`;
+        document.querySelectorAll('.width-btn').forEach((b) => {
+          b.className = b === btn
+            ? 'width-btn px-2.5 py-1 text-xs font-semibold rounded-md bg-blue-600 text-white transition'
+            : 'width-btn px-2.5 py-1 text-xs font-semibold rounded-md text-slate-300 hover:text-white transition';
+        });
+      });
+    });
+
+    // Theme / Mode / Button / Carousel Debuggers
+    document.querySelectorAll('.dir-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dir = btn.dataset.dir;
+        document.documentElement.setAttribute('data-direction', dir);
+        document.querySelectorAll('.dir-btn').forEach((b) => {
+          const active = b.dataset.dir === dir;
+          b.className = active && (dir === 'mono-accent' || dir === 'monochrome')
+            ? 'dir-btn px-3 py-1 rounded-full text-xs font-semibold bg-white text-black transition'
+            : active
+              ? 'dir-btn px-3 py-1 rounded-full text-xs font-semibold bg-blue-600 text-white transition'
+              : 'dir-btn px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition';
+        });
+      });
+    });
+
+    document.getElementById('toggle-mode').addEventListener('click', (e) => {
+      const next = document.documentElement.getAttribute('data-mode') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-mode', next);
+      e.currentTarget.textContent = next === 'dark' ? '☀ Light Preview' : '☾ Dark Preview';
+    });
+
+    document.querySelectorAll('.bstyle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const bs = btn.dataset.bstyle;
+        document.documentElement.setAttribute('data-btn-style', bs);
+        document.querySelectorAll('.bstyle-btn').forEach((b) => {
+          const active = b.dataset.bstyle === bs;
+          const shape = b.dataset.bstyle === 'pill' ? 'rounded-full' : b.dataset.bstyle === 'sharp' ? 'rounded' : b.dataset.bstyle === 'tactile' ? 'rounded-lg' : 'rounded-md';
+          b.className = active
+            ? `bstyle-btn px-2.5 py-1 ${shape} text-xs font-semibold bg-blue-600 text-white transition`
+            : `bstyle-btn px-2.5 py-1 ${shape} text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition`;
+        });
+      });
+    });
+
+    document.querySelectorAll('.cstyle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cs = btn.dataset.cstyle;
+        document.documentElement.setAttribute('data-carousel-style', cs);
+        document.querySelectorAll('.cstyle-btn').forEach((b) => {
+          b.className = b === btn
+            ? 'cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-600 text-white transition'
+            : 'cstyle-btn px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition';
+        });
+      });
+    });
+
+    // Online/Offline green<->red toggle & Units
+    document.getElementById('v3-sync-btn').addEventListener('click', (e) => {
+      state.offline = !state.offline;
+      e.currentTarget.textContent = state.offline ? 'Offline' : 'Synced';
+      document.getElementById('v3-online-dot').style.background = state.offline ? 'var(--danger)' : 'var(--success)';
+      document.getElementById('v3-online-text').textContent = state.offline ? 'Offline · Queuing locally' : 'Online · Local-first';
+      const q = document.getElementById('v3-queue');
+      q.textContent = state.offline ? '2 pending' : '0 pending';
+      q.style.color = state.offline ? 'var(--warning)' : 'var(--success)';
+    });
+
+    document.getElementById('v3-unit-btn').addEventListener('click', (e) => {
+      state.unit = state.unit === 'KG' ? 'LB' : 'KG';
+      e.currentTarget.textContent = state.unit;
+      document.querySelectorAll('.v3-w').forEach((el) => { el.textContent = fmtW(parseFloat(el.dataset.kg)); });
+      renderPrograms();
+    });
+
+    document.getElementById('v3-start-btn').addEventListener('click', () => {
+      const t = document.getElementById('v3-start-toast');
+      t.textContent = 'Session started · Upper A logging locally to Dexie v1.';
+      t.classList.remove('hidden');
+    });
+
+    // Programs & Registry Interactions
+    document.querySelectorAll('.vday-chip').forEach((c) => {
+      c.addEventListener('click', () => {
+        state.activeDay = c.dataset.vday;
+        document.querySelectorAll('.vday-chip').forEach((b) => b.classList.toggle('active', b === c));
+        c.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+        renderPrograms();
+      });
+    });
+    document.getElementById('v3-add-slot').addEventListener('click', () => {
+      state.splitDays[state.activeDay].slots.push({ name: 'Face Pull (Rope)', muscle: 'Rear Delt', sets: 3, reps: '12–15', rir: '1 RIR', loadKg: 22.5 });
+      renderPrograms();
+    });
+
+    document.getElementById('v3-reg-search').addEventListener('input', (e) => { state.regQuery = e.target.value; renderRegistry(); });
+    document.querySelectorAll('.vreg-chip').forEach((c) => {
+      c.addEventListener('click', () => {
+        state.regFilter = c.dataset.vfilter;
+        document.querySelectorAll('.vreg-chip').forEach((b) => b.classList.toggle('active', b === c));
+        c.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+        renderRegistry();
+      });
+    });
+    document.getElementById('v3-add-ex').addEventListener('click', () => {
+      const id = 'ex-' + (state.exercises.length + 1);
+      state.exercises.unshift({ id, name: 'Cable Lateral Raise', region: 'upper_push', regionLabel: 'Upper Push', equipment: 'Cable', custom: true, setup: 'Pulley wrist height · D-handle', note: 'Lead with elbow; stop at shoulder height.' });
+      state.expandedExId = id;
+      renderRegistry();
+    });
+
+    // Create Program Form Wiring
+    ['v3-cp-name', 'v3-cp-accum', 'v3-cp-deload'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', updateCreateSummary);
+    });
+    document.querySelectorAll('.vstatus-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.cpStatus = btn.dataset.vstatus;
+        document.querySelectorAll('.vstatus-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        const badge = document.getElementById('v3-cp-prev-badge');
+        badge.textContent = state.cpStatus;
+        badge.style.background = state.cpStatus === 'Active' ? 'var(--success-soft)' : 'var(--surface-2)';
+        badge.style.color = state.cpStatus === 'Active' ? 'var(--success)' : 'var(--text-muted)';
+      });
+    });
+    document.getElementById('v3-hdec').addEventListener('click', () => { state.cpHist = Math.max(2, state.cpHist - 1); document.getElementById('v3-hval').textContent = String(state.cpHist); updateCreateSummary(); });
+    document.getElementById('v3-hinc').addEventListener('click', () => { state.cpHist = Math.min(20, state.cpHist + 1); document.getElementById('v3-hval').textContent = String(state.cpHist); updateCreateSummary(); });
+    document.getElementById('v3-deload-sw').addEventListener('click', (e) => {
+      state.cpDeload = !state.cpDeload;
+      e.currentTarget.classList.toggle('on', state.cpDeload);
+      e.currentTarget.setAttribute('aria-checked', String(state.cpDeload));
+      const inp = document.getElementById('v3-cp-deload');
+      inp.disabled = !state.cpDeload;
+      inp.style.opacity = state.cpDeload ? '1' : '0.45';
+      updateCreateSummary();
+    });
+    document.getElementById('v3-test-err').addEventListener('click', () => {
+      document.getElementById('v3-cp-name').value = '';
+      document.getElementById('v3-cp-name').classList.add('ll-input-error');
+      document.getElementById('v3-cp-err-text').textContent = 'Program name is required';
+      document.getElementById('v3-cp-err').classList.remove('hidden');
+      document.getElementById('v3-cp-ok').classList.add('hidden');
+      updateCreateSummary();
+    });
+    document.getElementById('v3-cp-save').addEventListener('click', () => {
+      const name = document.getElementById('v3-cp-name').value.trim();
+      if (!name) {
+        document.getElementById('v3-cp-name').classList.add('ll-input-error');
+        document.getElementById('v3-cp-err-text').textContent = 'Program name is required';
+        document.getElementById('v3-cp-err').classList.remove('hidden');
+        return;
+      }
+      document.getElementById('v3-cp-name').classList.remove('ll-input-error');
+      document.getElementById('v3-cp-err').classList.add('hidden');
+      const ok = document.getElementById('v3-cp-ok');
+      ok.textContent = `Saved "${name}" to Dexie local store.`;
+      ok.classList.remove('hidden');
+    });
+    document.getElementById('v3-cp-reset').addEventListener('click', () => {
+      document.getElementById('v3-cp-name').value = 'Upper / Lower Hypertrophy';
+      document.getElementById('v3-cp-name').classList.remove('ll-input-error');
+      document.getElementById('v3-cp-err').classList.add('hidden');
+      document.getElementById('v3-cp-ok').classList.add('hidden');
+      updateCreateSummary();
+    });
+
+    // Horizontal wheel convenience on split carousels
+    ['v3-day-carousel', 'v3-reg-carousel'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('wheel', (e) => {
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          el.scrollLeft += e.deltaY;
+        }
+      }, { passive: false });
+    });
+
+    renderGuardrails();
+    renderPrograms();
+    renderRegistry();
+    updateCreateSummary();
+  </script>
+</body>
+</html>

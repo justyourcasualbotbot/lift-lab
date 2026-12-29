@@ -56,7 +56,7 @@ Run every command from the `lift-lab` project root (the folder with `CMakeLists.
    **Expected:** badge **Cached Snapshot**, and the exercises are listed.
 5. [ ] Tap **Plans**.
    **Expected:** badge **Cached Snapshot**, and `Offline check` is listed.
-6. [ ] Tap **Open Builder** on `Offline check`.
+6. [ ] Tap **Edit** on `Offline check`.
    **Expected:** badge **Cached Snapshot**; the notice "This is a saved copy from this device. You can read it, but not change it."; the line "Cached exercise list. It is a saved copy and may be out of date."; **Save Changes** and **Advance to Intense** are greyed out, each with its reason written beside or under it.
 7. [ ] Tap **Try again**.
    **Expected:** "The server could not be reached." The program stays on screen.
@@ -131,7 +131,7 @@ Do these on the computer, at `https://192.168.1.50:20643` (or `./scripts/dev_ser
    *(iPhone and iPad Safari show no warning on reload or tab close. That is a Safari limit.)*
 10. [ ] Put the name back exactly as it was.
     **Expected:** **Advance to Intense** can be clicked again, and leaving asks nothing.
-11. [ ] **Programs** → **+ New Program**, type a name, click **Hide Program Builder**.
+11. [ ] **Programs** → **+ New Program**, type a name, click **Cancel**.
     **Expected:** the box appears. **Discard changes** closes the builder.
 12. [ ] **Registry** → **+ New Custom Exercise**, type a name, click **Hide Custom Form**.
     **Expected:** the same box.
@@ -139,7 +139,7 @@ Do these on the computer, at `https://192.168.1.50:20643` (or `./scripts/dev_ser
 ### No setup profile
 
 13. [ ] **Registry**, search `Barbell Back Squat`, open **Setup & Notes**. Enter **Profile Name** `Home rack`, tick **Set as default setup profile**, click **Save Setup Profile**.
-14. [ ] **Programs** → `Fixes` → **Open Builder**. Click **Setup profile ▾**, choose **Home rack**, click **Save Changes**, then **Open Saved Program →**.
+14. [ ] **Programs** → `Fixes` → **Edit**. Click **Setup profile ▾**, choose **Home rack**, click **Save Changes**, then **Open Saved Program →**.
     **Expected:** the slot says **Setup: Home rack**.
 15. [ ] Click **Setup profile ▾**, choose **No setup profile**, click **Save Changes**, then **Open Saved Program →**.
     **Expected:** the slot says **Setup: No setup profile**. The default does not come back.

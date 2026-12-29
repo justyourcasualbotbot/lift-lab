@@ -296,22 +296,61 @@ function relativeLuminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-describe("light theme contrast", () => {
+/** The colour that a translucent one makes on an opaque one. */
+function blend(rgba: string, below: string): string {
+  const [r = 0, g = 0, b = 0, alpha = 1] = (rgba.match(/[\d.]+/g) ?? []).map(Number);
+  const channels = [r, g, b].map((value, index) => {
+    const under = Number.parseInt(below.slice(1 + 2 * index, 3 + 2 * index), 16);
+    return Math.round(value * alpha + under * (1 - alpha))
+      .toString(16)
+      .padStart(2, "0");
+  });
+  return `#${channels.join("")}`;
+}
+
+describe("theme contrast", () => {
   const css = readFileSync(resolve(uiRoot, "src/styles/tokens.css"), "utf8");
-  // The first block of the file is the light theme.
-  const light = css.slice(css.indexOf('[data-theme="light"]'), css.indexOf('[data-theme="dark"]'));
-  const token = (name: string): string => {
-    const value = new RegExp(`--ll-${name}: (#[0-9a-f]{6});`).exec(light)?.[1];
-    expect(value, name).toBeDefined();
+  const themes = {
+    dark: css.slice(css.indexOf("\n:root {"), css.indexOf('[data-theme="light"]')),
+    light: css.slice(
+      css.indexOf('[data-theme="light"]'),
+      css.indexOf("@media", css.indexOf('[data-theme="light"]')),
+    ),
+  } as const;
+  const token = (theme: keyof typeof themes, name: string): string => {
+    const value = new RegExp(`--${name}: ([^;]+);`).exec(themes[theme])?.[1];
+    expect(value, `${theme} ${name}`).toBeDefined();
     return value ?? "#000000";
   };
+  const contrast = (one: string, other: string): number => {
+    const [low = 0, high = 0] = [relativeLuminance(one), relativeLuminance(other)].sort(
+      (a, b) => a - b,
+    );
+    return (high + 0.05) / (low + 0.05);
+  };
 
-  it.each(["success", "warning"])("%s text reaches 4.5:1 on surface-elevated", (name) => {
-    const [low = 0, high = 0] = [
-      relativeLuminance(token(name)),
-      relativeLuminance(token("surface-elevated")),
-    ].sort((a, b) => a - b);
+  it.each(["dark", "light"] as const)("reaches 4.5:1 for text in the %s theme", (theme) => {
+    for (const status of ["success", "warning", "danger", "info"]) {
+      const card = token(theme, "surface-1");
+      const text = token(theme, `${status}-text`);
+      const badge = blend(token(theme, `${status}-soft`), card);
+      expect(contrast(text, card), `${status} on a card`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(text, badge), `${status} on its badge`).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const surface of ["app-bg", "surface-1", "surface-2", "sidebar-bg", "input-bg"]) {
+      expect(
+        contrast(token(theme, "text-muted"), token(theme, surface)),
+        `muted on ${surface}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+    // Badges on a tile: --tonal is surface-3 there, and their text the main colour.
+    expect(contrast(token(theme, "text-main"), token(theme, "surface-3"))).toBeGreaterThanOrEqual(
+      4.5,
+    );
+    expect(contrast(token(theme, "accent-fg"), token(theme, "accent"))).toBeGreaterThanOrEqual(4.5);
+  });
 
-    expect((high + 0.05) / (low + 0.05)).toBeGreaterThanOrEqual(4.5);
+  it("never uses pure black or white", () => {
+    expect(css).not.toMatch(/#(000|fff)(000|fff)?\b/i);
   });
 });

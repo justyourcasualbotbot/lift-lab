@@ -211,7 +211,7 @@ describe("RegistryRouteView UX states (loading, empty, populated, error)", () =>
     expect(emptyFilterHtml).toContain("Clear Filters");
   });
 
-  it("renders the populated state with two-tier badges, muscle chips, source badge, and mutation error banner", () => {
+  it("renders the populated state with the first exercise open, custom badge, muscle chips, source badge, and mutation error banner", () => {
     seedPopulatedCatalog({ catalogSource: "cache" });
     useCatalogStore.setState({
       mutationError: makeCatalogApiError({
@@ -227,9 +227,8 @@ describe("RegistryRouteView UX states (loading, empty, populated, error)", () =>
     expect(html).toContain("Cached Snapshot");
     expect(html).toContain("Barbell Bench Press");
     expect(html).toContain("Chest-Supported Single-Arm Row");
-    expect(html).toContain(">Master<");
     expect(html).toContain(">Custom<");
-    expect(html).toContain("Primary: Chest");
+    expect(html).toContain("Chest (main)");
     expect(html).toContain("Triceps (50%)");
     expect(html).toContain("Barbell");
     expect(html).toContain("Horizontal Push");
@@ -269,7 +268,7 @@ describe("Append-only master registry invariant", () => {
     useShellStore.getState().reset();
   });
 
-  it("renders Archive / Restore toggle on master exercises and NEVER renders a Delete button", () => {
+  it("renders Archive / Restore toggle on master exercises and NEVER renders a Delete button", async () => {
     seedPopulatedCatalog({
       overlays: [
         {
@@ -285,20 +284,23 @@ describe("Append-only master registry invariant", () => {
       ],
     });
 
-    const html = renderToStaticMarkup(<RegistryView initialShowArchived={true} />);
+    const user = userEvent.setup();
+    render(<RegistryView initialShowArchived={true} />);
 
     // Active master exercise shows Archive
-    expect(html).toContain('data-testid="archive-toggle-ex-bench"');
-    expect(html).toContain(">Archive<");
+    await user.click(screen.getByTestId("equipment-toggle-ex-bench"));
+    expect(screen.getByTestId("archive-toggle-ex-bench").textContent).toBe("Archive");
+    expect(screen.getByTestId("exercise-row-ex-bench").textContent).not.toContain("Archived");
+    expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
 
     // Archived master exercise shows Restore + Archived badge
-    expect(html).toContain('data-testid="archive-toggle-ex-pulldown"');
-    expect(html).toContain(">Restore<");
-    expect(html).toContain(">Archived<");
+    await user.click(screen.getByTestId("equipment-toggle-ex-pulldown"));
+    expect(screen.queryByTestId("archive-toggle-ex-bench")).toBeNull();
+    expect(screen.getByTestId("archive-toggle-ex-pulldown").textContent).toBe("Restore");
+    expect(screen.getByTestId("exercise-row-ex-pulldown").textContent).toContain("Archived");
 
     // Strict append-only invariant: zero Delete controls anywhere
-    expect(html.toLowerCase()).not.toContain(">delete<");
-    expect(html.toLowerCase()).not.toContain("delete exercise");
+    expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
   });
 });
 
@@ -320,9 +322,16 @@ describe("EquipmentProfileAccordion collapsed-by-default & expanded setup attrib
     activePinnedNotes: SAMPLE_PINNED_NOTES.filter((note) => note.status === "active"),
   };
 
-  it("stays collapsed by default (aria-expanded=false) with default profile chip and pinned note count", () => {
+  const closed = {
+    open: false,
+    onToggle: () => {},
+    heading: "Barbell Bench Press",
+    details: "About the exercise",
+  } as const;
+
+  it("shows a closed row (aria-expanded=false) with default profile chip and pinned note count", () => {
     const html = renderToStaticMarkup(
-      <EquipmentProfileAccordion exercise={sampleExercise} weightUnit="kg" />,
+      <EquipmentProfileAccordion {...closed} exercise={sampleExercise} weightUnit="kg" />,
     );
 
     expect(html).toContain('aria-expanded="false"');
@@ -339,7 +348,7 @@ describe("EquipmentProfileAccordion collapsed-by-default & expanded setup attrib
 
   it("formats default profile chip in lb when weightUnit is lb and handles missing profile cleanly", () => {
     const lbHtml = renderToStaticMarkup(
-      <EquipmentProfileAccordion exercise={sampleExercise} weightUnit="lb" />,
+      <EquipmentProfileAccordion {...closed} exercise={sampleExercise} weightUnit="lb" />,
     );
     expect(lbHtml).toContain("Default: Home Rack · 5.5 lb");
 
@@ -350,18 +359,19 @@ describe("EquipmentProfileAccordion collapsed-by-default & expanded setup attrib
       activePinnedNotes: [],
     };
     const emptyHtml = renderToStaticMarkup(
-      <EquipmentProfileAccordion exercise={noProfileExercise} weightUnit="kg" />,
+      <EquipmentProfileAccordion {...closed} exercise={noProfileExercise} weightUnit="kg" />,
     );
-    expect(emptyHtml).toContain("No setup profile");
+    expect(emptyHtml).not.toContain('data-testid="default-profile-chip-ex-bench"');
     expect(emptyHtml).not.toContain('data-testid="pinned-notes-count-ex-bench"');
   });
 
-  it("renders setup attributes, inline profile form, and active pinned notes with Dismiss when initialExpanded=true", () => {
+  it("renders setup attributes, inline profile form, and active pinned notes with Dismiss when open", () => {
     const html = renderToStaticMarkup(
       <EquipmentProfileAccordion
+        {...closed}
         exercise={sampleExercise}
         weightUnit="kg"
-        initialExpanded={true}
+        open={true}
       />,
     );
 

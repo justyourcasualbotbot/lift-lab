@@ -1,7 +1,15 @@
 import { type ReactElement, useEffect, useState } from "react";
 import { makeCatalogApiError } from "@/api/errorMap";
 import type { ResolvedExercise, UserExerciseOverlay } from "@/api/types";
+import {
+  CHECK_LABEL_CLASS,
+  CHECKBOX_CLASS,
+  controlClass,
+  PRIMARY_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+} from "@/components/forms/classes";
 import { confirmDiscard } from "@/components/guard/discardPrompt";
+import { plural } from "@/components/programs/planSummary";
 import {
   CUSTOM_EXERCISE_SOURCE,
   CustomExerciseForm,
@@ -12,6 +20,10 @@ import {
   useCatalogSelector,
   useShellSelector,
 } from "@/components/registry/formatters";
+import { Badge } from "@/components/ui/Badge";
+import { Notice } from "@/components/ui/Notice";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { PeekCarousel, PeekItem } from "@/components/ui/PeekCarousel";
 import { useUnsavedSources } from "@/pwa/unsavedChanges";
 import { selectResolvedExercises } from "@/stores/catalogStore";
 
@@ -185,51 +197,36 @@ export function RegistryView({
           ? "Loading…"
           : "Unavailable";
 
-  const sourceDotClass =
+  const sourceTone =
     catalogSource === "live"
-      ? "bg-success"
+      ? "success"
       : catalogSource === "cache"
-        ? "bg-warning"
+        ? "warning"
         : catalogStatus === "error"
-          ? "bg-danger"
-          : "bg-info";
+          ? "danger"
+          : "neutral";
 
   return (
-    <div className="flex flex-col gap-5" data-testid="registry-view">
-      {/* Header Bar */}
-      <section className="rounded-lg border border-border bg-surface p-4 sm:p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight text-text">Exercise Registry</h1>
-              <span
-                data-testid="registry-source-badge"
-                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-elevated px-2.5 py-0.5 text-xs font-semibold text-text"
-              >
-                <span
-                  className={`h-2 w-2 shrink-0 rounded-full ${sourceDotClass}`}
-                  aria-hidden="true"
-                />
-                <span>{sourceLabel}</span>
-              </span>
-            </div>
-            <p className="mt-1.5 max-w-2xl text-sm text-text-muted">
-              Two-tier append-only master catalog with user-scoped custom overlays, collapsed
-              equipment setup profiles, and persistent pinned form notes.
-            </p>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+    <div className="flex flex-col gap-4 lg:gap-5" data-testid="registry-view">
+      <PageHeader
+        title="Exercise Registry"
+        subtitle={`${plural(filteredExercises.length, "lift")} shown · select one for its setup and notes`}
+        badges={
+          <Badge testId="registry-source-badge" dot={sourceTone}>
+            {sourceLabel}
+          </Badge>
+        }
+        actions={
+          <>
             <button
               type="button"
               data-testid="registry-refresh-btn"
               onClick={handleRefresh}
               disabled={catalogStatus === "loading"}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3.5 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
+              className={SECONDARY_BUTTON_CLASS}
             >
               {catalogStatus === "loading" ? "Refreshing…" : "Refresh"}
             </button>
-
             <button
               type="button"
               data-testid="toggle-custom-exercise-form"
@@ -237,15 +234,14 @@ export function RegistryView({
               onClick={() => {
                 void handleToggleCustomForm();
               }}
-              className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover"
+              className={PRIMARY_BUTTON_CLASS}
             >
-              {showCustomForm ? "Hide Custom Form" : "+ New Custom Exercise"}
+              {showCustomForm ? "Close Form" : "+ Custom Lift"}
             </button>
-          </div>
-        </div>
-      </section>
+          </>
+        }
+      />
 
-      {/* Global Mutation Error Banner */}
       {mutationError !== null ? (
         <CatalogErrorAlert
           error={mutationError}
@@ -255,17 +251,12 @@ export function RegistryView({
       ) : null}
 
       {keptNewerName !== null ? (
-        <p
-          role="status"
-          data-testid="registry-kept-newer"
-          className="rounded-lg border-2 border-warning bg-surface px-4 py-3 text-sm text-text"
-        >
+        <Notice tone="warning" testId="registry-kept-newer">
           A newer version of {keptNewerName} was kept. Your change was not saved. The newer version
           is shown.
-        </p>
+        </Notice>
       ) : null}
 
-      {/* Inline Custom Exercise Authoring Card */}
       {showCustomForm ? (
         <CustomExerciseForm
           muscleGroups={muscleGroups}
@@ -274,33 +265,23 @@ export function RegistryView({
         />
       ) : null}
 
-      {/* Filter Bar */}
-      <section
-        aria-label="Filter exercise registry"
-        className="rounded-lg border border-border bg-surface p-4"
-      >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 flex-1 flex-col gap-1 sm:max-w-md">
-            <label
-              htmlFor="registry-search-input"
-              className="text-xs font-semibold text-text-muted"
-            >
-              Search exercises
-            </label>
-            <input
-              id="registry-search-input"
-              data-testid="registry-search-input"
-              type="search"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search by name, biomechanics, or ID…"
-              className="min-h-11 w-full rounded-md border border-border bg-bg px-3 text-sm max-sm:text-base pointer-coarse:text-base text-text placeholder:text-text-muted"
-            />
-          </div>
-
+      <section aria-label="Filter exercise registry" className="flex flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <label htmlFor="registry-search-input" className="sr-only">
+            Search exercises
+          </label>
+          <input
+            id="registry-search-input"
+            data-testid="registry-search-input"
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Search lifts…"
+            className={`${controlClass(false)} lg:max-w-sm`}
+          />
           <label
             htmlFor="registry-show-archived"
-            className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 self-start rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text sm:self-end"
+            className={`${CHECK_LABEL_CLASS} shrink-0 text-text-muted`}
           >
             <input
               id="registry-show-archived"
@@ -308,56 +289,34 @@ export function RegistryView({
               type="checkbox"
               checked={showArchived}
               onChange={(event) => setShowArchived(event.target.checked)}
-              className="h-4 w-4 accent-accent"
+              className={CHECKBOX_CLASS}
             />
-            <span>Show archived{archivedCount > 0 ? ` (${archivedCount})` : ""}</span>
+            <span>
+              <span className="sr-only">Show </span>Archived
+              {archivedCount > 0 ? ` (${archivedCount})` : ""}
+            </span>
           </label>
         </div>
 
-        <fieldset
-          data-testid="registry-muscle-filters"
-          className="mt-3 flex flex-wrap items-center gap-1.5 border-0 p-0"
-        >
-          <legend className="sr-only">Filter by primary muscle group</legend>
-          <button
-            type="button"
-            data-testid="muscle-filter-all"
-            aria-pressed={selectedMuscleGroupId === ""}
-            onClick={() => setSelectedMuscleGroupId("")}
-            className={
-              selectedMuscleGroupId === ""
-                ? "inline-flex min-h-11 items-center gap-1.5 rounded-md bg-accent px-3 text-xs font-semibold text-text-inverse"
-                : "inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent"
-            }
-          >
-            <span>All</span>
-            <span className="tabular-nums-metric opacity-90">
-              ({exercisesInArchiveScope.length})
-            </span>
-          </button>
-
-          {muscleGroups.map((mg) => {
-            const count = countByMuscleGroup.get(mg.id) ?? 0;
-            const active = selectedMuscleGroupId === mg.id;
-            return (
-              <button
-                key={mg.id}
-                type="button"
-                data-testid={`muscle-filter-${mg.id}`}
-                aria-pressed={active}
-                onClick={() => setSelectedMuscleGroupId(mg.id)}
-                className={
-                  active
-                    ? "inline-flex min-h-11 items-center gap-1.5 rounded-md bg-accent px-3 text-xs font-semibold text-text-inverse"
-                    : "inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent"
-                }
-              >
-                <span>{mg.name}</span>
-                <span className="tabular-nums-metric opacity-90">({count})</span>
-              </button>
-            );
-          })}
-        </fieldset>
+        <PeekCarousel label="Filter by main muscle group" testId="registry-muscle-filters">
+          <PeekItem
+            testId="muscle-filter-all"
+            active={selectedMuscleGroupId === ""}
+            onSelect={() => setSelectedMuscleGroupId("")}
+            title="All Lifts"
+            sub={plural(exercisesInArchiveScope.length, "lift")}
+          />
+          {muscleGroups.map((mg) => (
+            <PeekItem
+              key={mg.id}
+              testId={`muscle-filter-${mg.id}`}
+              active={selectedMuscleGroupId === mg.id}
+              onSelect={() => setSelectedMuscleGroupId(mg.id)}
+              title={mg.name}
+              sub={plural(countByMuscleGroup.get(mg.id) ?? 0, "lift")}
+            />
+          ))}
+        </PeekCarousel>
       </section>
 
       {/* Main Content: 4 UX States (loading, error, empty, populated) */}
@@ -381,22 +340,12 @@ export function RegistryView({
         <section
           data-testid="registry-loading"
           aria-busy="true"
-          className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-6"
+          className="card flex flex-col gap-3 p-4 lg:p-5"
         >
-          <p className="text-sm font-semibold text-text">Loading exercise registry…</p>
-          <p className="text-xs text-text-muted">
-            Fetching muscle groups, master lifts, overlays, equipment setup profiles, and pinned
-            notes.
-          </p>
-          <div className="mt-2 grid gap-3">
-            {[1, 2, 3].map((slot) => (
-              <div
-                key={slot}
-                className="h-20 animate-pulse rounded-md border border-border bg-surface-elevated"
-                aria-hidden="true"
-              />
-            ))}
-          </div>
+          <p className="text-xs font-semibold">Loading exercise registry…</p>
+          {[1, 2, 3].map((slot) => (
+            <div key={slot} className="tile h-16 animate-pulse" aria-hidden="true" />
+          ))}
         </section>
       ) : !hasData && catalogStatus === "error" ? (
         <section data-testid="registry-error">
@@ -414,39 +363,28 @@ export function RegistryView({
           />
         </section>
       ) : allExercisesIncludingArchived.length === 0 ? (
-        <section
-          data-testid="registry-empty"
-          className="rounded-lg border border-border bg-surface p-6 text-center"
-        >
-          <h2 className="text-base font-bold text-text">No exercises in the registry yet</h2>
-          <p className="mx-auto mt-1.5 max-w-md text-sm text-text-muted">
-            The master catalog is currently empty. Refresh to sync with the server or create a
-            user-scoped custom exercise to get started.
+        <section data-testid="registry-empty" className="card p-6 text-center">
+          <h2 className="text-sm font-bold">No exercises in the registry yet</h2>
+          <p className="mx-auto mt-1.5 max-w-md text-xs text-text-muted">
+            The exercise list is empty. Refresh to load it from the server, or create your own lift.
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
               onClick={() => setShowCustomForm(true)}
-              className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover"
+              className={PRIMARY_BUTTON_CLASS}
             >
-              + New Custom Exercise
+              + Custom Lift
             </button>
-            <button
-              type="button"
-              onClick={handleRefresh}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-4 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent"
-            >
+            <button type="button" onClick={handleRefresh} className={SECONDARY_BUTTON_CLASS}>
               Refresh Catalog
             </button>
           </div>
         </section>
       ) : filteredExercises.length === 0 ? (
-        <section
-          data-testid="registry-empty"
-          className="rounded-lg border border-border bg-surface p-6 text-center"
-        >
-          <h2 className="text-base font-bold text-text">No exercises match your current filters</h2>
-          <p className="mx-auto mt-1.5 max-w-md text-sm text-text-muted">
+        <section data-testid="registry-empty" className="card p-6 text-center">
+          <h2 className="text-sm font-bold">No exercises match your current filters</h2>
+          <p className="mx-auto mt-1.5 max-w-md text-xs text-text-muted">
             {hasActiveFilters
               ? "Try clearing your search query or switching back to all muscle groups."
               : !showArchived && archivedCount > 0
@@ -459,7 +397,7 @@ export function RegistryView({
                 type="button"
                 data-testid="registry-clear-filters-btn"
                 onClick={handleClearFilters}
-                className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover"
+                className={PRIMARY_BUTTON_CLASS}
               >
                 Clear Filters
               </button>
@@ -468,7 +406,7 @@ export function RegistryView({
               <button
                 type="button"
                 onClick={() => setShowArchived(true)}
-                className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-4 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent"
+                className={SECONDARY_BUTTON_CLASS}
               >
                 Show Archived ({archivedCount})
               </button>

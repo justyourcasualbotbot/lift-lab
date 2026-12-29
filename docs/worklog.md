@@ -564,4 +564,15 @@
 - **Review (fresh Opus 5.6 `high`, read-only; code by the main agent, Opus):** no blockers, no major in the code, 5 minor, all accepted. Two are rules for the phone: `avg_rep_time_sec` stays empty with 0 reps, and `failure_rep_marker` counts from 1.
 - **Caught by the 1-year budget test:** the first version of the query took `722 ms` instead of `4 ms`; the join order is now fixed.
 - **Self-Verify:** **PASS** — `debug` `163/163`, `asan` `162/162` (before one test was split in two); WASM build; `lint_cpp`.
-- **CI:** the lead reported that the GitHub Actions credit is used up. The repository is public, and standard runners are free for public repositories, so the gates should still run. To be confirmed with the next push.
+- **CI:** the lead reported that the GitHub Actions credit is used up. The repository is public, and standard runners are free for public repositories, so the gates still run: the Fast Gate for `a3996c4` started normally.
+
+---
+
+### Stage `2.U` — UI Overhaul & Design System (`2026-12-30`)
+- **References:** the lead's guidelines and three mockups are stored in `docs/ui-blueprints/`. The mobile mockup arrived as `OLD_RAW_TEXT_DELETE_lift_lab_mobile_mockups.html`; the lead is asked whether it is the current one. Where it and the guidelines differ, the guidelines were followed.
+- **Deliverables:** `Mono + Accents` tokens for dark and light; sidebar, split top bar, and phone tab bar with full-fill active tabs; Overview, Programs (preview, day selector, guardrails, list), Registry (list and detail), Create Program on its own route `/programs/new` with a live summary and a save bar that stays in reach. One split day is on screen at a time; the others keep what was typed. Inter and JetBrains Mono are bundled (OFL, two new npm packages), so nothing loads from elsewhere and they work offline.
+- **Differences from the mockups, on purpose:** darker status colours for small text in the light theme and a slightly darker muted grey (`#5e6472`), both for 4.5:1 contrast; no target RIR and no automatic deload, because the data model has neither; no "Use in Program" button; Today and Analytics are extra sidebar entries; weekly sets and recent sessions are empty until workouts can be logged.
+- **Review (fresh Opus 5.6 `high`, read-only; code by the main agent, Opus):** no blockers, 5 major, 8 minor. All fixed except one that is a question for the lead (Analytics has no link in the split layout, whose four tabs the guidelines fix). Major: invisible focus ring on the active tab, layout split in two with a larger browser font, faint text on raised surfaces, the registry panel closing on a resize, and sticky bars filling a rotated phone.
+- **Tests:** new `ui/tests/layouts.test.tsx` and `ui/tests/e2e/ui_layouts.spec.ts` (four pages at 8 widths from `360` to `2560px` in both themes). The mouse target minimum in the E2E tests went from `44px` to `34px`, as the guidelines allow; touch stays at `44px`.
+- **Self-Verify:** **PASS** — `lint_ui`, `build_ui` (`tsc`, bundle `211.8 KiB` of `500`), UI unit `194/194`, Playwright E2E `52` passed and `8` skipped (layout tests run in one project only).
+- **Waiting for the lead's sign-off.** Nothing else starts before it.

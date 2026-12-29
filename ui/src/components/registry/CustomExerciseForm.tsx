@@ -6,7 +6,13 @@ import type {
   SecondaryMuscleWeight,
   UserExerciseOverlay,
 } from "@/api/types";
-import { controlClass } from "@/components/forms/classes";
+import {
+  CHECKBOX_CLASS,
+  controlClass,
+  LABEL_CLASS,
+  PRIMARY_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+} from "@/components/forms/classes";
 import { ErrorSummary } from "@/components/forms/ErrorSummary";
 import { leaveFieldOnEnter } from "@/components/forms/enterKey";
 import { describedBy, FieldError, TextField } from "@/components/forms/TextField";
@@ -17,6 +23,7 @@ import {
   useCatalogSelector,
 } from "@/components/registry/formatters";
 import { issueFor, summaryItems, withoutField } from "@/components/registry/registryForm";
+import { Notice } from "@/components/ui/Notice";
 import { setUnsavedChanges, useUnsavedSource } from "@/pwa/unsavedChanges";
 
 const DEFAULT_SECONDARY_VOLUME_WEIGHT = 0.5;
@@ -193,15 +200,15 @@ export function CustomExerciseForm({
     <section
       data-testid="custom-exercise-form"
       aria-labelledby="custom-exercise-form-heading"
-      className="rounded-lg border border-border bg-surface p-4 sm:p-5"
+      className="card p-4 lg:p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <h2 id="custom-exercise-form-heading" className="text-base font-bold text-text">
-            New Custom Exercise
+          <h2 id="custom-exercise-form-heading" className="text-sm font-bold">
+            New Custom Lift
           </h2>
           <p className="mt-1 text-xs text-text-muted">
-            Saved as a user-scoped overlay without altering the append-only master registry.
+            Only you see it. The shared exercise list stays as it is.
           </p>
         </div>
 
@@ -212,7 +219,7 @@ export function CustomExerciseForm({
               void handleCancel();
             }}
             disabled={submitting}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-3 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
+            className={SECONDARY_BUTTON_CLASS}
           >
             Close
           </button>
@@ -220,13 +227,9 @@ export function CustomExerciseForm({
       </div>
 
       {keptNewer ? (
-        <p
-          role="status"
-          data-testid="custom-exercise-kept-newer"
-          className="mt-3 rounded-md border-2 border-warning bg-bg px-3 py-2 text-sm text-text"
-        >
+        <Notice tone="warning" testId="custom-exercise-kept-newer" className="mt-3">
           A newer version was kept. Your change was not saved. The list shows the newer version.
-        </p>
+        </Notice>
       ) : null}
 
       {formError !== null ? (
@@ -276,10 +279,7 @@ export function CustomExerciseForm({
           />
 
           <div className="flex min-w-0 flex-col gap-1">
-            <label
-              htmlFor="custom-exercise-primary-muscle"
-              className="text-xs font-semibold text-text"
-            >
+            <label htmlFor="custom-exercise-primary-muscle" className={LABEL_CLASS}>
               Primary Muscle Group
             </label>
             <select
@@ -309,8 +309,8 @@ export function CustomExerciseForm({
           </div>
         </div>
 
-        <fieldset className="rounded-md border border-border bg-bg p-3">
-          <legend className="px-1 text-xs font-semibold text-text">
+        <fieldset className="m-0 min-w-0 border-0 p-0">
+          <legend className={`p-0 ${LABEL_CLASS}`}>
             Secondary Muscle Groups (optional, 0.5× volume weight)
           </legend>
           {secondaryCandidates.length === 0 ? (
@@ -324,10 +324,10 @@ export function CustomExerciseForm({
                   <label
                     key={mg.id}
                     htmlFor={checkboxId}
-                    className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3 text-xs font-medium transition-colors ${
+                    className={`inline-flex min-h-control cursor-pointer items-center gap-2 rounded-btn px-3 text-xs font-medium transition-colors duration-150 ${
                       checked
-                        ? "border-accent bg-surface text-accent"
-                        : "border-border bg-surface text-text hover:border-accent"
+                        ? "bg-accent-soft text-text"
+                        : "bg-surface-2 text-text-muted hover:text-text"
                     }`}
                   >
                     <input
@@ -337,7 +337,7 @@ export function CustomExerciseForm({
                       checked={checked}
                       disabled={disabled}
                       onChange={(event) => handleToggleSecondary(mg.id, event.target.checked)}
-                      className="h-4 w-4 accent-accent"
+                      className={CHECKBOX_CLASS}
                     />
                     <span>{mg.name}</span>
                   </label>
@@ -350,7 +350,7 @@ export function CustomExerciseForm({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <label
             htmlFor="custom-exercise-benchmark"
-            className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-text"
+            className="inline-flex min-h-control cursor-pointer items-center gap-2.5 text-xs font-medium"
           >
             <input
               id="custom-exercise-benchmark"
@@ -359,7 +359,7 @@ export function CustomExerciseForm({
               checked={benchmarkEligible}
               disabled={disabled}
               onChange={(event) => setBenchmarkEligible(event.target.checked)}
-              className="h-4 w-4 accent-accent"
+              className={CHECKBOX_CLASS}
             />
             <span>Benchmark Eligible (allow benchmark slot assignment)</span>
           </label>
@@ -372,7 +372,7 @@ export function CustomExerciseForm({
                   void handleCancel();
                 }}
                 disabled={submitting}
-                className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface-elevated px-4 text-xs font-semibold text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
+                className={SECONDARY_BUTTON_CLASS}
               >
                 Cancel
               </button>
@@ -381,7 +381,7 @@ export function CustomExerciseForm({
               type="submit"
               data-testid="custom-exercise-submit"
               disabled={disabled}
-              className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-xs font-semibold text-text-inverse transition-colors hover:bg-accent-hover disabled:opacity-60"
+              className={PRIMARY_BUTTON_CLASS}
             >
               {submitting ? "Saving…" : "Create Custom Exercise"}
             </button>
