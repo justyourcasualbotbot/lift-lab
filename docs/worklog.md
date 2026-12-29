@@ -579,4 +579,15 @@
 - **CI:** Fast Gate green on `9dc4c06`.
 - **Self-Verify after the feedback:** **PASS** — `lint_ui`, `build_ui`, UI unit `194/194`, Playwright E2E `53` passed, `9` skipped. This small change had no separate review; the external review at the end of the phase covers it.
 - **Second round of feedback (`2026-12-30`):** a mouse can drag the selectors, and their right edge always cuts through a tab (`ui/src/components/ui/peekGap.ts`), so it is visible that they slide; a fade at the left shows the way back. **PASS** — `lint_ui`, `build_ui`, UI unit `196/196`, Playwright E2E `55` passed, `11` skipped. No separate review, as above.
-- **Waiting for the lead's sign-off.** Nothing else starts before it.
+- **CI:** Fast Gate green on `c7b6c2e`.
+- **Signed off by the lead (`2026-12-30`).** Stage `2.U` is closed. Next: Gate 4A of Stage `2.1`.
+
+---
+
+## Stage `2.1` Gate 4A (`2026-12-30`)
+
+- **PASS** (Sonnet 5.6 `medium`, cold reader; report `tmp/handoff/gate4_stage_2_1.md`): build, Pillars 1–3, and a workout sent and read back using only the API documents. Upload of 20 workouts `38 ms`; download `179 KB` in `41 ms`, and `524 KB` (the limit is `524,288` bytes) with 20 workouts per exercise.
+- **Two remarks on behaviour, no change:** a workout with an unknown split day is stored, because the server cannot tell a wrong ID from a day that was edited away, and a workout must not be lost. A wrong `Content-Type` is answered in Protobuf unless `Accept` asks for JSON; the app always sends the right type.
+- **Documents fixed:** the comments in `sync_api.proto` and `domain.proto` (and so `docs/api_projection.md`) now say how to call the routes, the JSON rules, the errors of a whole request, what an upload must contain, where counting starts, and how the next day is chosen. New for Task `2.2.2`: a `413` is always plain JSON. Four unclear places in the checklist are fixed, and it now covers missed lifts.
+- **Self-Verify:** **PASS** — `gen_proto`, `debug` `163/163`; only comments changed in the schema.
+- **Waiting for the lead's Gate 4B.**

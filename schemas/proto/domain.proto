@@ -383,6 +383,7 @@ message MuscleGroupBalanceState {
   string user_id = 1;
   string muscle_group_id = 2;
   int32 rolling_7d_sessions = 3;
+  // Full days since a counted set, 0 for today; -1 when never trained.
   int32 days_since_last_hit = 4;
   double rolling_7d_effective_sets = 5;
   optional double rolling_7d_effective_load = 6;
@@ -399,6 +400,7 @@ message FollowupClusterTarget {
 
 // Single ordered effort cluster inside a unified PerformedSet.
 message SetClusterEntry {
+  // 0, 1, 2 and so on without a gap. The first cluster is the primary one.
   int32 cluster_index = 1;
   SetClusterType cluster_type = 2;
   double weight_kg = 3;
@@ -426,6 +428,7 @@ message PrescribedSetTarget {
 message PerformedSet {
   string id = 1;
   string performed_exercise_id = 2;
+  // Position in the exercise, counted from 0.
   int32 set_index = 3;
   SetKind set_kind = 4;
   optional int32 rest_before_sec = 5;
@@ -444,6 +447,7 @@ message PerformedExercise {
   string actual_exercise_ref_id = 5;
   optional string swap_reason = 6;
   optional string superset_group_id = 7;
+  // Position in the workout, counted from 0.
   int32 execution_order = 8;
   ExerciseStructuralType structural_type = 9;
   EquipmentSetupProfile equipment_profile_snapshot = 10;
@@ -456,6 +460,10 @@ message PerformedExercise {
 }
 
 // User-owned append-only workout session ledger entry.
+//
+// An upload is refused (validation_failed) unless it has: id, mesocycle_id and split_day_id; phase_tag; started_at; completed_at_epoch_ms, not before started_at; at least one set; for every exercise an id, structural_type, and planned and actual exercises from the user's catalog; for every set an id, set_kind and at least one cluster. IDs are any non-blank text, unique within the workout; the app uses UUIDv7. A split day or slot that is not in the program (any more) is accepted.
+//
+// May be left empty on upload: user_id here and in children, session_id and performed_exercise_id in children (the parent is meant), and sync_status, which is ignored.
 message WorkoutSession {
   string id = 1;
   string user_id = 2;
@@ -463,6 +471,7 @@ message WorkoutSession {
   string split_day_id = 4;
   MesocyclePhase phase_tag = 5;
   TimestampMs started_at = 6;
+  // Required on upload. Absent only while the workout is still running on the phone.
   optional int64 completed_at_epoch_ms = 7;
   string device_id = 8;
   SessionSyncStatus sync_status = 9;

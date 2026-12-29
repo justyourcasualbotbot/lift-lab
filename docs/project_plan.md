@@ -598,7 +598,7 @@
 
 ---
 
-## Stage 2.U — UI Overhaul & Design System *(blocking gate, inserted `2026-12-30`)*
+## Stage 2.U — UI Overhaul & Design System *(inserted and signed off by the lead `2026-12-30`)*
 
 - **Stage ID:** `2.U` *(lead priority: goes before every other open task, also before Gate 4A of Stage `2.1`)*
 - **Goal:** Bring the existing pages in line with the new design system on all three layouts.

@@ -18,7 +18,13 @@ enum IngestItemStatus {
   INGEST_ITEM_STATUS_REJECTED = 4;
 }
 
-// Request for the pre-session hydration bundle (POST /api/v1/sync/hydrate).
+// Request for the pre-session hydration bundle: POST /api/v1/sync/hydrate, answered with a HydrationBundle.
+//
+// Calling both sync routes: send Content-Type application/x-protobuf (what the app uses) or application/json; the answer comes in the same format, or in the one named by Accept. There is no login yet: leave user_id empty, it means the single local user; another one is HTTP 403.
+//
+// JSON follows the Protobuf rules: camelCase names, 64-bit numbers as strings, enums by name, and fields with their default value (0, false, empty) left out of answers.
+//
+// Errors of a whole request carry a CatalogApiErrorResponse: 400 unreadable or over a limit, 403 wrong user or origin, 405 not POST, 415 wrong Content-Type, 421 host not allowed, 5xx temporary fault. 413, body over 1 MiB, is always plain JSON: go by the status, do not decode the body. After a 4xx nothing was stored; after a 5xx some items may be, and sending everything again is safe.
 message HydrationRequest {
   string user_id = 1;
   // The program picked on the phone. It is usable when it names an active program.
@@ -65,7 +71,7 @@ message HydrationBundle {
   repeated ActiveProgramSummary active_programs = 2;
   // The program named by a usable program_id, else the only active one, with all split days and its active mesocycle. Absent when there is no usable program_id and none or several programs are active.
   optional Program program = 3;
-  // Absent when there is no program or the program has no active mesocycle.
+  // Absent when there is no program or the program has no active mesocycle. Days follow each other by day_index and wrap around: it is the day after the one trained last, or after a day skipped with "continue"; a day skipped with "shift" stays next. The first day when nothing is recorded yet, or when the last recorded day is not in the program (any more).
   optional string next_split_day_id = 4;
   repeated MasterExercise master_exercises = 5;
   // Archived overlays are included, so old history keeps its names.
@@ -89,11 +95,12 @@ message MetadataDeltaBatch {
   repeated EquipmentSetupProfile equipment_profiles = 2;
 }
 
-// Upload of queued offline records (POST /api/v1/sync/upload). At most 20 sessions, 100 adjustments and 100 metadata deltas (notes and profiles together); more is HTTP 400. A temporary fault fails the whole request with 5xx: keep the queue and send it all again.
+// Upload of queued offline records: POST /api/v1/sync/upload, answered with an IngestSessionBundleResponse. HTTP 200 only says that every item was handled: read each result, a refused item is REJECTED there. An empty upload is allowed. At most 20 sessions, 100 adjustments and 100 metadata deltas (notes and profiles together); more is HTTP 400. A temporary fault fails the whole request with 5xx: keep the queue and send it all again.
 message IngestSessionBundleRequest {
   string user_id = 1;
   // The uploading device, for diagnostics. Each session keeps its own device_id.
   string device_id = 2;
+  // See WorkoutSession for what an uploaded workout must contain.
   repeated WorkoutSession sessions = 3;
   repeated ScheduleAdjustment schedule_adjustments = 4;
   MetadataDeltaBatch metadata_deltas = 5;

@@ -24,7 +24,8 @@ $MG run --need 8G -- ./scripts/test.sh integration
 ```
 
 **Expected:**
-- [ ] The build ends without warnings and every test passes.
+- [ ] The build ends without an error (a warning would be one) and every test passes. "No work to do"
+      is fine: it was already built.
 
 ### Start a throwaway server (terminal 1)
 
@@ -34,6 +35,12 @@ Leave this running. Port `20699` must be free.
 rm -rf tmp/stage_2_1_data
 WS_DOCKER_ARGS="--name lift-lab-stage-2-1 -p 127.0.0.1:20699:20699 -e LIFT_LAB_HOST=0.0.0.0 -e LIFT_LAB_PORT=20699 -e LIFT_LAB_DATA_DIR=/work/tmp/stage_2_1_data" \
   "${WS_ROOT:-$HOME/ws}/ws-workspaces/cpp23-web/run.sh" "./build/debug/lift-lab-server"
+```
+
+The server prints little. It is ready when this answers, in terminal 2:
+
+```bash
+curl -s --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:20699/health
 ```
 
 ### Helpers (terminal 2)
@@ -219,7 +226,8 @@ upload "{\"sessions\":[$(session late gone a $((NOW - HOUR))),$(session live p1 
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' $BASE/api/v1/sync/hydrate
 curl -sS -o /dev/null -w '%{http_code}\n' $BASE/api/v1/sync/upload
-post /api/v1/sync/upload '{"userId":"somebody-else"}' | jq -c '.error.code'
+curl -sS -w ' %{http_code}\n' -H 'Content-Type: application/json' -d '{"userId":"somebody-else"}' \
+  $BASE/api/v1/sync/upload
 MANY=$(seq 1 21 | sed 's/.*/{"id":"m&"}/' | paste -sd,)
 curl -sS -w ' %{http_code}\n' -H 'Content-Type: application/json' -d "{\"sessions\":[$MANY]}" \
   $BASE/api/v1/sync/upload
@@ -227,8 +235,27 @@ curl -sS -w ' %{http_code}\n' -H 'Content-Type: application/json' -d "{\"session
 
 **Expected:**
 - [ ] `405` and `405`.
-- [ ] `"ERROR_CODE_PERMISSION_DENIED"` (the HTTP status is `403`).
+- [ ] An error with `ERROR_CODE_PERMISSION_DENIED` and `403`.
 - [ ] An error naming "at most 20 sessions" and `400`.
+
+### 2.6 A missed lift
+
+A set with 0 reps is a missed lift: kept, but not counted. Reps that were not sent are a mistake.
+
+```bash
+summary
+upload "{\"sessions\":[$(session miss p1 a $((NOW - HOUR / 6)) ex-barbell-bench-press 0)]}"
+summary
+NOREPS=$(session noreps p1 a $((NOW - HOUR / 12)) | jq -c 'del(.. | .repsCompleted?)')
+upload "{\"sessions\":[$NOREPS]}"
+```
+
+**Expected:**
+- [ ] The workout with 0 reps is `STORED`. Bench has one more history entry, and `chestSets` does
+      not change.
+- [ ] It still counts as the last workout: `next` goes from `p1-c` to `p1-b`.
+- [ ] The workout without reps is `REJECTED` with code `validation_failed`, and the message names
+      `reps_completed`.
 
 ---
 
@@ -244,8 +271,9 @@ The integration test builds 20 weeks of a 5-day program with 7 exercises a day a
 **Expected:**
 - [ ] Upload of 20 full workouts finishes well under `2000 ms`.
 - [ ] Download with 6 entries per exercise is under `256000` bytes (250 KB) and `1000 ms`.
-- [ ] Download with 20 entries per exercise is at most `524288` bytes (512 KB); the oldest history
-      entries are left out.
+- [ ] Download with 20 entries per exercise is at most `524288` bytes (512 KB); the line
+      also says that not all 700 history entries were sent. (That the oldest go first is checked by
+      the test "Sync trimming drops the oldest history first".)
 
 ---
 
@@ -263,5 +291,5 @@ rm -rf tmp/stage_2_1_data
 
 - [ ] Setup: build and tests green.
 - [ ] Pillar 1: stored, already stored, content conflict and newest-wins behave as described.
-- [ ] Pillar 2: skipped days, wrong clock, unknown exercise, deleted program and refused requests.
+- [ ] Pillar 2: skipped days, wrong clock, unknown exercise, deleted program, refused requests and missed lifts.
 - [ ] Pillar 3: size and speed within the limits.

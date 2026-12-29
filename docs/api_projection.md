@@ -693,7 +693,7 @@ Rolling 7-day frequency, effective-set, and guardrail state for one muscle group
 | `1` | `user_id` | `userId` | `string` | singular | — |
 | `2` | `muscle_group_id` | `muscleGroupId` | `string` | singular | — |
 | `3` | `rolling_7d_sessions` | `rolling7dSessions` | `int32` | singular | — |
-| `4` | `days_since_last_hit` | `daysSinceLastHit` | `int32` | singular | — |
+| `4` | `days_since_last_hit` | `daysSinceLastHit` | `int32` | singular | Full days since a counted set, 0 for today; -1 when never trained. |
 | `5` | `rolling_7d_effective_sets` | `rolling7dEffectiveSets` | `double` | singular | — |
 | `6` | `rolling_7d_effective_load` | `rolling7dEffectiveLoad` | `double` | optional | — |
 | `7` | `guardrail_status` | `guardrailStatus` | `liftlab.v1.MuscleGuardrailStatus` | singular | — |
@@ -712,7 +712,7 @@ Executed exercise record within a workout session including equipment snapshot a
 | `5` | `actual_exercise_ref_id` | `actualExerciseRefId` | `string` | singular | — |
 | `6` | `swap_reason` | `swapReason` | `string` | optional | — |
 | `7` | `superset_group_id` | `supersetGroupId` | `string` | optional | — |
-| `8` | `execution_order` | `executionOrder` | `int32` | singular | — |
+| `8` | `execution_order` | `executionOrder` | `int32` | singular | Position in the workout, counted from 0. |
 | `9` | `structural_type` | `structuralType` | `liftlab.v1.ExerciseStructuralType` | singular | — |
 | `10` | `equipment_profile_snapshot` | `equipmentProfileSnapshot` | `liftlab.v1.EquipmentSetupProfile` | singular | — |
 | `11` | `rep_target_established` | `repTargetEstablished` | `int32` | optional | — |
@@ -730,7 +730,7 @@ Unified performed set containing timing telemetry, target snapshot, and ordered 
 | ---: | :--- | :--- | :--- | :--- | :--- |
 | `1` | `id` | `id` | `string` | singular | — |
 | `2` | `performed_exercise_id` | `performedExerciseId` | `string` | singular | — |
-| `3` | `set_index` | `setIndex` | `int32` | singular | — |
+| `3` | `set_index` | `setIndex` | `int32` | singular | Position in the exercise, counted from 0. |
 | `4` | `set_kind` | `setKind` | `liftlab.v1.SetKind` | singular | — |
 | `5` | `rest_before_sec` | `restBeforeSec` | `int32` | optional | — |
 | `6` | `set_duration_sec` | `setDurationSec` | `int32` | optional | — |
@@ -900,7 +900,7 @@ Single ordered effort cluster inside a unified PerformedSet.
 
 | # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
 | ---: | :--- | :--- | :--- | :--- | :--- |
-| `1` | `cluster_index` | `clusterIndex` | `int32` | singular | — |
+| `1` | `cluster_index` | `clusterIndex` | `int32` | singular | 0, 1, 2 and so on without a gap. The first cluster is the primary one. |
 | `2` | `cluster_type` | `clusterType` | `liftlab.v1.SetClusterType` | singular | — |
 | `3` | `weight_kg` | `weightKg` | `double` | singular | — |
 | `4` | `weight_unit` | `weightUnit` | `liftlab.v1.WeightUnit` | singular | — |
@@ -940,7 +940,7 @@ User-owned mutable LWW customization or custom exercise overlay on the registry.
 
 #### Message `liftlab.v1.WorkoutSession`
 
-User-owned append-only workout session ledger entry.
+User-owned append-only workout session ledger entry. An upload is refused (validation_failed) unless it has: id, mesocycle_id and split_day_id; phase_tag; started_at; completed_at_epoch_ms, not before started_at; at least one set; for every exercise an id, structural_type, and planned and actual exercises from the user's catalog; for every set an id, set_kind and at least one cluster. IDs are any non-blank text, unique within the workout; the app uses UUIDv7. A split day or slot that is not in the program (any more) is accepted. May be left empty on upload: user_id here and in children, session_id and performed_exercise_id in children (the parent is meant), and sync_status, which is ignored.
 
 | # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
 | ---: | :--- | :--- | :--- | :--- | :--- |
@@ -950,7 +950,7 @@ User-owned append-only workout session ledger entry.
 | `4` | `split_day_id` | `splitDayId` | `string` | singular | — |
 | `5` | `phase_tag` | `phaseTag` | `liftlab.v1.MesocyclePhase` | singular | — |
 | `6` | `started_at` | `startedAt` | `liftlab.v1.TimestampMs` | singular | — |
-| `7` | `completed_at_epoch_ms` | `completedAtEpochMs` | `int64` | optional | — |
+| `7` | `completed_at_epoch_ms` | `completedAtEpochMs` | `int64` | optional | Required on upload. Absent only while the workout is still running on the phone. |
 | `8` | `device_id` | `deviceId` | `string` | singular | — |
 | `9` | `sync_status` | `syncStatus` | `liftlab.v1.SessionSyncStatus` | singular | — |
 | `10` | `readiness_tag` | `readinessTag` | `liftlab.v1.ReadinessTag` | optional | — |
@@ -1034,7 +1034,7 @@ Everything the phone needs to run a workout offline.
 | `1` | `hydration_epoch` | `hydrationEpoch` | `liftlab.v1.TimestampMs` | singular | Server time at which the bundle was built. |
 | `2` | `active_programs` | `activePrograms` | `liftlab.v1.ActiveProgramSummary` | repeated | Every active program of the user. |
 | `3` | `program` | `program` | `liftlab.v1.Program` | optional | The program named by a usable program_id, else the only active one, with all split days and its active mesocycle. Absent when there is no usable program_id and none or several programs are active. |
-| `4` | `next_split_day_id` | `nextSplitDayId` | `string` | optional | Absent when there is no program or the program has no active mesocycle. |
+| `4` | `next_split_day_id` | `nextSplitDayId` | `string` | optional | Absent when there is no program or the program has no active mesocycle. Days follow each other by day_index and wrap around: it is the day after the one trained last, or after a day skipped with "continue"; a day skipped with "shift" stays next. The first day when nothing is recorded yet, or when the last recorded day is not in the program (any more). |
 | `5` | `master_exercises` | `masterExercises` | `liftlab.v1.MasterExercise` | repeated | — |
 | `6` | `overlays` | `overlays` | `liftlab.v1.UserExerciseOverlay` | repeated | Archived overlays are included, so old history keeps its names. |
 | `7` | `equipment_profiles` | `equipmentProfiles` | `liftlab.v1.EquipmentSetupProfile` | repeated | — |
@@ -1047,7 +1047,7 @@ Everything the phone needs to run a workout offline.
 
 #### Message `liftlab.v1.HydrationRequest`
 
-Request for the pre-session hydration bundle (POST /api/v1/sync/hydrate).
+Request for the pre-session hydration bundle: POST /api/v1/sync/hydrate, answered with a HydrationBundle. Calling both sync routes: send Content-Type application/x-protobuf (what the app uses) or application/json; the answer comes in the same format, or in the one named by Accept. There is no login yet: leave user_id empty, it means the single local user; another one is HTTP 403. JSON follows the Protobuf rules: camelCase names, 64-bit numbers as strings, enums by name, and fields with their default value (0, false, empty) left out of answers. Errors of a whole request carry a CatalogApiErrorResponse: 400 unreadable or over a limit, 403 wrong user or origin, 405 not POST, 415 wrong Content-Type, 421 host not allowed, 5xx temporary fault. 413, body over 1 MiB, is always plain JSON: go by the status, do not decode the body. After a 4xx nothing was stored; after a 5xx some items may be, and sending everything again is safe.
 
 | # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
 | ---: | :--- | :--- | :--- | :--- | :--- |
@@ -1067,13 +1067,13 @@ Result for one uploaded item.
 
 #### Message `liftlab.v1.IngestSessionBundleRequest`
 
-Upload of queued offline records (POST /api/v1/sync/upload). At most 20 sessions, 100 adjustments and 100 metadata deltas (notes and profiles together); more is HTTP 400. A temporary fault fails the whole request with 5xx: keep the queue and send it all again.
+Upload of queued offline records: POST /api/v1/sync/upload, answered with an IngestSessionBundleResponse. HTTP 200 only says that every item was handled: read each result, a refused item is REJECTED there. An empty upload is allowed. At most 20 sessions, 100 adjustments and 100 metadata deltas (notes and profiles together); more is HTTP 400. A temporary fault fails the whole request with 5xx: keep the queue and send it all again.
 
 | # | Field | JSON Name | Proto Type | Cardinality / Notes | Description |
 | ---: | :--- | :--- | :--- | :--- | :--- |
 | `1` | `user_id` | `userId` | `string` | singular | — |
 | `2` | `device_id` | `deviceId` | `string` | singular | The uploading device, for diagnostics. Each session keeps its own device_id. |
-| `3` | `sessions` | `sessions` | `liftlab.v1.WorkoutSession` | repeated | — |
+| `3` | `sessions` | `sessions` | `liftlab.v1.WorkoutSession` | repeated | See WorkoutSession for what an uploaded workout must contain. |
 | `4` | `schedule_adjustments` | `scheduleAdjustments` | `liftlab.v1.ScheduleAdjustment` | repeated | — |
 | `5` | `metadata_deltas` | `metadataDeltas` | `liftlab.v1.MetadataDeltaBatch` | singular | — |
 
