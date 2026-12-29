@@ -44,6 +44,10 @@ struct QuantizedLoad {
   return static_cast<double>(*set_duration_sec) / static_cast<double>(total_working_reps);
 }
 
+// A working set with at least one completed rep. A set with 0 reps is a missed
+// lift: it is stored, but does not count as training volume.
+[[nodiscard]] bool counts_as_working_set(const PerformedSet& set) noexcept;
+
 // Overload operating on a PerformedSet. Warmup sets return std::nullopt.
 [[nodiscard]] std::optional<double> compute_avg_rep_time_sec(const PerformedSet& set) noexcept;
 

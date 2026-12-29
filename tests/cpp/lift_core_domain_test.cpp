@@ -626,6 +626,42 @@ TEST_CASE("Rolling 7-day muscle-group balance guardrails and recency", "[lift_co
   CHECK((*res)[4].guardrail_status == MuscleGuardrailStatus::kUnderTrained);
 }
 
+TEST_CASE("A missed lift is a valid set but no working set", "[lift_core][performed_set]") {
+  auto missed = make_valid_working_set();
+  missed.clusters[0].reps_completed = 0;
+  missed.avg_rep_time_sec = std::nullopt;
+  CHECK(validate_performed_set(missed, ExerciseStructuralType::kStandard).has_value());
+  CHECK_FALSE(counts_as_working_set(missed));
+  CHECK_FALSE(compute_avg_rep_time_sec(missed).has_value());
+
+  // Missed at the top weight, then reps with less: a set was trained.
+  auto dropped = missed;
+  dropped.clusters.push_back(make_cluster(1, SetClusterType::kDropset, 60.0, 6));
+  CHECK(validate_performed_set(dropped, ExerciseStructuralType::kStandard).has_value());
+  CHECK(counts_as_working_set(dropped));
+
+  auto warmup = make_valid_working_set();
+  warmup.set_kind = SetKind::kWarmup;
+  CHECK_FALSE(counts_as_working_set(warmup));
+}
+
+TEST_CASE("Missed lifts add nothing to the rolling 7-day balance", "[lift_core][balance]") {
+  const TimestampMs now_ms = 1'700'864'000'000LL;
+  const auto input = make_balance_input(now_ms);
+  std::vector<WorkoutSession> sessions = {
+      make_session_for_balance(now_ms, "s_reps", 5, "ex_bench", 3, 0),
+      make_session_for_balance(now_ms, "s_missed", 1, "ex_bench", 2, 0),
+  };
+  for (auto& set : sessions[1].exercises[0].sets) {
+    set.clusters[0].reps_completed = 0;
+  }
+  const auto res = compute_rolling_7d_balance(input, sessions);
+  REQUIRE(res.has_value());
+  CHECK((*res)[0].rolling_7d_effective_sets == Catch::Approx(3.0));
+  CHECK((*res)[0].rolling_7d_sessions == 1);
+  CHECK((*res)[0].days_since_last_hit == 5);
+}
+
 TEST_CASE("Planned program balance preview and invalid balance input rejection",
           "[lift_core][balance]") {
   const TimestampMs now_ms = 1'700'864'000'000LL;
@@ -1046,7 +1082,7 @@ TEST_CASE("WorkoutSession needs a phase, a finish time, a set, and specified enu
       {"workout_session.exercises[0].sets[0].set_kind",
        [](auto& s) { first_set(s).set_kind = SetKind::kUnspecified; }},
       {"workout_session.exercises[0].sets[0].clusters[0].reps_completed",
-       [](auto& s) { first_cluster(s).reps_completed = 0; }},
+       [](auto& s) { first_cluster(s).reps_completed = -1; }},
   });
 }
 

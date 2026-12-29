@@ -869,6 +869,40 @@ TEST_CASE("Phase 2 sync: the bundle carries the history and the catalog", "[inte
   CHECK(notes == std::vector<std::string>{long_id("full-n"), "on-exercise-0"});
 }
 
+TEST_CASE("Phase 2 sync: a missed lift is kept but adds no sets", "[integration][phase2]") {
+  const Server server;
+  create_program(server, "p", three_days());
+  const std::int64_t base = now_ms() - (10 * kHour);
+  pb::IngestSessionBundleRequest req;
+  *req.add_sessions() = make_session({.id = "s1", .day = 0, .finished = base});
+  expect_statuses(upload(server, req).session_results(), {kStored});
+  const auto before = hydrate(server);
+
+  pb::IngestSessionBundleRequest missed;
+  *missed.add_sessions() = make_session({.id = "s2", .day = 1, .finished = base + kHour});
+  for (auto& set : *missed.mutable_sessions(0)->mutable_exercises(0)->mutable_sets()) {
+    set.mutable_clusters(0)->set_reps_completed(0);
+  }
+  expect_statuses(upload(server, missed).session_results(), {kStored});
+  const auto after = hydrate(server);
+  CHECK(history_size(after) == history_size(before) + 1);
+  CHECK(chest_sets(after) == chest_sets(before));
+  CHECK(after.next_split_day_id() == "p-day-2");
+
+  // Reps left out are not a missed lift.
+  pb::IngestSessionBundleRequest unknown;
+  *unknown.add_sessions() = make_session({.id = "s3", .day = 2, .finished = base + (2 * kHour)});
+  unknown.mutable_sessions(0)
+      ->mutable_exercises(0)
+      ->mutable_sets(0)
+      ->mutable_clusters(0)
+      ->clear_reps_completed();
+  const auto refused = upload(server, unknown);
+  expect_statuses(refused.session_results(), {kRejected});
+  CHECK(refused.session_results(0).message().starts_with(
+      "workout_session.exercises[0].sets[0].clusters[0].reps_completed: "));
+}
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("Phase 2 sync: next day and skipped days", "[integration][phase2]") {
   const Server server;

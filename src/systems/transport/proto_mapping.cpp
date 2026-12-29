@@ -1056,7 +1056,8 @@ void to_proto(const core::FollowupClusterTarget& src, pb::FollowupClusterTarget*
   out.cluster_type = from_proto(src.cluster_type());
   out.weight_kg = src.weight_kg();
   out.weight_unit = from_proto(src.weight_unit());
-  out.reps_completed = src.reps_completed();
+  // Not sent is not 0, a missed lift. The validator refuses -1.
+  out.reps_completed = src.has_reps_completed() ? src.reps_completed() : -1;
   if (src.has_rir()) {
     out.rir = src.rir();
   }

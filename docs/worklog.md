@@ -533,7 +533,7 @@
 - **Handoff:** `tmp/handoff/2.1.2.md` (bus requests, error codes, notes for `2.1.3`)
 - **Deliverables:** `AppendWorkoutSession` and `AppendScheduleAdjustment` replace the overwriting save (first version stays, identical repeat recognised, missing mesocycle, unknown exercise, and invalid content refused, check and insert in one transaction); queries for exercise history, last working session per exercise, and newest records of a mesocycle; `validate_workout_session` and one shared exercise-attribution rule in `lift_core`. No migration needed.
 - **Review (fresh Opus 5.6 `high`, read-only):** 1 blocker, 1 major, 6 minor. Fixed, except the 0-reps rule, which waits for the lead. Blocker: a workout with an own overlay of a master exercise was refused for good. Major: one session with a wrong future date would have held back the next training day and the balance for good; the queries now take a time limit, and the plan has a "Wrong phone clock" rule.
-- **Open with the lead:** whether a set may have 0 reps (a missed lift). Today it refuses the whole workout.
+- **Open with the lead:** whether a set may have 0 reps (a missed lift). Today it refuses the whole workout. *(Answered `2026-12-30`: yes, see D-F.)*
 - **Self-Verify:** **PASS** — `debug`, `asan`, `tsan` `135/135` each; WASM build; `lint_cpp`. One-year data: history of 60 exercises at most `17.4 ms`, last working sessions `3.6 ms` (limit `150 ms`).
 
 ---
@@ -546,3 +546,22 @@
 - **Measured** (5 days, 7 exercises each, 5 sets): download with the last 6 workouts `179 KB` in `35 ms`; with the last 20 trimmed to `512 KB`; upload of 20 full workouts `19 ms` (`debug`).
 - **Self-Verify:** **PASS** — `debug`, `clang-debug`, `asan`, `tsan` `159/159` each; integration `20/20`; WASM build and parity; `lint_cpp`.
 - **Known limits:** a workout with a wrong future date still shows in the history; metadata with the same version and time but other content overwrites, as before.
+
+---
+
+## Stage `2.1` Gates 1–3 (`2026-12-27`)
+
+- **Local, on `ccbe214`:** `debug`, `clang-debug`, `asan`, `tsan` `159/159` each; integration `20/20`; WASM build and parity; `lint_cpp`; `lint_ui`; UI unit `183/183`; Playwright E2E `44/44` against the new server; bundle `207.33 KiB`.
+- **CI:** Fast Gate green on `56d747e` and `d08672b`. The Deep Gate must be started by the lead: the token may not start workflows (`403`). It also covers the runtime image, which was not rebuilt locally.
+- **E2E setup:** the tests need a running server. Start it as in `ci-deep.yml`: server and Playwright in one workspace container, own data directory, `PLAYWRIGHT_BASE_URL=http://127.0.0.1:20600`, 8 workers.
+- **Paused before Gate 4A** for the lead.
+
+---
+
+### Missed lifts (0 reps) and lead decisions (`2026-12-30`)
+- **Lead decisions:** (1) a set may have 0 reps (plan, D-F). (2) One external review at the end of Phase 2, none for Stage `2.1`. (3) A UI overhaul goes before everything else, also before Gate 4A of Stage `2.1`; it blocks the next task until the lead signs off.
+- **Deliverables:** a 0-rep set is stored and returned; `counts_as_working_set` in `lift_core` decides what counts for weekly sets, frequency, and "days since last hit", and the ledger query follows the same rule. `reps_completed` is now `optional` in Protobuf and a set without it is refused, so a client that forgets it cannot store a false missed lift.
+- **Review (fresh Opus 5.6 `high`, read-only; code by the main agent, Opus):** no blockers, no major in the code, 5 minor, all accepted. Two are rules for the phone: `avg_rep_time_sec` stays empty with 0 reps, and `failure_rep_marker` counts from 1.
+- **Caught by the 1-year budget test:** the first version of the query took `722 ms` instead of `4 ms`; the join order is now fixed.
+- **Self-Verify:** **PASS** — `debug` `163/163`, `asan` `162/162` (before one test was split in two); WASM build; `lint_cpp`.
+- **CI:** the lead reported that the GitHub Actions credit is used up. The repository is public, and standard runners are free for public repositories, so the gates should still run. To be confirmed with the next push.

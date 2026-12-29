@@ -37,6 +37,13 @@ CoreResult<double> estimate_e1rm_kg(double weight_kg, std::int32_t reps,
   return estimate;
 }
 
+bool counts_as_working_set(const PerformedSet& set) noexcept {
+  return set.set_kind == SetKind::kWorking &&
+         std::ranges::any_of(set.clusters, [](const SetClusterEntry& cluster) {
+           return cluster.reps_completed > 0;
+         });
+}
+
 std::optional<double> compute_avg_rep_time_sec(const PerformedSet& set) noexcept {
   if (set.set_kind != SetKind::kWorking) {
     return std::nullopt;

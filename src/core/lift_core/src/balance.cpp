@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 
+#include "lift_core/metrics.hpp"
+
 namespace lift_lab::core {
 
 namespace {
@@ -270,7 +272,7 @@ struct MuscleAccumulator {
 [[nodiscard]] std::int32_t count_working_sets(const PerformedExercise& performed_ex) noexcept {
   std::int32_t working_sets = 0;
   for (const auto& set : performed_ex.sets) {
-    if (set.set_kind == SetKind::kWorking) {
+    if (counts_as_working_set(set)) {
       ++working_sets;
     }
   }

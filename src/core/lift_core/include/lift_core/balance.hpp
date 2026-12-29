@@ -61,7 +61,7 @@ struct MuscleGroupBalanceInput {
 
 // Computes rolling 7-day muscle-group frequency, days_since_last_hit (-1 when
 // never hit), effective sets (1.0 primary, secondary.volume_weight secondary,
-// 0.0 warmup), rolling_7d_effective_load (std::nullopt in Phases 1-3), and
+// 0.0 warmup or missed lift), rolling_7d_effective_load (std::nullopt in Phases 1-3), and
 // guardrail status/reason.
 [[nodiscard]] CoreResult<std::vector<MuscleGroupBalanceState>> compute_rolling_7d_balance(
     const MuscleGroupBalanceInput& input, const std::vector<WorkoutSession>& sessions);

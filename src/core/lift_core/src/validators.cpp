@@ -293,9 +293,10 @@ constexpr std::size_t kSingleTrailingPartialClusterCount = 2;
                                 "cluster weight_unit must be a named value",
                                 indexed_field("performed_set.clusters", idx, "weight_unit"));
   }
-  if (cluster.reps_completed < 1) {
+  // 0 is a missed lift.
+  if (cluster.reps_completed < 0) {
     return ws::unexpected_error(CoreErrorCode::kInvalidSetCluster,
-                                "cluster reps_completed must be >= 1",
+                                "cluster reps_completed must be set and >= 0",
                                 indexed_field("performed_set.clusters", idx, "reps_completed"));
   }
   if (cluster.rir.has_value()) {

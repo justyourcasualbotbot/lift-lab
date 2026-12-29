@@ -1331,6 +1331,36 @@ TEST_CASE("The last working session of each exercise ignores warmup-only session
         std::vector<core::WorkoutSession>{s4});
 }
 
+TEST_CASE("A session of missed lifts is stored but is not the last working session",
+          "[persistence][integrity][history]") {
+  LedgerFixture f;
+  const core::WorkoutSession trained = f.must_append(make_session("s1", kT0));
+  core::WorkoutSession missed = make_session("s2", kT0 + 1000);
+  for (auto& set : missed.exercises[0].sets) {
+    set.clusters[0].reps_completed = 0;
+  }
+  // Completed warm-up reps do not make up for it.
+  missed.exercises[0].sets.push_back(make_set("s2-warmup", 9, core::SetKind::kWarmup));
+  const core::WorkoutSession stored = f.must_append(missed);
+  CHECK(stored.exercises[0].sets[0].clusters[0].reps_completed == 0);
+
+  const auto reply =
+      f.store.query_last_working_sessions({.user_id = "u1", .as_of_epoch_ms = kAsOf});
+  REQUIRE(reply.ok);
+  CHECK(reply.sessions == std::vector<core::WorkoutSession>{trained});
+
+  // Missed at the top weight, then reps with less.
+  core::WorkoutSession dropped = make_session("s3", kT0 + 2000);
+  auto& clusters = dropped.exercises[0].sets[0].clusters;
+  clusters.push_back(clusters[0]);
+  clusters[0].reps_completed = 0;
+  clusters[1].cluster_index = 1;
+  clusters[1].cluster_type = core::SetClusterType::kDropset;
+  const core::WorkoutSession counted = f.must_append(dropped);
+  CHECK(f.store.query_last_working_sessions({.user_id = "u1", .as_of_epoch_ms = kAsOf}).sessions ==
+        std::vector<core::WorkoutSession>{counted});
+}
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("The latest records of a mesocycle are its newest session and skipped day",
           "[persistence][integrity][history]") {

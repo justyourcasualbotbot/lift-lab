@@ -87,6 +87,7 @@ constexpr auto kTestTimeout = std::chrono::milliseconds(3000);
     core::PerformedSet set;
     set.id = id + "-set-" + std::to_string(i);
     set.set_kind = core::SetKind::kWorking;
+    set.clusters.emplace_back().reps_completed = 8;
     performed.sets.push_back(set);
   }
   session.exercises.push_back(performed);

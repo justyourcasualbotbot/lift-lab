@@ -489,7 +489,8 @@ struct QueryLastWorkingSessionsReply {
   bool ok = false;
   PersistenceErrorCode error_code = PersistenceErrorCode::kNone;
   std::string error_message{};
-  // Every exercise with a working set on record by as_of, by exercise_ref_id.
+  // Every exercise with a working set (at least one completed rep) on record by
+  // as_of, by exercise_ref_id.
   std::vector<LastWorkingSession> exercises{};
   // The sessions named above, whole, each once, oldest first.
   std::vector<core::WorkoutSession> sessions{};

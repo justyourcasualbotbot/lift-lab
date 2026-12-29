@@ -403,8 +403,11 @@ message SetClusterEntry {
   SetClusterType cluster_type = 2;
   double weight_kg = 3;
   WeightUnit weight_unit = 4;
-  int32 reps_completed = 5;
+  // Required: a set without it is refused. 0 is a missed lift, so a client that
+  // forgets the field must not look like one.
+  optional int32 reps_completed = 5;
   optional double rir = 6;
+  // The rep that failed, counted from 1; a missed first rep is 1.
   optional int32 failure_rep_marker = 7;
   optional int32 predicted_failure_rep = 8;
   FollowupClusterTarget followup_target = 9;

@@ -2883,8 +2883,9 @@ class ExerciseHistoryReader {
   StatementGuard notes_;
 };
 
-// Per exercise, the newest session holding a working set of it, among those
-// completed by as_of.
+// Per exercise, the newest session holding a working set of it with a completed
+// rep (as counts_as_working_set in lift_core), among those completed by as_of.
+// The inner CROSS JOIN keeps SQLite from reading every cluster of the user.
 [[nodiscard]] PersistenceResult<std::vector<LastWorkingSession>> load_last_working_sessions(
     sqlite3* db, const std::string& user_id, core::TimestampMs as_of_epoch_ms) {
   auto stmt =
@@ -2894,8 +2895,12 @@ class ExerciseHistoryReader {
                    "CROSS JOIN workout_sessions ws "
                    "WHERE pe.user_id = ? AND ws.user_id = pe.user_id AND ws.id = pe.session_id "
                    "  AND ws.completed_at_epoch_ms <= ? "
-                   "  AND EXISTS (SELECT 1 FROM performed_sets ps WHERE ps.user_id = pe.user_id"
-                   "              AND ps.performed_exercise_id = pe.id AND ps.set_kind = ?) "
+                   "  AND EXISTS (SELECT 1 FROM performed_sets ps "
+                   "              CROSS JOIN performed_set_clusters pc "
+                   "              WHERE ps.user_id = pe.user_id "
+                   "                AND ps.performed_exercise_id = pe.id AND ps.set_kind = ? "
+                   "                AND pc.user_id = ps.user_id AND pc.performed_set_id = ps.id "
+                   "                AND pc.reps_completed > 0) "
                    "ORDER BY pe.actual_exercise_ref_id, ws.started_at_epoch_ms DESC, ws.id DESC;");
   if (!stmt.has_value()) {
     return ws::unexpected_error(std::move(stmt.error()));

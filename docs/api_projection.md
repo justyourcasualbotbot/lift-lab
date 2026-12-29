@@ -904,9 +904,9 @@ Single ordered effort cluster inside a unified PerformedSet.
 | `2` | `cluster_type` | `clusterType` | `liftlab.v1.SetClusterType` | singular | — |
 | `3` | `weight_kg` | `weightKg` | `double` | singular | — |
 | `4` | `weight_unit` | `weightUnit` | `liftlab.v1.WeightUnit` | singular | — |
-| `5` | `reps_completed` | `repsCompleted` | `int32` | singular | — |
+| `5` | `reps_completed` | `repsCompleted` | `int32` | optional | Required: a set without it is refused. 0 is a missed lift, so a client that forgets the field must not look like one. |
 | `6` | `rir` | `rir` | `double` | optional | — |
-| `7` | `failure_rep_marker` | `failureRepMarker` | `int32` | optional | — |
+| `7` | `failure_rep_marker` | `failureRepMarker` | `int32` | optional | The rep that failed, counted from 1; a missed first rep is 1. |
 | `8` | `predicted_failure_rep` | `predictedFailureRep` | `int32` | optional | — |
 | `9` | `followup_target` | `followupTarget` | `liftlab.v1.FollowupClusterTarget` | singular | — |
 | `10` | `intra_cluster_rest_sec` | `intraClusterRestSec` | `int32` | optional | — |
