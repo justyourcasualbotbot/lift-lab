@@ -620,3 +620,13 @@
 - **Review (fresh Opus 5.6 `high`, read-only; code by Sonnet 5.6 `medium`):** no blockers, no way found to lose a workout, 1 major, 5 minor, all fixed by the main agent. Major: with two tabs syncing at once, the answer to an old upload could mark a newer change of a note as sent. Changes and downloads now carry an ID that is never used again. Also: a blocked database upgrade no longer stops the app start without a word, and times or versions that are not whole numbers are refused instead of being sent as 0.
 - **Second review of the fixes:** 4 minor points and missing tests; fixed, except that a theme change right after a blocked start can reset the saved weight unit (very rare, left).
 - **Self-Verify:** **PASS** — `lint_ui`, UI unit `293/293` (with Task `2.2.1`).
+
+---
+
+### Task `2.2.1` — Execution state machines (`2027-01-01`)
+- **Handoff:** `tmp/handoff/2.2.1.md` (how callers must use them)
+- **Deliverables:** `accordionFsm` (one open card, superset turns), `timerFsm` (one button, rest and set times), `historyLookbackFsm` (read-only look back), with random-sequence tests for every invariant.
+- **Reviews (three, each a fresh Opus 5.6 `high`, read-only; first code by Sonnet 5.6 `medium`):** no blocker and no lost set in any of them, but each of the first two found 5 major cases where a wrong rest or set time was stored (late logs, double taps, undo, pauses). The main agent therefore rewrote the timer: it keeps the list of taps, logs, and pauses and reads everything from it, so an undo only takes an entry away. **Rule: only two taps give a value, anything in doubt stays empty.** Done sets are sent to the cards as counts, so both cannot drift apart. The third review found 3 major and 5 minor edge cases; fixed, except the two below.
+- **Open for the design of `/workout/today`:** typing the reps first and tapping "end" afterwards starts the next set. The page has to prevent this.
+- **Accepted:** after a swap in the middle of a superset the new exercise gets its turns first until it has caught up.
+- **Self-Verify:** **PASS** — `lint_ui`, 44 tests of its own.
