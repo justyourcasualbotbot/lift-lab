@@ -63,7 +63,7 @@ message RecentSession {
   string split_day_id = 3;
   // Empty when the day is not in a program any more.
   string split_day_name = 4;
-  // Empty when the program does not exist any more.
+  // Also empty when the day was removed from the program and the mesocycle of the workout has ended.
   string program_name = 5;
   TimestampMs started_at = 6;
   TimestampMs completed_at = 7;
@@ -104,7 +104,7 @@ message HydrationBundle {
   // Current balance, computed at hydration.
   repeated MuscleGroupBalanceState muscle_group_balance = 12;
   optional MicroPolicyArtifact micro_policy = 13;
-  // Workouts started in the last 8 days, of all programs and also without a program choice, newest first, at most 50.
+  // Workouts started in the last 8 days, of all programs and also without a program choice, newest first, at most 50. With a wrong phone clock one may be dated up to 24 hours after hydration_epoch.
   repeated RecentSession recent_sessions = 14;
 }
 

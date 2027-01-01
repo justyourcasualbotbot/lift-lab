@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <exception>
 #include <lift_core/balance.hpp>
+#include <lift_core/metrics.hpp>
 #include <map>
 #include <optional>
 #include <set>
@@ -281,6 +282,76 @@ void choose_program(std::vector<core::Program> programs,
   }
 }
 
+// The names a recent workout is shown with, from programs of every status.
+struct ProgramNames {
+  struct Day {
+    std::string day_name;
+    std::string program_name;
+  };
+  std::map<std::string, Day> by_split_day;
+  std::map<std::string, std::string> by_mesocycle;
+};
+
+[[nodiscard]] ProgramNames program_names(const std::vector<core::Program>& programs) {
+  ProgramNames names;
+  for (const auto& program : programs) {
+    for (const auto& day : program.split_days) {
+      names.by_split_day.try_emplace(day.id, day.name, program.name);
+    }
+    if (const auto& meso = program.active_mesocycle; meso.has_value()) {
+      names.by_mesocycle.try_emplace(meso->id, program.name);
+    }
+  }
+  return names;
+}
+
+[[nodiscard]] RecentSession to_recent(const core::WorkoutSession& session,
+                                      const ProgramNames& names) {
+  RecentSession out{.session_id = session.id,
+                    .mesocycle_id = session.mesocycle_id,
+                    .split_day_id = session.split_day_id,
+                    .started_at_epoch_ms = session.started_at_epoch_ms,
+                    .completed_at_epoch_ms = session.completed_at_epoch_ms};
+  if (const auto day = names.by_split_day.find(session.split_day_id);
+      day != names.by_split_day.end()) {
+    out.split_day_name = day->second.day_name;
+    out.program_name = day->second.program_name;
+  } else if (const auto meso = names.by_mesocycle.find(session.mesocycle_id);
+             meso != names.by_mesocycle.end()) {
+    out.program_name = meso->second;
+  }
+  for (const auto& exercise : session.exercises) {
+    out.exercise_count += exercise.sets.empty() ? 0 : 1;
+    out.working_set_count += static_cast<std::int32_t>(
+        std::ranges::count_if(exercise.sets, core::counts_as_working_set));
+  }
+  return out;
+}
+
+// The workouts started between the two times, newest first.
+[[nodiscard]] std::vector<RecentSession> recent_sessions(
+    const std::vector<core::WorkoutSession>& sessions, const ProgramNames& names,
+    core::TimestampMs since, core::TimestampMs until) {
+  std::vector<const core::WorkoutSession*> recent;
+  for (const auto& session : sessions) {
+    if (session.started_at_epoch_ms >= since && session.started_at_epoch_ms <= until) {
+      recent.push_back(&session);
+    }
+  }
+  std::ranges::sort(recent, [](const auto* lhs, const auto* rhs) {
+    return std::tie(lhs->started_at_epoch_ms, lhs->id) >
+           std::tie(rhs->started_at_epoch_ms, rhs->id);
+  });
+  recent.resize(std::min(recent.size(), kMaxRecentSessions));
+
+  std::vector<RecentSession> out;
+  out.reserve(recent.size());
+  for (const auto* session : recent) {
+    out.push_back(to_recent(*session, names));
+  }
+  return out;
+}
+
 struct BalanceSessions {
   std::vector<core::WorkoutSession> sessions;
   // The later of the server's time and the newest accepted finish time.
@@ -539,7 +610,8 @@ HydrationBundleReply SessionSyncSystem::handle_build_hydration_bundle(
   const core::TimestampMs latest_accepted = now + kClockToleranceMs;
 
   auto programs = query<cat::ListProgramsReply>(
-      *bus_, timeout, cat::ListProgramsRequest{.user_id = request.user_id});
+      *bus_, timeout,
+      cat::ListProgramsRequest{.user_id = request.user_id, .include_archived = true});
   if (!programs.value.has_value()) {
     return make_fault_reply<HydrationBundleReply>(programs.fault);
   }
@@ -562,6 +634,7 @@ HydrationBundleReply SessionSyncSystem::handle_build_hydration_bundle(
   reply.pinned_notes = std::move(registry.value->pinned_notes);
   reply.muscle_groups = std::move(muscles.value->muscle_groups);
 
+  const ProgramNames names = program_names(programs.value->programs);
   choose_program(std::move(programs.value->programs), request.program_id, reply);
 
   if (reply.program.has_value() && reply.program->active_mesocycle.has_value()) {
@@ -617,6 +690,9 @@ HydrationBundleReply SessionSyncSystem::handle_build_hydration_bundle(
   if (!window.value.has_value()) {
     return make_fault_reply<HydrationBundleReply>(window.fault);
   }
+
+  reply.recent_sessions = recent_sessions(window.value->sessions, names,
+                                          now - kRecentSessionsWindowMs, latest_accepted);
 
   const BalanceSessions balance_sessions = merge_sessions(std::move(last_working.value->sessions),
                                                           std::move(window.value->sessions), now);

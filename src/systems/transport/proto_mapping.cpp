@@ -1371,6 +1371,20 @@ void to_proto(const session_sync::HydrationBundleReply& src, pb::HydrationBundle
   for (const auto& state : src.muscle_group_balance) {
     to_proto(state, dst->add_muscle_group_balance());
   }
+  for (const auto& session : src.recent_sessions) {
+    auto* out = dst->add_recent_sessions();
+    out->set_session_id(session.session_id);
+    out->set_mesocycle_id(session.mesocycle_id);
+    out->set_split_day_id(session.split_day_id);
+    out->set_split_day_name(session.split_day_name);
+    out->set_program_name(session.program_name);
+    out->mutable_started_at()->set_epoch_ms(session.started_at_epoch_ms);
+    if (session.completed_at_epoch_ms.has_value()) {
+      out->mutable_completed_at()->set_epoch_ms(*session.completed_at_epoch_ms);
+    }
+    out->set_exercise_count(session.exercise_count);
+    out->set_working_set_count(session.working_set_count);
+  }
 }
 
 }  // namespace lift_lab::transport

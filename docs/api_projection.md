@@ -1044,7 +1044,7 @@ Everything the phone needs to run a workout offline.
 | `11` | `history_truncated` | `historyTruncated` | `bool` | singular | True when the oldest history entries were dropped to keep the bundle within 512 KB. The newest entry of each exercise goes last. Nothing else is ever dropped. |
 | `12` | `muscle_group_balance` | `muscleGroupBalance` | `liftlab.v1.MuscleGroupBalanceState` | repeated | Current balance, computed at hydration. |
 | `13` | `micro_policy` | `microPolicy` | `liftlab.v1.MicroPolicyArtifact` | optional | — |
-| `14` | `recent_sessions` | `recentSessions` | `liftlab.v1.RecentSession` | repeated | Workouts started in the last 8 days, of all programs and also without a program choice, newest first, at most 50. |
+| `14` | `recent_sessions` | `recentSessions` | `liftlab.v1.RecentSession` | repeated | Workouts started in the last 8 days, of all programs and also without a program choice, newest first, at most 50. With a wrong phone clock one may be dated up to 24 hours after hydration_epoch. |
 
 #### Message `liftlab.v1.HydrationRequest`
 
@@ -1132,7 +1132,7 @@ Totals of one finished workout, for an overview.
 | `2` | `mesocycle_id` | `mesocycleId` | `string` | singular | — |
 | `3` | `split_day_id` | `splitDayId` | `string` | singular | — |
 | `4` | `split_day_name` | `splitDayName` | `string` | singular | Empty when the day is not in a program any more. |
-| `5` | `program_name` | `programName` | `string` | singular | Empty when the program does not exist any more. |
+| `5` | `program_name` | `programName` | `string` | singular | Also empty when the day was removed from the program and the mesocycle of the workout has ended. |
 | `6` | `started_at` | `startedAt` | `liftlab.v1.TimestampMs` | singular | — |
 | `7` | `completed_at` | `completedAt` | `liftlab.v1.TimestampMs` | singular | — |
 | `8` | `exercise_count` | `exerciseCount` | `int32` | singular | Exercises with at least one set. |

@@ -20,6 +20,10 @@ inline constexpr std::size_t kMaxMetadataDeltasPerUpload = 100;
 // How far ahead of the server a phone clock may be and still count as now.
 inline constexpr core::TimestampMs kClockToleranceMs = 24LL * 60 * 60 * 1000;
 
+// The recent workouts of the bundle: how far back they reach and how many.
+inline constexpr core::TimestampMs kRecentSessionsWindowMs = 8LL * 24 * 60 * 60 * 1000;
+inline constexpr std::size_t kMaxRecentSessions = 50;
+
 // Every error is a fault: the same request may be sent again. A refused upload
 // item is not an error, it is an IngestItem with status kRejected.
 enum class SessionSyncErrorCode : std::uint8_t {
@@ -95,6 +99,24 @@ struct HydrationExerciseHistory {
   [[nodiscard]] bool operator==(const HydrationExerciseHistory&) const = default;
 };
 
+// Totals of one finished workout.
+struct RecentSession {
+  std::string session_id{};
+  std::string mesocycle_id{};
+  std::string split_day_id{};
+  // Empty when the day is not in a program any more.
+  std::string split_day_name{};
+  // Also empty when the day was removed and the mesocycle has ended.
+  std::string program_name{};
+  core::TimestampMs started_at_epoch_ms = 0;
+  std::optional<core::TimestampMs> completed_at_epoch_ms = std::nullopt;
+  // Exercises with at least one set.
+  std::int32_t exercise_count = 0;
+  std::int32_t working_set_count = 0;
+
+  [[nodiscard]] bool operator==(const RecentSession&) const = default;
+};
+
 struct HydrationBundleReply {
   bool ok = false;
   SessionSyncErrorCode error_code = SessionSyncErrorCode::kNone;
@@ -110,6 +132,8 @@ struct HydrationBundleReply {
   std::vector<core::MuscleGroup> muscle_groups{};
   std::vector<HydrationExerciseHistory> exercise_history{};
   std::vector<core::MuscleGroupBalanceState> muscle_group_balance{};
+  // Newest first.
+  std::vector<RecentSession> recent_sessions{};
 
   [[nodiscard]] bool operator==(const HydrationBundleReply&) const = default;
 };

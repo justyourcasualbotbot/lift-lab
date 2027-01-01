@@ -196,9 +196,16 @@ struct Fake {
     REQUIRE(ep.has_value());
     endpoint = std::move(*ep);
 
-    reg<cat::ListProgramsRequest>(bus, [this](const cat::ListProgramsRequest&) {
+    reg<cat::ListProgramsRequest>(bus, [this](const cat::ListProgramsRequest& request) {
       std::scoped_lock lock(mutex);
-      return cat::ListProgramsReply{.ok = true, .programs = programs};
+      cat::ListProgramsReply reply{.ok = true, .programs = programs};
+      // As the store does.
+      if (!request.include_archived) {
+        std::erase_if(reply.programs, [](const core::Program& program) {
+          return program.status == core::ProgramStatus::kArchived;
+        });
+      }
+      return reply;
     });
     reg<cat::ListExercisesRequest>(bus, [this](const cat::ListExercisesRequest&) {
       std::scoped_lock lock(mutex);
@@ -735,6 +742,127 @@ TEST_CASE("Sync answers 504 when a bus call times out", "[session_sync][faults]"
   pb::CatalogApiErrorResponse error;
   REQUIRE(error.ParseFromString(res.body()));
   CHECK(error.error().code() == pb::ERROR_CODE_UNAVAILABLE);
+}
+
+// =============================================================================
+// Recent sessions
+// =============================================================================
+
+namespace {
+
+[[nodiscard]] core::WorkoutSession started(const std::string& id, core::TimestampMs at) {
+  return make_session(id, at + kHour);
+}
+
+[[nodiscard]] std::vector<std::string> ids_of(const std::vector<RecentSession>& sessions) {
+  std::vector<std::string> ids;
+  ids.reserve(sessions.size());
+  for (const auto& session : sessions) {
+    ids.push_back(session.session_id);
+  }
+  return ids;
+}
+
+}  // namespace
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("Sync hydration lists the recent sessions", "[session_sync][recent]") {
+  Harness h;
+
+  SECTION("newest first, from 8 days back to the clock tolerance, without a program") {
+    const core::TimestampMs edge = kNow - (8 * kDay);
+    const core::TimestampMs ahead = kNow + kDay;
+    h.fake.window = {started("edge", edge),         started("too-old", edge - 1),
+                     started("tie-1", kNow - kDay), started("tie-2", kNow - kDay),
+                     started("ahead", ahead),       started("too-far", ahead + 1),
+                     started("today", kNow - kHour)};
+    const auto reply = h.hydrate();
+    REQUIRE(reply.ok);
+    CHECK_FALSE(reply.program.has_value());
+    CHECK(ids_of(reply.recent_sessions) ==
+          std::vector<std::string>{"ahead", "today", "tie-2", "tie-1", "edge"});
+  }
+
+  SECTION("at most 50, the newest ones") {
+    for (int i = 0; i < 60; ++i) {
+      h.fake.window.push_back(started("s" + std::to_string(i), kNow - (60 * kHour) + (i * kHour)));
+    }
+    const auto reply = h.hydrate();
+    REQUIRE(reply.recent_sessions.size() == 50);
+    CHECK(reply.recent_sessions.front().session_id == "s59");
+    CHECK(reply.recent_sessions.back().session_id == "s10");
+  }
+
+  SECTION("only working sets with a completed rep count") {
+    auto session = make_session("s", kNow, "bench", 2);
+    auto& sets = session.exercises.front().sets;
+    auto warm_up = sets.front();
+    warm_up.set_kind = core::SetKind::kWarmup;
+    auto missed = sets.front();
+    missed.clusters.front().reps_completed = 0;
+    sets.push_back(warm_up);
+    sets.push_back(missed);
+    core::PerformedExercise warm_up_only;
+    warm_up_only.sets = {warm_up};
+    session.exercises.push_back(warm_up_only);
+    session.exercises.emplace_back();  // no set
+    h.fake.window = {session};
+
+    const auto reply = h.hydrate();
+    REQUIRE(reply.recent_sessions.size() == 1);
+    const auto& recent = reply.recent_sessions.front();
+    CHECK(recent.exercise_count == 2);
+    CHECK(recent.working_set_count == 2);
+    CHECK(recent.started_at_epoch_ms == kNow - kHour);
+    CHECK(recent.completed_at_epoch_ms == kNow);
+  }
+
+  SECTION("names come from programs of any status") {
+    auto chosen = make_program("one");
+    auto other = make_program("two");
+    auto archived = make_program("old", core::ProgramStatus::kArchived);
+    for (auto* program : {&chosen, &other, &archived}) {
+      for (auto& day : program->split_days) {
+        day.name = "Day " + day.id;
+      }
+    }
+    h.fake.programs = {chosen, other, archived};
+
+    const auto of = [](const std::string& id, const std::string& meso, const std::string& day,
+                       int hours_ago) {
+      auto session = started(id, kNow - (hours_ago * kHour));
+      session.mesocycle_id = meso;
+      session.split_day_id = day;
+      return session;
+    };
+    h.fake.window = {
+        of("not-chosen", "two-meso", "two-b", 1), of("archived", "old-meso", "old-a", 2),
+        // The day wins over the mesocycle.
+        of("by-day", "two-meso", "one-a", 3), of("edited-away", "two-meso", "two-gone", 4),
+        of("no-program", "gone-meso", "gone-a", 5)};
+
+    const auto reply = h.hydrate("one");
+    REQUIRE(reply.ok);
+    CHECK(reply.active_programs.size() == 2);
+    struct Names {
+      std::string day;
+      std::string program;
+    };
+    const std::vector<Names> expected{{"Day two-b", "Program two"},
+                                      {"Day old-a", "Program old"},
+                                      {"Day one-a", "Program one"},
+                                      {"", "Program two"},
+                                      {"", ""}};
+    REQUIRE(reply.recent_sessions.size() == expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+      const auto& recent = reply.recent_sessions[i];
+      INFO(recent.session_id);
+      CHECK(recent.split_day_name == expected[i].day);
+      CHECK(recent.program_name == expected[i].program);
+    }
+    CHECK(reply.recent_sessions.front().mesocycle_id == "two-meso");
+    CHECK(reply.recent_sessions.front().split_day_id == "two-b");
+  }
 }
 
 // =============================================================================

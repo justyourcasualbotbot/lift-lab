@@ -950,6 +950,55 @@ TEST_CASE("Phase 2 sync: next day and skipped days", "[integration][phase2]") {
   CHECK(hydrate(server).next_split_day_id() == "p-day-0");
 }
 
+TEST_CASE("Phase 2 sync: the bundle lists the recent workouts", "[integration][phase2]") {
+  const Server server;
+  create_program(server, "p", three_days());
+  create_program(server, "q", {{{std::string(kBench)}}});
+  CHECK(hydrate(server).recent_sessions_size() == 0);
+
+  const std::int64_t finished = now_ms() - kHour;
+  pb::IngestSessionBundleRequest req;
+  auto two = make_session(
+      {.id = "new", .exercises = {std::string(kBench), std::string(kRow)}, .finished = finished});
+  two.mutable_exercises(1)->mutable_sets(0)->set_set_kind(pb::SET_KIND_WARMUP);
+  *req.add_sessions() = two;
+  *req.add_sessions() =
+      make_session({.id = "other", .program = "q", .finished = finished - kDay, .sets = 2});
+  *req.add_sessions() = make_session({.id = "old", .finished = finished - (9 * kDay)});
+  expect_statuses(upload(server, req).session_results(), {kStored, kStored, kStored});
+
+  // Two active programs and no choice: the list is there all the same.
+  const auto bundle = hydrate(server);
+  CHECK_FALSE(bundle.has_program());
+  REQUIRE(bundle.recent_sessions_size() == 2);
+  const auto& recent = bundle.recent_sessions(0);
+  CHECK(recent.session_id() == "new");
+  CHECK(recent.mesocycle_id() == "p-meso");
+  CHECK(recent.split_day_id() == "p-day-0");
+  CHECK(recent.split_day_name() == "Day 0");
+  CHECK(recent.program_name() == "Program p");
+  CHECK(recent.started_at().epoch_ms() == finished - kHour);
+  CHECK(recent.completed_at().epoch_ms() == finished);
+  CHECK(recent.exercise_count() == 2);
+  CHECK(recent.working_set_count() == 5);
+  CHECK(bundle.recent_sessions(1).program_name() == "Program q");
+  CHECK(bundle.recent_sessions(1).working_set_count() == 2);
+
+  // An archived program still names its workouts.
+  (void)server.sql("UPDATE programs SET status = " +
+                   std::to_string(static_cast<int>(pb::PROGRAM_STATUS_ARCHIVED)) +
+                   " WHERE id = 'q';");
+  const auto archived = hydrate(server);
+  CHECK(archived.active_programs_size() == 1);
+  REQUIRE(archived.recent_sessions_size() == 2);
+  CHECK(archived.recent_sessions(1).program_name() == "Program q");
+  CHECK(archived.recent_sessions(1).split_day_name() == "Day 0");
+
+  const auto json =
+      send(server, http::verb::post, "/api/v1/sync/hydrate", "{}", kJsonMime, kJsonMime);
+  CHECK(nlohmann::json::parse(json.body()).at("recentSessions").size() == 2);
+}
+
 TEST_CASE("Phase 2 sync: a wrong phone clock holds nothing back", "[integration][phase2]") {
   const Server server;
   create_program(server, "p", three_days());
@@ -1236,6 +1285,7 @@ TEST_CASE("Phase 2 sync: bundle size and latency", "[integration][phase2][budget
     CHECK(history.entries_size() == 6);
   }
   CHECK_FALSE(typical.history_truncated());
+  CHECK(typical.recent_sessions_size() > 0);
   CHECK(typical.ByteSizeLong() < std::size_t{250} * 1024);
   CHECK(typical_ms < 1000.0);
 
@@ -1289,4 +1339,27 @@ TEST_CASE("Phase 2 sync: bundle size and latency", "[integration][phase2][budget
             << " ms\n"
             << "[measure] hydrate X=20: " << full.ByteSizeLong() << " bytes, " << full_ms << " ms, "
             << entries << " of 700 entries\n";
+
+  // The largest list the bundle can carry: the 20 sessions above and more of them.
+  for (int batch = 0; batch < 2; ++batch) {
+    pb::IngestSessionBundleRequest more;
+    for (int i = 0; i < 20; ++i) {
+      *more.add_sessions() =
+          make_session({.id = long_id("more" + std::to_string((batch * 20) + i)),
+                        .day = i % 5,
+                        .exercises = days[static_cast<std::size_t>(i % 5)].exercises,
+                        .sets = 5});
+    }
+    CHECK(upload(server, more).session_results_size() == 20);
+  }
+  const auto [crowded, crowded_ms] = timed([&] { return hydrate(server); });
+  CHECK(crowded.recent_sessions_size() == 50);
+  CHECK(crowded.ByteSizeLong() <= std::size_t{512} * 1024);
+  CHECK(crowded_ms < 1000.0);
+  std::size_t recent_bytes = 0;
+  for (const auto& recent : crowded.recent_sessions()) {
+    recent_bytes += recent.ByteSizeLong() + 2;
+  }
+  std::cout << "[measure] hydrate with 50 recent sessions: " << crowded.ByteSizeLong() << " bytes, "
+            << crowded_ms << " ms, " << recent_bytes << " bytes of them the list\n";
 }

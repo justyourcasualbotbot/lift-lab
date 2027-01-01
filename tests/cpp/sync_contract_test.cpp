@@ -123,6 +123,16 @@ TEST_CASE("HydrationBundle round trips with every part filled", "[sync_contract]
   policy->set_policy_version("v1");
   policy->mutable_compiled_at()->set_epoch_ms(kT0);
   policy->set_payload(std::string{"\x00\x01\xff", 3});
+  auto* recent = bundle.add_recent_sessions();
+  recent->set_session_id(uuid(4));
+  recent->set_mesocycle_id(uuid(12));
+  recent->set_split_day_id(uuid(13));
+  recent->set_split_day_name("Upper");
+  recent->set_program_name("Upper / Lower");
+  recent->mutable_started_at()->set_epoch_ms(kT0);
+  recent->mutable_completed_at()->set_epoch_ms(kT0 + 1);
+  recent->set_exercise_count(5);
+  recent->set_working_set_count(15);
 
   check_round_trip(bundle);
 }
