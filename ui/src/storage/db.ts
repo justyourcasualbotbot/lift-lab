@@ -1,6 +1,13 @@
-import Dexie, { type EntityTable } from "dexie";
+import Dexie, { type EntityTable, type Table } from "dexie";
 import { err, makeError, ok, type Result, type WsError } from "ws-error-typescript";
-import type { CachedProgramDetail, CatalogSnapshot, Program } from "@/api/types";
+import type {
+  CachedProgramDetail,
+  CatalogSnapshot,
+  EquipmentSetupProfile,
+  PinnedNote,
+  Program,
+} from "@/api/types";
+import type { ScheduleAdjustment, WorkoutDraft, WorkoutSession } from "@/api/workoutTypes";
 import {
   type ThemePreference,
   type UiRuntimeConfig,
@@ -9,7 +16,7 @@ import {
 } from "@/config/uiConfig";
 
 export const LIFT_LAB_DB_NAME = "lift-lab-db";
-export const LIFT_LAB_DB_SCHEMA_VERSION = 1;
+export const LIFT_LAB_DB_SCHEMA_VERSION = 2;
 
 export interface AppMetaRecord {
   readonly key: string;
@@ -23,16 +30,65 @@ export interface CachedConfigRecord {
   readonly cachedAt: number;
 }
 
-export type PendingQueueStatus = "pending" | "syncing" | "failed";
+/** "uploaded": the server has it, the downloaded bundle does not show it yet. */
+export type LocalRecordStatus = "pending" | "uploaded" | "rejected";
 
-export interface PendingQueueRecord {
-  readonly seq: number;
-  readonly id: string;
-  readonly kind: string;
-  readonly status: PendingQueueStatus;
-  readonly payloadJson: string;
-  readonly createdAt: number;
+/** Why the server (or the phone) refused a record for good. */
+export interface Rejection {
+  readonly code: string;
+  readonly message: string;
 }
+
+export interface HydrationRecord {
+  readonly id: "current";
+  /** New with every download, so that two tabs notice each other. */
+  readonly downloadId: string;
+  /** The HydrationBundle as it arrived. */
+  readonly bytes: Uint8Array;
+  /** Phone clock. */
+  readonly storedAtEpochMs: number;
+}
+
+export interface DraftRecord {
+  readonly id: string;
+  readonly status: "draft";
+  readonly startedAtEpochMs: number;
+  /** Goes up with every save; a save names the one it is based on. */
+  readonly revision: number;
+  readonly draft: WorkoutDraft;
+}
+
+export interface SessionRecord {
+  readonly id: string;
+  readonly status: LocalRecordStatus;
+  readonly startedAtEpochMs: number;
+  readonly revision: number;
+  readonly session: WorkoutSession;
+  readonly rejection?: Rejection | undefined;
+}
+
+export type WorkoutRecord = DraftRecord | SessionRecord;
+
+export interface ScheduleAdjustmentRecord {
+  readonly id: string;
+  readonly status: LocalRecordStatus;
+  readonly createdAtEpochMs: number;
+  readonly adjustment: ScheduleAdjustment;
+  readonly rejection?: Rejection | undefined;
+}
+
+export type MetadataDelta =
+  | { readonly kind: "pinned_note"; readonly value: PinnedNote }
+  | { readonly kind: "equipment_profile"; readonly value: EquipmentSetupProfile };
+
+export type MetadataDeltaRecord = MetadataDelta & {
+  /** "<kind>:<id of the note or profile>" */
+  readonly key: string;
+  readonly status: LocalRecordStatus;
+  /** New with every change and never used again, to notice one made while uploading. */
+  readonly changeId: string;
+  readonly rejection?: Rejection | undefined;
+};
 
 export interface ShellPreferences {
   readonly theme: ThemePreference;
@@ -52,7 +108,10 @@ export interface StorageSummary {
 export type StorageErrorCode =
   | "STORAGE_UNAVAILABLE"
   | "STORAGE_READ_FAILED"
-  | "STORAGE_WRITE_FAILED";
+  | "STORAGE_WRITE_FAILED"
+  /** An older tab keeps the database open, so the upgrade cannot run. */
+  | "STORAGE_BLOCKED"
+  | "STORAGE_QUOTA_EXCEEDED";
 
 export type StorageError = WsError<StorageErrorCode>;
 
@@ -66,14 +125,33 @@ export const PROGRAM_DETAIL_META_KEY_PREFIX = "program_detail_v1:";
 export class LiftLabDb extends Dexie {
   appMeta!: EntityTable<AppMetaRecord, "key">;
   cachedConfigs!: EntityTable<CachedConfigRecord, "id">;
-  pendingQueue!: EntityTable<PendingQueueRecord, "seq">;
+  hydration!: EntityTable<HydrationRecord, "id">;
+  workouts!: EntityTable<WorkoutRecord, "id">;
+  scheduleAdjustments!: EntityTable<ScheduleAdjustmentRecord, "id">;
+  metadataDeltas!: Table<MetadataDeltaRecord, string>;
+  /** True while another connection holds back the upgrade. */
+  upgradeBlocked = false;
 
   constructor(dbName = LIFT_LAB_DB_NAME) {
-    super(dbName);
-    this.version(LIFT_LAB_DB_SCHEMA_VERSION).stores({
+    // A saved set must be on disk, not only in the browser's write buffer.
+    super(dbName, { chromeTransactionDurability: "strict" });
+    this.version(1).stores({
       appMeta: "key",
       cachedConfigs: "id",
       pendingQueue: "++seq, id, kind, status, createdAt",
+    });
+    this.version(LIFT_LAB_DB_SCHEMA_VERSION).stores({
+      pendingQueue: null,
+      hydration: "id",
+      workouts: "id, status, startedAtEpochMs",
+      scheduleAdjustments: "id, status, createdAtEpochMs",
+      metadataDeltas: "key, status",
+    });
+    this.on("blocked", () => {
+      this.upgradeBlocked = true;
+    });
+    this.on("ready", () => {
+      this.upgradeBlocked = false;
     });
   }
 }
@@ -94,18 +172,70 @@ export function getLiftLabDb(): LiftLabDb | null {
   return sharedDb;
 }
 
-function resolveDb(db?: LiftLabDb): Result<LiftLabDb, StorageError> {
+function storageFailure(code: StorageErrorCode, message: string): Result<never, StorageError> {
+  return err(makeError(code, message, STORAGE_SOURCE));
+}
+
+/** Dexie wraps the browser's error, sometimes twice. */
+export function hasErrorName(cause: unknown, name: string): boolean {
+  let current = cause;
+  for (let depth = 0; depth < 4 && typeof current === "object" && current !== null; depth += 1) {
+    const error = current as { readonly name?: unknown; readonly inner?: unknown };
+    if (error.name === name) {
+      return true;
+    }
+    current = error.inner;
+  }
+  return false;
+}
+
+/**
+ * The opened database. Waits for the open before anything is queued on it: while an old tab
+ * blocks the upgrade, a queued request would hang and could still run long after it was given up.
+ */
+export async function openDb(db?: LiftLabDb): Promise<Result<LiftLabDb, StorageError>> {
   const target = db ?? getLiftLabDb();
   if (target === null) {
-    return err(
-      makeError(
-        "STORAGE_UNAVAILABLE",
-        "IndexedDB is not available in this runtime environment.",
-        STORAGE_SOURCE,
-      ),
+    return storageFailure(
+      "STORAGE_UNAVAILABLE",
+      "IndexedDB is not available in this runtime environment.",
     );
   }
-  return ok(target);
+  if (target.isOpen()) {
+    return ok(target);
+  }
+  const blocked = () =>
+    storageFailure(
+      "STORAGE_BLOCKED",
+      "Close other Lift Lab tabs so that the storage can be upgraded.",
+    );
+  return new Promise((resolve) => {
+    const onBlocked = () => resolve(blocked());
+    const wasBlocked = target.upgradeBlocked;
+    const done = () => {
+      target.upgradeBlocked = false;
+      target.on.blocked.unsubscribe(onBlocked);
+    };
+    target.on("blocked", onBlocked);
+    target.open().then(
+      () => {
+        done();
+        resolve(ok(target));
+      },
+      (cause: unknown) => {
+        done();
+        const detail = cause instanceof Error ? cause.message : "Unknown IndexedDB failure";
+        const code = hasErrorName(cause, "QuotaExceededError")
+          ? "STORAGE_QUOTA_EXCEEDED"
+          : "STORAGE_READ_FAILED";
+        resolve(storageFailure(code, `Failed to open the database: ${detail}`));
+      },
+    );
+    // The event does not fire again for an open that is already waiting.
+    if (wasBlocked) {
+      resolve(blocked());
+    }
+  });
 }
 
 function parseShellPreferences(
@@ -140,7 +270,7 @@ function parseShellPreferences(
 export async function loadShellPreferences(
   db?: LiftLabDb,
 ): Promise<Result<ShellPreferences | null, StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
   if (!targetResult.ok) {
     return targetResult;
   }
@@ -167,7 +297,7 @@ export async function saveShellPreferences(
   prefs: Pick<ShellPreferences, "theme" | "weightUnit">,
   db?: LiftLabDb,
 ): Promise<Result<ShellPreferences, StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
   if (!targetResult.ok) {
     return targetResult;
   }
@@ -201,7 +331,7 @@ export async function saveShellPreferences(
 export async function loadCachedUiConfig(
   db?: LiftLabDb,
 ): Promise<Result<CachedConfigRecord | null, StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
   if (!targetResult.ok) {
     return targetResult;
   }
@@ -236,7 +366,7 @@ export async function saveCachedUiConfig(
   config: UiRuntimeConfig,
   db?: LiftLabDb,
 ): Promise<Result<CachedConfigRecord, StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
   if (!targetResult.ok) {
     return targetResult;
   }
@@ -258,10 +388,23 @@ export async function saveCachedUiConfig(
   }
 }
 
+/** Finished workouts, skipped days, and metadata changes that still wait for upload. */
+async function countPending(db: LiftLabDb): Promise<number> {
+  const counts = await Promise.all(
+    [db.workouts, db.scheduleAdjustments, db.metadataDeltas].map((table) =>
+      table.where("status").equals("pending").count(),
+    ),
+  );
+  return counts.reduce((sum, count) => sum + count, 0);
+}
+
 export async function getStorageSummary(
   db?: LiftLabDb,
 ): Promise<Result<StorageSummary, StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
+  if (!targetResult.ok && targetResult.error.code !== "STORAGE_UNAVAILABLE") {
+    return targetResult;
+  }
   if (!targetResult.ok) {
     return ok({
       dbName: LIFT_LAB_DB_NAME,
@@ -277,7 +420,7 @@ export async function getStorageSummary(
     const [metaCount, cachedConfigCount, pendingQueueCount] = await Promise.all([
       targetResult.value.appMeta.count(),
       targetResult.value.cachedConfigs.count(),
-      targetResult.value.pendingQueue.count(),
+      countPending(targetResult.value),
     ]);
     return ok({
       dbName: targetResult.value.name,
@@ -516,7 +659,7 @@ export function parseCachedProgramsSnapshot(rawJson: string): readonly Program[]
 export async function loadCachedCatalogSnapshot(
   db?: LiftLabDb,
 ): Promise<Result<CatalogSnapshot | null, StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
   if (!targetResult.ok) {
     return targetResult;
   }
@@ -543,7 +686,7 @@ export async function saveCachedCatalogSnapshot(
   snapshot: CatalogSnapshot,
   db?: LiftLabDb,
 ): Promise<Result<CatalogSnapshot, StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
   if (!targetResult.ok) {
     return targetResult;
   }
@@ -578,7 +721,7 @@ export async function saveCachedCatalogSnapshot(
 export async function loadCachedProgramsSnapshot(
   db?: LiftLabDb,
 ): Promise<Result<readonly Program[] | null, StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
   if (!targetResult.ok) {
     return targetResult;
   }
@@ -605,7 +748,7 @@ export async function saveCachedProgramsSnapshot(
   programs: readonly Program[],
   db?: LiftLabDb,
 ): Promise<Result<readonly Program[], StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
   if (!targetResult.ok) {
     return targetResult;
   }
@@ -637,7 +780,7 @@ export async function loadCachedProgramDetail(
   programId: string,
   db?: LiftLabDb,
 ): Promise<Result<CachedProgramDetail | null, StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
   if (!targetResult.ok) {
     return targetResult;
   }
@@ -663,7 +806,7 @@ export async function deleteCachedProgramDetail(
   programId: string,
   db?: LiftLabDb,
 ): Promise<Result<string, StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
   if (!targetResult.ok) {
     return targetResult;
   }
@@ -687,7 +830,7 @@ export async function saveCachedProgramDetail(
   programDetail: CachedProgramDetail,
   db?: LiftLabDb,
 ): Promise<Result<CachedProgramDetail, StorageError>> {
-  const targetResult = resolveDb(db);
+  const targetResult = await openDb(db);
   if (!targetResult.ok) {
     return targetResult;
   }

@@ -885,8 +885,8 @@ describe("CatalogApiClient error decoding & catalogErrorDisplayMap", () => {
 });
 
 describe("Dexie v1 cache validators & Node-safe helpers", () => {
-  it("preserves Dexie schema version 1 and defensively rejects corrupt snapshot JSON", async () => {
-    expect(LIFT_LAB_DB_SCHEMA_VERSION).toBe(1);
+  it("preserves Dexie schema version 2 and defensively rejects corrupt snapshot JSON", async () => {
+    expect(LIFT_LAB_DB_SCHEMA_VERSION).toBe(2);
 
     const catalogLoad = await loadCachedCatalogSnapshot();
     expect(isErr(catalogLoad)).toBe(true);

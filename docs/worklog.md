@@ -602,3 +602,21 @@
 ### Stage `2.2` brief check (`2027-01-01`)
 - **Brief corrected against the code.** The former Task `2.2.2` hid several gaps: no TypeScript types or mapping for workouts and the bundle, routes registered in `main.tsx`, an unused generic queue table, and a `/sync` page that needs a design first. It is now `2.2.2` (data layer), `2.2.4` (engine and `workoutStore`), and `2.2.5` (`/sync` and Overview). `2.2.1`, `2.2.2`, and `2.2.3` run in parallel.
 - **New server task `2.2.3`:** `HydrationBundle.recent_sessions`, an added field. The exercise history covers only the chosen program and similar exercises, so weekly sets counted from it would be too low.
+
+---
+
+### Task `2.2.3` — Recent workouts in the hydration bundle (`2027-01-01`)
+- **Handoff:** `tmp/handoff/2.2.3.md`
+- **Deliverables:** `HydrationBundle.recent_sessions`: workouts started in the last 8 days, of all programs and also without a program choice, newest first, at most 50, with day and program name, exercise count, and working sets by the rule of D-F. No new query; the program query now includes archived programs, for the names only.
+- **Review (fresh Opus 5.6 `high`, read-only; code by Sonnet 5.6 `medium`):** no blockers, no major, 2 minor, both in the contract comments and fixed there: a name can also be missing when the day was removed and its cycle has ended, and a workout may be dated up to 24 hours ahead.
+- **Measured:** the usual bundle grows by 388 bytes; 50 workouts add about 5 KB.
+- **Self-Verify:** **PASS** — `debug`, `asan` `165/165` each; `lint_cpp`; `gen_proto`.
+
+---
+
+### Task `2.2.2` — Phone data layer (`2027-01-01`)
+- **Handoff:** `tmp/handoff/2.2.2.md` (tables, functions, "What 2.2.4 must know")
+- **Deliverables:** TypeScript types and mapping for workouts, skipped days, and the hydration bundle; sync client; Dexie schema 2 with the downloaded bundle, workouts, skipped days, and metadata changes; UUIDv7 and local dates. The mapping and the request helper moved out of `client.ts` without a change in behaviour.
+- **Review (fresh Opus 5.6 `high`, read-only; code by Sonnet 5.6 `medium`):** no blockers, no way found to lose a workout, 1 major, 5 minor, all fixed by the main agent. Major: with two tabs syncing at once, the answer to an old upload could mark a newer change of a note as sent. Changes and downloads now carry an ID that is never used again. Also: a blocked database upgrade no longer stops the app start without a word, and times or versions that are not whole numbers are refused instead of being sent as 0.
+- **Second review of the fixes:** 4 minor points and missing tests; fixed, except that a theme change right after a blocked start can reset the saved weight unit (very rare, left).
+- **Self-Verify:** **PASS** — `lint_ui`, UI unit `293/293` (with Task `2.2.1`).

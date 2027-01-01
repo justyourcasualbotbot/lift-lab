@@ -250,7 +250,7 @@ describe("shellStore transitions & Node-safe PWA/Dexie helpers", () => {
     }
 
     expect(LIFT_LAB_DB_NAME).toBe("lift-lab-db");
-    expect(LIFT_LAB_DB_SCHEMA_VERSION).toBe(1);
+    expect(LIFT_LAB_DB_SCHEMA_VERSION).toBe(2);
 
     const prefsResult = await loadShellPreferences();
     expect(isErr(prefsResult)).toBe(true);
@@ -262,7 +262,7 @@ describe("shellStore transitions & Node-safe PWA/Dexie helpers", () => {
     expect(isOk(summaryResult)).toBe(true);
     if (isOk(summaryResult)) {
       expect(summaryResult.value.available).toBe(false);
-      expect(summaryResult.value.schemaVersion).toBe(1);
+      expect(summaryResult.value.schemaVersion).toBe(2);
     }
   });
 });
