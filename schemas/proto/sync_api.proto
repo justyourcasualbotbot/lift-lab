@@ -56,6 +56,23 @@ message ExerciseHistory {
   repeated ExerciseHistoryEntry entries = 2;
 }
 
+// Totals of one finished workout, for an overview.
+message RecentSession {
+  string session_id = 1;
+  string mesocycle_id = 2;
+  string split_day_id = 3;
+  // Empty when the day is not in a program any more.
+  string split_day_name = 4;
+  // Empty when the program does not exist any more.
+  string program_name = 5;
+  TimestampMs started_at = 6;
+  TimestampMs completed_at = 7;
+  // Exercises with at least one set.
+  int32 exercise_count = 8;
+  // Working sets with at least one completed rep; warm-ups and missed lifts do not count.
+  int32 working_set_count = 9;
+}
+
 // Placeholder for a compiled on-device policy.
 message MicroPolicyArtifact {
   string policy_version = 1;
@@ -87,6 +104,8 @@ message HydrationBundle {
   // Current balance, computed at hydration.
   repeated MuscleGroupBalanceState muscle_group_balance = 12;
   optional MicroPolicyArtifact micro_policy = 13;
+  // Workouts started in the last 8 days, of all programs and also without a program choice, newest first, at most 50.
+  repeated RecentSession recent_sessions = 14;
 }
 
 // Newest-wins metadata changes. A row is newer when its (version, updated_at) is greater. A dismissed note is sent with status dismissed.

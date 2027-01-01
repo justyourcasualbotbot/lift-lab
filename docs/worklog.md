@@ -590,4 +590,15 @@
 - **Two remarks on behaviour, no change:** a workout with an unknown split day is stored, because the server cannot tell a wrong ID from a day that was edited away, and a workout must not be lost. A wrong `Content-Type` is answered in Protobuf unless `Accept` asks for JSON; the app always sends the right type.
 - **Documents fixed:** the comments in `sync_api.proto` and `domain.proto` (and so `docs/api_projection.md`) now say how to call the routes, the JSON rules, the errors of a whole request, what an upload must contain, where counting starts, and how the next day is chosen. New for Task `2.2.2`: a `413` is always plain JSON. Four unclear places in the checklist are fixed, and it now covers missed lifts.
 - **Self-Verify:** **PASS** — `gen_proto`, `debug` `163/163`; only comments changed in the schema.
-- **Waiting for the lead's Gate 4B.**
+- **CI:** Fast Gate green on `cd08b7d`.
+
+## Stage `2.1` closed (`2027-01-01`)
+
+- **Gate 4B signed off by the lead (`2027-01-01`).** Stage `2.1` is closed; Stage `2.2` starts.
+- **Still open:** the CI Deep Gate has not run on the Phase 2 code; only the lead can start it. The same checks passed locally, except that the runtime image was not rebuilt.
+
+---
+
+### Stage `2.2` brief check (`2027-01-01`)
+- **Brief corrected against the code.** The former Task `2.2.2` hid several gaps: no TypeScript types or mapping for workouts and the bundle, routes registered in `main.tsx`, an unused generic queue table, and a `/sync` page that needs a design first. It is now `2.2.2` (data layer), `2.2.4` (engine and `workoutStore`), and `2.2.5` (`/sync` and Overview). `2.2.1`, `2.2.2`, and `2.2.3` run in parallel.
+- **New server task `2.2.3`:** `HydrationBundle.recent_sessions`, an added field. The exercise history covers only the chosen program and similar exercises, so weekly sets counted from it would be too low.

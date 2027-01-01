@@ -606,57 +606,116 @@
 - **Layouts:** mobile below `640px`, split `640–1023px`, desktop from `1024px`. The guidelines leave `821–1023px` open; it uses the split layout. These replace the layout column of the D22 classes; the D22 sizes stay the sizes to test.
 - **Delivers:** `Mono + Accents` tokens (`ui/src/styles/tokens.css`), shared pieces (`ui/src/components/ui/*`, `ui/src/components/shell/*`), new shell, Overview, Programs, Registry, Create Program (own route `/programs/new`), and layout tests.
 - **Rules that hold beside the guidelines:** WCAG AA text contrast (status colours have a darker `*-text` variant in the light theme), 44px targets for touch, 16px inputs on phones, unsaved input survives a layout change.
-- **Filled later:** the Overview shows weekly sets and recent sessions as empty until workouts exist. Task `2.2.2` fills both, and the next training day, from the downloaded data (`LOGGED_SETS`, `RecentSessionsCard`, and `firstDay` in `ui/src/routes/index.tsx`).
+- **Filled later:** the Overview shows weekly sets and recent sessions as empty until workouts exist. Task `2.2.5` fills both, and the next training day, from the downloaded data (`LOGGED_SETS`, `RecentSessionsCard`, and `firstDay` in `ui/src/routes/index.tsx`).
 - **Gate:** Gates 1–3 for `ui/` and an independent review, then **the lead's explicit sign-off**. Nothing after this stage starts before that.
 
 ---
 
 ## Stage 2.2 — Offline Phone State Machines & Dexie Sync Engine
 
-- **Stage ID:** `2.2`
+- **Stage ID:** `2.2` *(brief corrected `2027-01-01` against the code after Stages `2.1` and `2.U`; the former Task `2.2.2` is split into `2.2.2`, `2.2.4`, and `2.2.5`, and the server task `2.2.3` is new)*
 - **Goal:** Implement the pure TypeScript execution state machines (focus-lock accordion, unified superset pointer, single-button Rest/Rep timer, read-only history lookback) and the Dexie offline storage/sync engine.
-- **Delivers:** Pure unit-tested FSM modules, Dexie schema v2 (hydration cache + append-only UUIDv7 queue + metadata delta queue), and `/sync` route.
-- **Depends on:** `2.1.1`, `2.U` *(lead sign-off)*.
+- **Delivers:** Pure unit-tested FSM modules, Dexie schema v2 (downloaded bundle, workouts, skipped days, metadata deltas), sync client and engine, `workoutStore`, the `/sync` page, and an Overview with real data.
+- **Depends on:** `2.1.3`, `2.U` *(both signed off by the lead)*.
+- **State of the code this stage starts from:**
+  - No TypeScript type or mapping exists for workouts, skipped days, or the hydration bundle. All Protobuf mapping and the request helper are private to `ui/src/api/client.ts`. Only `ui/src/api/**` may import generated code (Biome rule).
+  - `/sync` and `/workout/today` are placeholder views in `ui/src/routes/index.tsx`; routes are registered in `ui/src/main.tsx`.
+  - Dexie v1 has a generic `pendingQueue` table that nothing writes. Its count is shown as `storageSummary.pendingQueueCount` in the navigation and on the Overview.
+  - The Programs and Registry pages have their own cached copies in `appMeta`. They stay as they are; the workout side reads only the downloaded bundle.
+  - `watchServerConnection(onAnswer)` in `ui/src/pwa/serverConnection.ts` already knows when the server is reachable again, and calls `onAnswer` after every check while the page is visible. Use it, not the browser's `online` event.
 - **Stage context:**
   - **Focus-Lock Invariant:** `count(ActiveExpanded) <= 1` always. Final keystroke on the last set **never** auto-collapses a card; collapse requires explicit `"Complete Exercise"` or opening another card. `CompletedCollapsed` cards are always re-openable.
   - **Superset Invariant:** Linked slots sharing `superset_group_id` occupy one unified card with an alternating active slot pointer (`A1 → B1 → A2 → B2`).
   - **Timer Invariant:** Single-button cycle `Idle → SetActive → Resting → SetActive`, cleanly toggleable on/off; untimed sets store `null` (never `0`); long-press pauses without corrupting `avg_rep_time_sec`; timer persists uninterrupted during history lookback.
   - **History Lookback Invariant:** `offset -1..-X` is strictly read-only with one-tap return to `offset 0`.
-  - **Optimistic-Local Policy:** All gym mutations persist synchronously/immediately into Dexie so browser reload in Airplane Mode loses zero data.
+  - **Optimistic-Local Policy:** All gym mutations persist immediately into Dexie so browser reload in Airplane Mode loses zero data.
+- **Shared contract (binding on every task):**
+  - **Downloaded bundle:** stored as one row with the raw Protobuf bytes, replaced as a whole. It is decoded once and mapped to domain types in memory. An unreadable row counts as "nothing downloaded", never as a crash.
+  - **Local records:** a workout is `draft` (still running), `pending` (finished, waits for upload), `uploaded` (the server has it, the downloaded bundle does not show it yet), or `rejected` (refused for good). Skipped days and metadata deltas have the same states without `draft`. At most one draft exists.
+  - **Deletion:** `uploaded` records are deleted in the same transaction that stores a bundle requested after their upload. `rejected` ones stay with their reason until the lifter removes them. `draft` and `pending` ones are never deleted by the app.
+  - **Order of a sync:** upload everything, oldest first, then download. While a workout is running only the upload runs, so targets and history do not change under it; the download follows after the finish.
+  - **Errors:** see "Rejected is final", "Request refused", and "Upload" in Stage `2.1`. No network, timeout, and `5xx`: keep all, retry later with growing pauses; after a timeout or `504` with smaller batches. `413`: halve the batch at once. Any other `4xx`: keep all, stop automatic retries, show the error. An item that cannot be encoded, or is too large alone, is `rejected` on the phone, so it cannot block the others.
+  - **Next day on the phone:** `next_split_day_id` of the bundle, then the newest own record of the active mesocycle that the bundle does not contain yet (`pending` or `uploaded`, not `rejected`), by the rules of D-E. A record older than the newest history entry of that mesocycle does not move the day.
+  - **Program choice (D-D):** kept on the device. Without a choice and with several active programs the bundle has no program; the app then asks for one.
+  - **Times and IDs:** new IDs are UUIDv7 made with `crypto.getRandomValues` (`randomUUID` is missing outside HTTPS). Each browser has one random `device_id`, made once and kept in `appMeta`. `occurred_date` and "per day" use the phone's local date.
 - **Stage gate:**
-  - Gate 1: `scripts/lint_ui.sh && scripts/build_ui.sh` clean.
-  - Gate 2: Exhaustive Vitest L1/L2 FSM & Dexie durability/sync contract tests pass.
-  - Gate 3: Offline Dexie persistence + sync integration smoke against live `session_sync` server passes.
+  - Gate 1: `scripts/gen_proto.sh`, `scripts/build.sh debug`, `scripts/lint_cpp.sh`, `scripts/lint_ui.sh`, `scripts/build_ui.sh` clean.
+  - Gate 2: Exhaustive Vitest L1/L2 FSM & Dexie durability/sync contract tests and the `session_sync` Catch2 tests pass.
+  - Gate 3: Playwright sync smoke against a live server (pending workout → offline reload → reconnect → stored on the server → Overview updated) + `clang-debug`/`asan`/`tsan` + WASM parity pass.
   - Gate 4: Token-Check Pause (report Gates 1–3) → **Gate 4A** (sub-agent runs `tests/stage_2_2_user_test.md`) → **Gate 4B** (lead verifies FSM invariants and `/sync` offline queue behavior before Stage `2.3`).
 
 ### Task `2.2.1`
 - **Goal:** Implement pure TypeScript execution FSMs (`accordionFsm`, `timerFsm`, `historyLookbackFsm`) with exhaustive Vitest unit tests.
-- **Context:** Pure functions with zero DOM/React dependencies so every invariant is provably tested in milliseconds.
+- **Context:** Pure functions with zero DOM/React dependencies so every invariant is provably tested in milliseconds. Runs in parallel with `2.2.2` and `2.2.3`.
 - **Inputs:** `2.1.1`.
-- **Outputs:** `ui/src/fsm/accordionFsm.ts`, `ui/src/fsm/timerFsm.ts`, `ui/src/fsm/historyLookbackFsm.ts`, `ui/tests/fsm_suite.test.ts`.
-- **Files touched:** `ui/src/fsm/accordionFsm.ts`, `ui/src/fsm/timerFsm.ts`, `ui/src/fsm/historyLookbackFsm.ts`, `ui/tests/fsm_suite.test.ts`.
+- **Outputs / Files touched:** `ui/src/fsm/accordionFsm.ts`, `ui/src/fsm/timerFsm.ts`, `ui/src/fsm/historyLookbackFsm.ts`, `ui/tests/fsm_suite.test.ts` (all new).
+- **Rules for all three:** `reduce(state, event) → state`; an event that does not apply returns the same object; states are plain JSON (they are saved with the running workout and restored after a reload); no clock inside, events carry `atEpochMs`.
 - **Steps:**
-  1. Implement `accordionFsm` (single-active focus lock, explicit-completion collapse rule, re-open completed card, unified superset alternating slot pointer).
-  2. Implement `timerFsm` (toggleable on/off, `Idle/SetActive/Resting/Paused`, `avg_rep_time_sec` (`null` with 0 completed reps, never a division by 0), untimed start fallback).
-  3. Implement `historyLookbackFsm` (bounded `-1..-X` navigation, read-only guard, one-tap reset to Today) and exhaustive Vitest property/edge-case tests.
-- **Tests:** `scripts/lint_ui.sh && scripts/test_ui.sh unit`.
+  1. `accordionFsm`: cards with an ID, one or more slots (each with its planned number of sets and the number of logged sets), and `pending | active | completed`. Opening a card makes the previously active one `pending` again, or `completed` if it had been completed before it was re-opened. Logging a set only moves the slot pointer, never the card. Completing collapses the card and opens nothing by itself; a selector names the next pending card. The pointer of a superset alternates and skips slots that have all their sets (`A` 3 sets, `B` 2 sets: `A1 B1 A2 B2 A3`); the lifter can also pick a slot directly. Cards, slots, and sets can be added, removed, or swapped without breaking an invariant.
+  2. `timerFsm`: `off | idle | set_active | resting`, each of the last two also paused. Tap: `idle → set_active` (rest before this set unknown), `set_active → resting` (gives the set's duration), `resting → set_active` (gives the rest before the next set). Pausing leaves the paused time out of every duration. A set logged without having been started gives no duration and no rest, and starts a new rest. Turning the timer off gives nothing from then on; turning it on starts at `idle`. Results are whole seconds (`rest_before_sec`, `set_duration_sec` are integers) or `undefined`, never `0` for "unknown". A clock that went backwards gives `undefined`.
+  3. `avgRepTimeSec(durationSec, reps)`: reps are the completed reps of all clusters of the set; `undefined` without a duration, with a duration of `0`, or with 0 reps.
+  4. `historyLookbackFsm`: offset `0..-N`, `N` = number of downloaded entries; older, newer, go to (for a swipe that lands on a page), back to today; `canEdit` only at `0`; fewer entries clamp the offset; another exercise resets it to `0`. It knows nothing about the timer.
+- **Tests:** every transition, plus random event sequences from a seeded generator (no new package) that check each invariant after every event. `scripts/lint_ui.sh && scripts/test_ui.sh unit`.
 - **Depends on:** `2.1.1`.
-- **Handoff note:** Write `tmp/handoff/2.2.1.md` with exact FSM state/action types.
+- **Handoff note:** Write `tmp/handoff/2.2.1.md` with exact FSM state/event types.
 
 ### Task `2.2.2`
-- **Goal:** Upgrade Dexie schema v2 for offline hydration snapshots, append-only UUIDv7 session/schedule-adjustment queues, LWW note/profile deltas, and build `/sync` view.
-- **Context:** Runs in parallel with `2.2.1`. Uses optimistic-local persistence and exposes hydration readiness status (`hydration_epoch`, pending queue count, last synced timestamp).
-- **Inputs:** `2.1.1`, `1.3.1`.
-- **Outputs:** `ui/src/storage/db.ts`, `ui/src/sync/syncEngine.ts`, `ui/src/stores/workoutStore.ts`, `ui/src/routes/sync.tsx`, `ui/tests/sync_engine.test.ts`.
-- **Files touched:** `ui/src/storage/db.ts`, `ui/src/sync/syncEngine.ts`, `ui/src/stores/workoutStore.ts`, `ui/src/routes/sync.tsx`, `ui/src/routes/index.tsx`, `ui/tests/sync_engine.test.ts`.
+- **Goal:** Give the phone its data layer: domain types and mapping for workouts, skipped days, and the bundle, a sync API client, and Dexie schema v2.
+- **Context:** No behaviour yet: no engine, no store, no page. Runs in parallel with `2.2.1` and `2.2.3`.
+- **Inputs:** `2.1.3`, and `HydrationBundle.recent_sessions` of Task `2.2.3` (the schema and the generated code are already in the tree).
+- **Outputs / Files touched:** new `ui/src/api/protoMapping.ts`, `ui/src/api/protoRequest.ts`, `ui/src/api/syncClient.ts`, `ui/src/api/workoutTypes.ts`, `ui/src/storage/workoutDb.ts`, `ui/src/storage/ids.ts`, `ui/tests/sync_contract.test.ts`, `ui/tests/workout_db.test.ts`; changed `ui/src/api/client.ts`, `ui/src/storage/db.ts`, `ui/tests/catalog_contract.test.ts` and `ui/tests/pwa_shell.test.ts` (only the asserted schema version).
 - **Steps:**
-  1. Extend `ui/src/storage/db.ts` (v2) with hydration tables (`cachedWorkouts`, `cachedRegistry`, `cachedProfiles`, `cachedPinnedNotes`, `cachedHistory`, `cachedBalance`) and append-only `pendingSessions`, `pendingAdjustments`, `pendingMetadataDeltas`.
-  2. Implement `syncEngine.ts` (upload pending bundles → mark items by result → pull fresh hydration snapshot → delete stored items only after that succeeds; keep `rejected` items visible with their reason; handle `4xx`, `413`, and `5xx` as the Stage `2.1` contract says) with the next day computed from `next_split_day_id` plus newer local records, and `workoutStore.ts`.
-  3. Fill the Overview from the downloaded data: next training day, sets per day of the last 7 days, and recent sessions (Stage `2.U`).
-  4. Build `/sync` route (4 UX states, manual `"Sync Now"` + auto-sync on online event) and Vitest L1 durability/failure tests.
-- **Tests:** `scripts/lint_ui.sh && scripts/test_ui.sh unit`.
-- **Depends on:** `2.1.1`, `1.3.1`.
-- **Handoff note:** Write `tmp/handoff/2.2.2.md` with Dexie table names and `workoutStore` action signatures.
+  1. Move the Protobuf mapping of `client.ts` to `protoMapping.ts`, and the request helper with its error decoding to `protoRequest.ts`, without a change in behaviour. `CatalogApiClient` keeps its exports and its tests pass unchanged.
+  2. `workoutTypes.ts`: domain types for everything in `WorkoutSession`, `ScheduleAdjustment`, and `HydrationBundle`, in the style of `types.ts` (string unions, `…EpochMs`, optional fields as `| undefined`). A missing optional field stays `undefined` in both directions, and `repsCompleted: 0`, `rir: 0`, and `restBeforeSec: 0` survive the round trip as `0`.
+  3. `syncClient.ts`: `hydrate(programId?)` returns the raw response bytes and the decoded bundle; `upload({deviceId, sessions, adjustments, notes, profiles})` returns the four result lists with their status. Results must match the sent items one to one by order and ID; otherwise the answer is a `DECODE_ERROR`. A `413` is decided by the status alone. Timeout `30 s`. Export `decodeHydrationBundle(bytes)` and a check whether one item can be encoded.
+  4. `db.ts`: version 2 keeps the version 1 declaration, drops `pendingQueue`, and adds `hydration` (`id`), `workouts` (`id, status, startedAtEpochMs`), `scheduleAdjustments` (`id, status, createdAtEpochMs`), and `metadataDeltas` (`key, status`; one row per note or profile, the newest change wins). Write transactions are flushed to disk (`chromeTransactionDurability: "strict"`). Data of version 1 survives the upgrade. `getStorageSummary().pendingQueueCount` counts `pending` workouts, skipped days, and metadata deltas.
+  5. `workoutDb.ts`: typed access with `Result`, as in `db.ts`. Needed: load and replace the bundle (deleting the given `uploaded` records in the same transaction); load, create, and save the draft, where a save names the revision it is based on and fails with its own error code when another tab was faster; creating a second draft fails; finish a draft (`draft → pending`); add a skipped day; put a metadata delta; list `pending` items oldest first; apply upload results in one transaction, where a metadata row that changed since it was read stays `pending`; list and remove `rejected` items. Plus program choice and device ID in `appMeta`.
+  6. `ids.ts`: `newUuidV7(nowEpochMs?)` (RFC 9562, increasing within one millisecond) and `localDate(epochMs)` (`YYYY-MM-DD`).
+- **Tests:** mapping round trips for every field, with every optional field once set and once absent; upgrade from a filled version 1 database; each transaction all-or-nothing; revision conflict. `scripts/lint_ui.sh && scripts/test_ui.sh unit`.
+- **Depends on:** `2.1.3`.
+- **Handoff note:** Write `tmp/handoff/2.2.2.md` with the table names, record types, and function signatures.
+
+### Task `2.2.3`
+- **Goal:** Send the workouts of the last days with the hydration bundle, so that the Overview can show them.
+- **Context:** The exercise history cannot answer "sets per day" and "recent sessions": it covers only exercises of the chosen program and those that share a primary muscle, so a workout with other exercises would be missing or counted too low, and without a program choice it is empty. Runs in parallel with `2.2.1` and `2.2.2`.
+- **Inputs:** `2.1.3`. The schema change (`RecentSession`, `HydrationBundle.recent_sessions`) and the generated code are already in the tree, made by the main agent.
+- **Files touched:** `src/systems/session_sync/session_sync_types.hpp`, `src/systems/session_sync/session_sync_system.cpp`, `src/systems/transport/proto_mapping.cpp`, `tests/cpp/session_sync_system_test.cpp`, `tests/cpp/sync_contract_test.cpp`, `tests/cpp/phase2_sync_integration_test.cpp`.
+- **Steps:**
+  1. Fill `recent_sessions` from the session window that the balance already queries (no new query): sessions started in the last 8 × 24 hours up to the accepted clock tolerance, of all programs, newest first (by start time, then ID), at most 50. With or without a program choice.
+  2. `working_set_count` uses `lift_core`'s `counts_as_working_set`; `exercise_count` counts exercises with at least one set.
+  3. Day and program name come from the user's programs of any status; they stay empty when the program or the day no longer exists.
+- **Tests:** order, limit, 8-day edge, missed lifts and warm-ups not counted, a day that was edited away, a program that is not the chosen one, no program, future date; round trip through the route; the existing size and time budgets still hold. `scripts/build.sh debug && scripts/test.sh debug`, `scripts/lint_cpp.sh`, `asan`.
+- **Depends on:** `2.1.3`.
+- **Handoff note:** Write `tmp/handoff/2.2.3.md`.
+
+### Task `2.2.4`
+- **Goal:** Build the sync engine and the `workoutStore` on the data layer of Task `2.2.2`.
+- **Inputs:** `2.2.1`, `2.2.2`.
+- **Outputs / Files touched:** new `ui/src/sync/syncEngine.ts`, `ui/src/sync/nextSplitDay.ts`, `ui/src/workout/validateWorkout.ts`, `ui/src/stores/workoutStore.ts`, `ui/src/stores/syncStore.ts`, `ui/tests/sync_engine.test.ts`, `ui/tests/workout_store.test.ts`; changed `ui/src/main.tsx` (start and `onAnswer`); `ui/src/storage/workoutDb.ts` only where a query is missing.
+- **Steps:**
+  1. `syncEngine.ts`: one sync at a time per browser (`navigator.locks` where it exists, one running promise per tab always; running twice would be harmless, because uploads can be repeated). Upload in batches within the limits of Stage `2.1`, apply the results, then download. A result that is missing or has an unknown status leaves the item `pending` and ends the sync with an error.
+  2. Automatic sync from `onAnswer`: when something is `pending`, automatic retries are not stopped, and the pause after the last failure (`5 s`, `15 s`, `1 min`, then `5 min`) is over; or when the bundle is missing or older than 10 minutes. Also right after a finish, a skipped day, or a changed note. "Sync Now" ignores the pause and the stop.
+  3. `syncStore.ts`: phase (`idle | uploading | downloading`), last error with the formatted text, whether automatic retries are stopped, last successful sync, counts per state, `rejected` items with reason, time of the bundle, active programs, and whether a program must be chosen. It also refreshes `storageSummary`.
+  4. `nextSplitDay.ts`: pure, by the shared contract; the same cases as the Catch2 tests of `next_split_day_id`.
+  5. `validateWorkout.ts`: the server's rules of "Session validity" (Stage `2.1`) and of `validate_performed_set`, `validate_cluster_sequence`, and the session checks in `src/core/lift_core/src/validators.cpp`; returns every problem with its path, so that the page can mark the field.
+  6. `workoutStore.ts`: start a workout from a split day of the bundle (a copy of the day goes into the draft, so later changes do not touch it), edit sets and clusters, swap an exercise, add and remove sets, session notes, readiness, joint and stimulus flags, the accordion and timer states, finish, discard (only after an explicit call), skip a day, replace a muscle group, change pinned notes and profiles (over the bundle, with the version one higher). Each change is saved at once, in order; a failed save is a visible state, never silent. While entering, weight and reps may be empty. A finish drops sets without reps entered, numbers the rest from 0, refuses an invalid workout with the list of problems, and never turns an empty field into 0. After a start, a reload restores the draft with the accordion and timer.
+  7. Ask the browser once to keep the data (`navigator.storage.persist()`) when the first workout starts.
+- **Tests:** fake transport and `fake-indexeddb`: every row of the error contract; crash between upload and download; a change during an upload; two tabs; a draft while syncing; reload in the middle of a workout; rejected items; `400` stops, "Sync Now" goes on. `scripts/lint_ui.sh && scripts/test_ui.sh unit`.
+- **Depends on:** `2.2.1`, `2.2.2`.
+- **Handoff note:** Write `tmp/handoff/2.2.4.md` with the action signatures of both stores.
+
+### Task `2.2.5`
+- **Goal:** Build the `/sync` page and fill the Overview with real data.
+- **Context:** Needs the locked design `docs/ui-blueprints/sync/`, made with the lead. Follows `docs/ui-blueprints/lift_lab_ui_guidelines.md`.
+- **Inputs:** `2.2.3`, `2.2.4`, the `/sync` design.
+- **Outputs / Files touched:** new `ui/src/routes/sync.tsx`, `ui/src/components/sync/*`, `ui/tests/sync_view.test.tsx`, `ui/tests/e2e/phase2_sync.spec.ts`, `tests/stage_2_2_user_test.md`; changed `ui/src/routes/index.tsx`, `ui/src/main.tsx`, `ui/src/components/shell/ShellNav.tsx`, `ui/tests/layouts.test.tsx`, `ui/tests/e2e/ui_layouts.spec.ts`.
+- **Steps:**
+  1. `/sync`: the four UX states, waiting and refused items with their reason, "Sync Now", last sync, program choice, and removing a refused item after a confirmation.
+  2. Overview: next training day of the chosen program, working sets per day of the last 7 local days, and recent sessions, from the bundle plus own records it does not contain yet (`LOGGED_SETS`, `RecentSessionsCard`, and `firstDay` in `ui/src/routes/index.tsx`).
+  3. Playwright smoke of Gate 3 and the hand test of this stage.
+- **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit && scripts/test_ui.sh e2e`.
+- **Depends on:** `2.2.3`, `2.2.4`.
+- **Handoff note:** Write `tmp/handoff/2.2.5.md`.
 
 ---
 
@@ -681,7 +740,7 @@
 ### Task `2.3.1`
 - **Goal:** Build the Phone `/workout/today` live execution UI (focus-locked cards, unified superset card, inline set/cluster rows, single-button timer, read-only swipe history, skipped-day/muscle-group swap controls, two-tier notes).
 - **Context:** Wires `accordionFsm`, `timerFsm`, `historyLookbackFsm`, and `workoutStore` from Stage 2.2. Must never auto-collapse on final keystroke.
-- **Inputs:** `2.2.1`, `2.2.2`, `2.1.3`.
+- **Inputs:** `2.2.1`, `2.2.4`, `2.1.3`.
 - **Outputs:** `ui/src/routes/workout.today.tsx`, `ui/src/components/workout/*`, `ui/tests/workout_today_view.test.tsx`.
 - **Files touched:** `ui/src/routes/workout.today.tsx`, `ui/src/components/workout/SessionHeader.tsx`, `ui/src/components/workout/SkipOrSwapMuscleDrawer.tsx`, `ui/src/components/workout/ExerciseAccordionCard.tsx`, `ui/src/components/workout/SupersetAccordionCard.tsx`, `ui/src/components/workout/InlineSetRow.tsx`, `ui/src/components/workout/RestRepTimerBar.tsx`, `ui/src/components/workout/HistoryLookbackCarousel.tsx`, `ui/src/components/workout/ExerciseOverflowSheet.tsx`, `ui/tests/workout_today_view.test.tsx`.
 - **Steps:**
@@ -690,7 +749,7 @@
   3. Build `InlineSetRow` (applies the server's set rules before a set or workout can be finished, so a finished workout is not rejected; an empty reps field is not 0, a missed lift must be entered as 0 on purpose; weight, reps, RIR, failure marker, inline intensifier cluster chips), `RestRepTimerBar` (single-button + opt-out toggle), and `HistoryLookbackCarousel` (CSS scroll-snap, strictly read-only, phase badge, one-tap `"Back to Today"`).
   4. Write Vitest L2 tests covering every FSM invariant, four UX states, tight/wide `@container` extremes, narrow-viewport error/banner wrapping, and set-entry interaction latency (`< 32 ms`).
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh unit`.
-- **Depends on:** `2.2.1`, `2.2.2`, `2.1.3`.
+- **Depends on:** `2.2.5`.
 - **Handoff note:** Write `tmp/handoff/2.3.1.md` with mobile test selectors and offline smoke flow.
 
 ### Task `2.3.2`
