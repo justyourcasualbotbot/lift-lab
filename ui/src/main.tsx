@@ -22,6 +22,7 @@ import { ProgramDetailRouteView } from "@/routes/programs.$programId";
 import { CreateProgramRouteView } from "@/routes/programs.new";
 import { RegistryRouteView } from "@/routes/registry";
 import {
+  getLiftLabDb,
   getStorageSummary,
   loadCachedUiConfig,
   loadShellPreferences,
@@ -29,6 +30,9 @@ import {
 } from "@/storage/db";
 import { reloadAfterReconnect } from "@/stores/catalogStore";
 import { applyThemeToDocument, useShellStore } from "@/stores/shellStore";
+import { retryStorage, watchStorage } from "@/stores/storageRecovery";
+import { useSyncStore } from "@/stores/syncStore";
+import { useWorkoutStore } from "@/stores/workoutStore";
 import "./styles/tokens.css";
 
 const rootRoute = createRootRoute({
@@ -106,11 +110,22 @@ declare module "@tanstack/react-router" {
   }
 }
 
+function onServerAnswer(): void {
+  reloadAfterReconnect();
+  void useSyncStore.getState().onServerAnswer();
+  retryStorage();
+}
+
 export async function bootstrapShell(): Promise<void> {
   const store = useShellStore.getState();
   applyThemeToDocument(store.resolvedTheme);
 
-  watchServerConnection(reloadAfterReconnect);
+  watchServerConnection(onServerAnswer);
+
+  watchStorage(getLiftLabDb(), document);
+  // Not awaited: the shell also starts while an old tab blocks the storage.
+  void useWorkoutStore.getState().load();
+  void useSyncStore.getState().refresh();
 
   // 1. Hydrate local user preferences and last known validated /config/ui from Dexie v1.
   const [prefsResult, cachedConfigResult] = await Promise.all([

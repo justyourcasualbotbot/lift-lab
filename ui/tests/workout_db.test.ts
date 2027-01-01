@@ -108,7 +108,7 @@ function adjustment(id: string, createdAtEpochMs = 1000): ScheduleAdjustment {
     id,
     userId: "",
     mesocycleId: "meso-1",
-    plannedSplitDayId: "day-1",
+    plannedSplitDayId: `day-${id}`,
     occurredDate: "2027-01-01",
     kind: "skipped_day",
     resolutionMode: "shift_schedule",
@@ -350,6 +350,66 @@ describe("queue", () => {
     value(await addScheduleAdjustment(adjustment("a"), db));
     expect(code(await addScheduleAdjustment(adjustment("a", 5), db))).toBe("RECORD_EXISTS");
     expect(value(await listPending(db)).adjustments[0]?.createdAtEpochMs).toBe(1000);
+  });
+
+  it("records the same skipped day once, also from two tabs at once", async () => {
+    const name = freshName();
+    const [a, b] = [openTab(name), openTab(name)];
+    const skip = { ...adjustment("a"), plannedSplitDayId: "day" };
+    const again = { ...skip, id: "b", resolutionMode: "skip_and_continue" } as const;
+    const results = await Promise.all([
+      addScheduleAdjustment(skip, a),
+      addScheduleAdjustment(again, b),
+    ]);
+    expect(results.map(code).sort()).toEqual(["ALREADY_RECORDED", "ok"]);
+    // An uploaded one counts too, a refused one does not.
+    const id = value(await listPending(a)).adjustments[0]?.id ?? "";
+    value(await applyUploadResults({ adjustments: [result(id, "stored")] }, a));
+    const third = { ...skip, id: "c" };
+    expect(code(await addScheduleAdjustment(third, a))).toBe("ALREADY_RECORDED");
+    for (const other of [
+      { mesocycleId: "meso-2" },
+      { plannedSplitDayId: "other" },
+      { occurredDate: "2027-01-02" },
+    ]) {
+      const own = { ...skip, ...other, id: JSON.stringify(other) };
+      expect(code(await addScheduleAdjustment(own, a))).toBe("ok");
+    }
+  });
+
+  it("lets a refused skipped day be recorded again", async () => {
+    const db = freshDb();
+    const skip = { ...adjustment("a"), plannedSplitDayId: "day" };
+    value(await addScheduleAdjustment(skip, db));
+    value(await applyUploadResults({ adjustments: [result("a", "rejected")] }, db));
+    expect(code(await addScheduleAdjustment({ ...skip, id: "b" }, db))).toBe("ok");
+  });
+
+  it("records each muscle group change once, also during a workout", async () => {
+    const db = freshDb();
+    value(await createDraft(draft(), db));
+    const change = {
+      ...adjustment("a"),
+      plannedSplitDayId: "day",
+      kind: "muscle_group_override",
+      resolutionMode: "replace_muscle_group",
+      replacedMuscleGroupId: "chest",
+      substituteMuscleGroupId: "back",
+    } as const;
+    const add = async (id: string, fields: object = {}) =>
+      code(await addScheduleAdjustment({ ...change, ...fields, id }, db));
+    expect(await add("a")).toBe("ok");
+    expect(await add("b")).toBe("ALREADY_RECORDED");
+    expect(await add("c", { replacedMuscleGroupId: "arms" })).toBe("ok");
+    expect(await add("d", { substituteMuscleGroupId: "legs" })).toBe("ok");
+  });
+
+  it("skips no day while a workout runs", async () => {
+    const db = freshDb();
+    const created = value(await createDraft(draft(), db));
+    expect(code(await addScheduleAdjustment(adjustment("a"), db))).toBe("DRAFT_EXISTS");
+    value(await finishDraft(session("s-1"), created.revision, db));
+    expect(code(await addScheduleAdjustment(adjustment("a"), db))).toBe("ok");
   });
 
   it("keeps one row per note, the newest change", async () => {
@@ -601,6 +661,17 @@ describe("downloaded bundle", () => {
     value(await applyUploadResults(answer, db));
     value(await replaceBundle(bundleBytes(5), start, db));
     expect((await uploaded(db)).metadata.map((r) => r.value)).toMatchObject([{ content: "newer" }]);
+  });
+
+  it("does not replace the bundle under a running workout", async () => {
+    const db = freshDb();
+    await download(db, 5);
+    const start = value(await startDownload(db));
+    const created = value(await createDraft(draft(), db));
+    expect(code(await replaceBundle(bundleBytes(6), start, db))).toBe("DRAFT_EXISTS");
+    expect(value(await loadBundle(db))?.bundle.hydrationEpochMs).toBe(5);
+    value(await discardDraft("s-1", created.revision, db));
+    expect(code(await replaceBundle(bundleBytes(6), start, db))).toBe("ok");
   });
 
   it("refuses a bundle when another tab stored one since the request", async () => {

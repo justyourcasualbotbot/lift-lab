@@ -28,6 +28,8 @@ export type WorkoutDbErrorCode =
   | "DRAFT_CONFLICT"
   | "DRAFT_NOT_FOUND"
   | "RECORD_EXISTS"
+  /** The same skipped day or muscle group change is already recorded. */
+  | "ALREADY_RECORDED"
   | "RECORD_NOT_FOUND"
   | "INVALID_RECORD"
   | "BUNDLE_INVALID"
@@ -73,6 +75,7 @@ const STORAGE_SOURCE = "storage.workoutDb";
 const BUNDLE_ID = "current";
 const PROGRAM_CHOICE_META_KEY = "program_choice";
 const DEVICE_ID_META_KEY = "device_id";
+const PERSIST_ASKED_META_KEY = "persist_asked";
 
 function failure(code: WorkoutDbErrorCode, message: string): Result<never, WorkoutDbError> {
   return err(makeError(code, message, STORAGE_SOURCE));
@@ -125,6 +128,13 @@ export function loadBundle(db?: LiftLabDb): DbResult<StoredBundle | null> {
   });
 }
 
+/** Changes with every stored bundle; cheaper than reading it. null: nothing is stored. */
+export function loadBundleId(db?: LiftLabDb): DbResult<string | null> {
+  return withDb(db, "STORAGE_READ_FAILED", "look for a downloaded bundle", async (target) =>
+    ok((await target.hydration.get(BUNDLE_ID))?.downloadId ?? null),
+  );
+}
+
 /** Call this before requesting a bundle. */
 export function startDownload(db?: LiftLabDb): DbResult<DownloadStart> {
   return withDb(db, "STORAGE_READ_FAILED", "prepare the download", (target) =>
@@ -142,7 +152,8 @@ export function startDownload(db?: LiftLabDb): DbResult<DownloadStart> {
 
 /**
  * Replaces the bundle and, in the same transaction, deletes the records it now shows. Refused when
- * another tab stored one since `start`: that one may already show more than this one.
+ * another tab stored one since `start`: that one may already show more than this one. Also refused
+ * (DRAFT_EXISTS) while a workout runs: its targets and history must not change under it.
  */
 export function replaceBundle(
   bytes: Uint8Array,
@@ -162,6 +173,9 @@ export function replaceBundle(
       async () => {
         if (((await hydration.get(BUNDLE_ID))?.downloadId ?? null) !== start.downloadId) {
           return failure("BUNDLE_CONFLICT", "Another tab stored a newer download.");
+        }
+        if (await hasDraft(target)) {
+          return failure("DRAFT_EXISTS", "A workout is running. Download after it.");
         }
         await hydration.put({
           id: BUNDLE_ID,
@@ -195,6 +209,10 @@ export function replaceBundle(
 // Running workout
 // ---------------------------------------------------------------------------
 
+/** Call inside a transaction on `workouts`. */
+const hasDraft = async ({ workouts }: LiftLabDb): Promise<boolean> =>
+  (await workouts.where("status").equals("draft").count()) > 0;
+
 export function loadDraft(db?: LiftLabDb): DbResult<DraftRecord | null> {
   return withDb(db, "STORAGE_READ_FAILED", "load the running workout", async (target) => {
     const row = await target.workouts.where("status").equals("draft").first();
@@ -205,7 +223,7 @@ export function loadDraft(db?: LiftLabDb): DbResult<DraftRecord | null> {
 export function createDraft(draft: WorkoutDraft, db?: LiftLabDb): DbResult<DraftRecord> {
   return withDb(db, "STORAGE_WRITE_FAILED", "start the workout", (target) =>
     target.transaction("rw", target.workouts, async () => {
-      if ((await target.workouts.where("status").equals("draft").count()) > 0) {
+      if (await hasDraft(target)) {
         return failure("DRAFT_EXISTS", "Another workout is already running.");
       }
       const record: DraftRecord = {
@@ -311,6 +329,20 @@ export function discardDraft(id: string, baseRevision: number, db?: LiftLabDb): 
 // Skipped days and metadata changes
 // ---------------------------------------------------------------------------
 
+/** Two skips of one day on one date are one, however they are resolved. */
+const saysTheSame = (a: ScheduleAdjustment, b: ScheduleAdjustment): boolean =>
+  a.mesocycleId === b.mesocycleId &&
+  a.plannedSplitDayId === b.plannedSplitDayId &&
+  a.occurredDate === b.occurredDate &&
+  a.kind === b.kind &&
+  (a.kind !== "muscle_group_override" ||
+    (a.replacedMuscleGroupId === b.replacedMuscleGroupId &&
+      a.substituteMuscleGroupId === b.substituteMuscleGroupId));
+
+/**
+ * The server never deletes one, so a double tap must not make two: refused (ALREADY_RECORDED) when
+ * an own record says the same. A day cannot be skipped while a workout runs (DRAFT_EXISTS).
+ */
 export function addScheduleAdjustment(
   adjustment: ScheduleAdjustment,
   db?: LiftLabDb,
@@ -326,8 +358,25 @@ export function addScheduleAdjustment(
       createdAtEpochMs: adjustment.createdAtEpochMs,
       adjustment,
     };
-    await target.scheduleAdjustments.add(record);
-    return ok(record);
+    const { workouts, scheduleAdjustments } = target;
+    return target.transaction("rw", [workouts, scheduleAdjustments], async () => {
+      if (adjustment.kind === "skipped_day" && (await hasDraft(target))) {
+        return failure("DRAFT_EXISTS", "Finish or discard the running workout first.");
+      }
+      const same = await scheduleAdjustments
+        .filter(
+          (own) =>
+            own.status !== "rejected" &&
+            own.id !== adjustment.id &&
+            saysTheSame(own.adjustment, adjustment),
+        )
+        .count();
+      if (same > 0) {
+        return failure("ALREADY_RECORDED", "This is already recorded for today.");
+      }
+      await scheduleAdjustments.add(record);
+      return ok(record);
+    });
   });
 }
 
@@ -546,6 +595,23 @@ export function getDeviceId(db?: LiftLabDb): DbResult<string> {
       const id = newUuidV7();
       await target.appMeta.add({ key: DEVICE_ID_META_KEY, value: id, updatedAt: Date.now() });
       return ok(id);
+    }),
+  );
+}
+
+/** true for the first caller only: some browsers show a question each time they are asked. */
+export function claimPersistRequest(db?: LiftLabDb): DbResult<boolean> {
+  return withDb(db, "STORAGE_WRITE_FAILED", "remember the storage request", (target) =>
+    target.transaction("rw", target.appMeta, async () => {
+      if ((await target.appMeta.get(PERSIST_ASKED_META_KEY)) !== undefined) {
+        return ok(false);
+      }
+      await target.appMeta.add({
+        key: PERSIST_ASKED_META_KEY,
+        value: "true",
+        updatedAt: Date.now(),
+      });
+      return ok(true);
     }),
   );
 }

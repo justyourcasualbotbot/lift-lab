@@ -630,3 +630,15 @@
 - **Open for the design of `/workout/today`:** typing the reps first and tapping "end" afterwards starts the next set. The page has to prevent this.
 - **Accepted:** after a swap in the middle of a superset the new exercise gets its turns first until it has caught up.
 - **Self-Verify:** **PASS** — `lint_ui`, 44 tests of its own.
+
+---
+
+### Task `2.2.4` — Sync engine and `workoutStore` (`2027-01-01`)
+- **Handoff:** `tmp/handoff/2.2.4.md` (actions and states of both stores, rules for the pages of `2.2.5` and `2.3.1`)
+- **Deliverables:** sync engine (batches, error contract, one sync at a time), automatic sync with pauses, next day on the phone, the server's workout rules on the phone, and the store of the running workout: every change is saved at once, a reload restores it, a finish never turns an empty field into 0.
+- **Review (fresh Opus 5.6 `high`, read-only; code by Opus 5.6 `medium`):** no blocker and no way found to lose a finished workout; 2 major, 7 minor, all fixed by the author and checked by the main agent. Major: a follow-up (for example a dropset) with a weight but no reps was dropped without a word at the finish; a double tap stored a skipped day twice. Also: an exercise with a pain flag, a rating, or a note stays in the workout when it is swapped before its first set.
+- **Phone against server:** about 18,000 random workouts sent to a debug server, and 12,000 again after the fixes: both agree on what is valid. All finished workouts from random actions were stored (137 and 162).
+- **Decisions of the main agent:** a `413` for one workout within 1 MiB stays waiting instead of being refused for good; "Sync Now" waits 10 seconds for another tab, then runs; a swapped-in exercise takes the old one's turn; the same day cannot be skipped twice on one date, so the page confirms a skip.
+- **Self-Verify:** **PASS** — `lint_ui`, `build_ui` (`232.69 KiB` of `500`), UI unit `502/502`.
+- **Not tested yet:** an upload from the app to a real server in a browser (Gate 3, Task `2.2.5`), real iOS storage.
+
